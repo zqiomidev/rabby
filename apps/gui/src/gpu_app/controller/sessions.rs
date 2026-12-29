@@ -483,7 +483,7 @@ impl GuiApp {
     }
 
     /// Feature master switch for quick commands / the bottom command dock
-    /// (`quick_commands.json` `enabled`, default `true`).
+    /// (`quick-commands` Profile `enabled`, default `true`).
     pub(crate) fn quick_commands_enabled(&self) -> bool {
         self.quick_commands_store.feature_enabled()
     }
@@ -895,9 +895,9 @@ impl GuiApp {
         if active.as_deref().is_some_and(|active| active != profile_id) {
             return;
         }
-        // Quick commands are owned by the native command-bar state file
-        // (`<data-root>/state/quick_commands.json`); keep the per-profile
-        // cache empty so the native data is always authoritative.
+        // Quick commands are owned by the Core-managed `quick-commands`
+        // Profile; keep the per-profile cache empty so the Profile data is
+        // always authoritative.
         self.quick_bar.set_chips(Vec::new());
         self.applied_chip = None;
     }

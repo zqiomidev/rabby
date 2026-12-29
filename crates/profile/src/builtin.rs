@@ -92,6 +92,28 @@ ansi:
   green: "#A3BE8C"
 "##,
     ),
+    (
+        "quick-commands.yaml",
+        r##"schema_version: 1
+id: quick-commands
+kind: quick-commands
+name: 快速命令
+enabled: true
+default_group: default
+groups:
+  - id: default
+    name: 默认
+    commands:
+      - id: clear
+        name: 清屏
+        command: clear
+        enabled: true
+      - id: help
+        name: 帮助
+        command: help
+        enabled: true
+"##,
+    ),
 ];
 
 /// Ids of the static built-in Profiles.

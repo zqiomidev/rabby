@@ -593,12 +593,11 @@ impl GuiApp {
 
     /// Called after Core confirms the default global template landed.
     pub(in crate::gpu_app) fn finish_reset_defaults(&mut self, cx: &mut Context<Self>) {
-        if let Err(err) = self.quick_commands_store.reset_to_defaults() {
-            self.notice_error(
-                t_args("notices.reset_quick_commands_failed", &[("message", err)]),
-                cx,
-            );
-        }
+        self.commit_quick_commands_profile(
+            crate::quick_commands::QuickCommandsProfile::default(),
+            QuickCommandsSaveAction::ResetDefaults,
+            cx,
+        );
         self.sync_config_panels(&crate::workspace_config::default_global_template(), cx);
         self.refresh_quick_picker_items();
         self.rebuild_picker_items();

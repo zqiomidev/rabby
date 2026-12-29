@@ -77,11 +77,24 @@ pub fn profile_binding_group_from_path(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum ProfileKind {
     Global,
     Terminal,
     Theme,
+    QuickCommands,
+}
+
+impl ProfileKind {
+    /// Canonical lowercase wire name used by `kind:` and `ProfileSummary.kind`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProfileKind::Global => "global",
+            ProfileKind::Terminal => "terminal",
+            ProfileKind::Theme => "theme",
+            ProfileKind::QuickCommands => "quick-commands",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -649,6 +662,14 @@ pub enum QuickCommandTarget {
     Ask,
 }
 
+/// Limits shared with the GUI quick-commands editor (`kind: quick-commands`).
+pub const MAX_QUICK_COMMAND_ID_CHARS: usize = 128;
+pub const MAX_QUICK_COMMAND_CHARS: usize = 8192;
+pub const MAX_QUICK_COMMAND_GROUPS: usize = 64;
+pub const MAX_QUICK_COMMANDS_PER_GROUP: usize = 100;
+pub const MAX_QUICK_COMMAND_GROUP_NAME_CHARS: usize = 128;
+pub const MAX_QUICK_COMMAND_DESCRIPTION_CHARS: usize = 512;
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QuickCommand {
@@ -656,6 +677,12 @@ pub struct QuickCommand {
     #[serde(default)]
     pub name: Option<String>,
     pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// False marks a "sleeping" command: persisted, but not rendered as a
+    /// bottom command-bar chip.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub enabled: bool,
     #[serde(default)]
     pub parameters: Vec<QuickCommandParam>,
     #[serde(default)]
@@ -664,6 +691,23 @@ pub struct QuickCommand {
     pub target: Option<QuickCommandTarget>,
     #[serde(default)]
     pub shortcut: Option<String>,
+}
+
+/// One named command group in a `kind: quick-commands` Profile.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QuickCommandGroupConfig {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// Bound non-builtin session (Profile) ids.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<String>,
+    /// Bound profile group ids (`profiles.groups.<id>` in `global`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
+    #[serde(default)]
+    pub commands: Vec<QuickCommand>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1700,6 +1744,18 @@ pub struct Profile {
     #[serde(default)]
     pub secrets: BTreeMap<String, String>,
 
+    // kind: quick-commands
+    /// Feature master switch for quick commands / the bottom command dock
+    /// (default `true`). Only valid on `kind: quick-commands` Profiles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Default command group id (`groups[].id`). Only valid on `kind: quick-commands`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_group: Option<String>,
+    /// Named quick-command groups. Only valid on `kind: quick-commands`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<QuickCommandGroupConfig>,
+
     // kind: theme
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<ThemeSchemeMode>,
@@ -1776,6 +1832,12 @@ struct ProfileDe {
     #[serde(default)]
     quick_commands: Vec<QuickCommand>,
     #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    default_group: Option<String>,
+    #[serde(default)]
+    groups: Vec<QuickCommandGroupConfig>,
+    #[serde(default)]
     runtime: Option<RuntimeConfig>,
     #[serde(default)]
     secrets: BTreeMap<String, String>,
@@ -1825,6 +1887,9 @@ impl<'de> Deserialize<'de> for Profile {
             terminal: de.terminal,
             appearance: de.appearance,
             quick_commands: de.quick_commands,
+            enabled: de.enabled,
+            default_group: de.default_group,
+            groups: de.groups,
             runtime: de.runtime,
             secrets: de.secrets,
             mode: de.mode,

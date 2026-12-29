@@ -17,9 +17,8 @@ scripts/e2e/gui-e2e/modules/<module>.ps1    # 各模块测试函数
 - Profiles：`gui-local`（默认本地 cmd，含 `cwd`）、`gui-second`（第二个本地 cmd）。
 - `global.yaml`：带 `# e2e-global-comment` 注释（用于验证设置保存保留注释）、`app.locale: null`、`workspace.default_profile: gui-local`、logging 关闭并指向隔离日志目录、MCP 服务关闭。要求 12 个导航项（`general` / `appearance` / `connections` / `terminal` / `config-sync` / `hotkeys` / `plugins` / `config-file` / `logging` / `highlights` / `quick-commands` / `mcp`）；设置页通过 `settings-nav-<page-key>` 切换。
 - 数据根：`RABBY_DATA_DIR` 指向临时 `data/` 目录，隔离插件私有数据与 data-layout 探测；Core 仍通过 `--profile-dir` 指向临时 `profiles/`。
-- 快速命令：由原生命令栏数据文件 `<data-root>/state/quick_commands.json` 预置
-  `chip`（`Chip` → `echo CHIP_RESULT_%Q%`）；不再写入 Profile YAML
-  （`gui-local.yaml` 不再含 `quick_commands`）。
+- 快速命令：由 Core 管理的 `kind: quick-commands` Profile（临时 `profiles/quick-commands.yaml`）预置
+  `chip`（`Chip` → `echo CHIP_RESULT_%Q%`）；`gui-local.yaml` 不含 `quick_commands`。
 
 ## 运行方式
 
@@ -84,7 +83,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 | --- | --- |
 | `smoke` | 启动自动打开默认终端、窗口焦点双重确认（`GetForegroundWindow` + PID + 标题轮询）、紧凑 toast 自动消失、基础键盘输入/输出 |
 | `terminal` | 终端右键菜单（全选/复制/清屏，清屏仅本地且 Core 输出保留）、录制开关（状态栏 `status-recording` 原生段，调用 Core `session.logging`）、基础终端交互 |
-| `command-bar` | 原生命令栏 dock：命令发送（校验 Core `session.input` 审计 `source=Gui` 且整行一次发送）、历史上下与重发、Esc/Ctrl+L/状态栏 `status-dock-toggle` 显隐、快速命令 chip 直接发送、添加/编辑对话框写入 `<data-root>/state/quick_commands.json`（并断言不写 Profile YAML）、拖拽 resize 与双击复位 |
+| `command-bar` | 原生命令栏 dock：命令发送（校验 Core `session.input` 审计 `source=Gui` 且整行一次发送）、历史上下与重发、Esc/Ctrl+L/状态栏 `status-dock-toggle` 显隐、快速命令 chip 直接发送、添加/编辑对话框经 Core 写入 `quick-commands` Profile YAML（并断言不写 `gui-local` 终端 Profile YAML）、拖拽 resize 与双击复位 |
 | `workspace` | `+` 新建默认终端、选择器打开第二会话、`Ctrl+1/2` 与 `Alt+1/2` 焦点同步、活动标签输入隔离、`Ctrl+W` 关闭/回退/清空、`Ctrl+Shift+T` 使用配置的默认终端 |
 | `settings` | 顶栏「设置」胶囊打开设置页、12 个分类页面遍历截图（插件页不展示内置插件）、常规页 Basic / About Tab、语言/恢复布局/恢复会话/重置确认与取消、外观页「界面 / 终端 / 配色方案」三 Tab（系统字体下拉、主题导入入口、字体/光标/主题卡片）、会话日志/高亮/快速命令总开关关闭隐藏页面与状态栏段、配置文件页基础（不改 raw editor）、Esc 返回终端并可继续输入 |
 | `mcp` | 设置→MCP：总开关 `settings-mcp-enabled` 关闭后仅显示总开关卡片并隐藏 3 个 Tab/卡片、Core 停止监听，重新开启恢复；3 个顶部 Tab（基本/访问控制/会话绑定）；基本页卡片（HTTP 状态/启停/当前连接；监听与认证即时防抖校验、无保存按钮；客户端接入 HTTP/stdio 分段预览与复制配置）；经 Core `profile.show`/`profile.validate` 验证 enabled/transports/auto_start/Token 联动、bind 即时写回、明文 Token 拒绝、access 5 列表、limits 4 数值、工具组、`allow_temporary`；`core status` 验证嵌入式 HTTP 热启停与 bind 绑定；离开/重开页面回显保存值 |

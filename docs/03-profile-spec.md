@@ -33,6 +33,7 @@ Profile 不描述运行状态。运行状态属于 Session。
   ```text
   <data-root>/profiles/          # 用户 Profile 目录（GUI “打开 Profile 文件夹”打开这里）
     global.yaml
+    quick-commands.yaml
     themes/
       graphite-dark.yaml
       paper-light.yaml
@@ -143,7 +144,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 | --- | --- | --- | --- |
 | `schema_version` | integer | 是 | 当前为 `1` |
 | `id` | string | 是 | 稳定 ID，建议 kebab-case |
-| `kind` | enum | 是 | `global` / `terminal` / `theme` |
+| `kind` | enum | 是 | `global` / `terminal` / `theme` / `quick-commands` |
 | `name` | string | 否 | 显示名称，默认使用 `id` |
 | `description` | string | 否 | 说明 |
 | `extends` | list | 否 | 按顺序继承，后者覆盖前者 |
@@ -361,7 +362,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `entries.<plugin-id>`：`enabled`、`operations`（授权操作列表，默认空=拒绝）、`events`（授权事件列表，默认空=拒绝）。外部/WASM 插件默认禁用，有效权限 = Manifest 声明 ∩ 此处显式授权。`com.rabby.builtin.logging` / `com.rabby.builtin.command-bar` 等 ID 已不是插件：`entries` 中同名条目只是普通配置项，不匹配任何已发现插件（二者已是 Core/GUI 原生功能）。
 - 外部插件允许 `session.list`、`session.snapshot`、`session.read`、`session.input`、`session.logging`、`hooks.subscribe` 操作与 `session.opened`、`session.closed`、`session.state_changed`、`session.reconnected`、`session.focus_changed`、`session.input`、`terminal.output`、`command.run`、`profile.saved`、`profile.changed`、`theme.updated`、`workspace.updated`、`hook.dropped` 事件；未知名称产生 `profile.semantic.plugin_unknown_permission` warning 并在运行期忽略。
 - 任何包含 `secret`/`keychain`/`keyring`/`credential`/`password`/`passphrase`/`vault`/`token` 的权限产生 `profile.semantic.plugin_forbidden_permission` error（永远硬禁止，不可通过配置开启）；非法插件 id 产生 `profile.semantic.plugin_id_invalid`；非 global 文档出现 `plugins` 产生 `profile.semantic.plugins_kind`。
-- 会话日志录制与底部命令栏是原生功能，不受 `plugins.entries` 控制：`session.logging` 按 `logging.sessions` 与安全规则直接工作（`logging.sessions.feature_enabled: false` 时整体关闭，见 docs/08 §4）；Quick Commands 存于 `<data-root>/state/quick_commands.json`（v2 多命令组文档含 `enabled` 功能总开关，默认 `true`；每条命令带 `enabled`（缺省 `true`），`false` 表示休眠：保留配置与设置页可见、不出现在底部命令栏 chip；按会话 Profile id / 配置分组绑定，内置与 `~/.ssh/config` 导入分组以保留虚拟组 `__builtin__`/`__sshconfig__` 显示但默认不绑定，需用户手动绑定；只读取 v2 文档，缺失或非法时回退默认组，不读取也不迁移旧插件私有数据文件或旧版扁平格式）。
+- 会话日志录制与底部命令栏是原生功能，不受 `plugins.entries` 控制：`session.logging` 按 `logging.sessions` 与安全规则直接工作（`logging.sessions.feature_enabled: false` 时整体关闭，见 docs/08 §4）；快捷命令由 `kind: quick-commands` Profile 承载（见 §5.1，内置 `id: quick-commands`，经 Core `profile.*` RPC 读写，功能总开关、默认组、多命令组、会话/分组绑定与休眠命令均在该 Profile 中）。
 - 编辑方式：手工编辑或 `rabby plugin enable/disable`（本地修改用户 `global.yaml`，保留其他段）；Core 的 Profile watcher 检测到 `global` 变化后实时启停外部进程 / 加载卸载 WASM 模块并重新计算权限。
 - 插件目录：`<data-root>/plugins`、安装目录 `<install-root>/plugins`、`--plugin-dir` 与 `RABBY_PLUGIN_DIRS`（详见 docs/09 §4、docs/10 §6.4.2）。每个插件目录含 `plugin.yaml`（`kind: external|wasm`）及对应可执行入口或 `plugin.wasm`。
 
@@ -372,6 +373,37 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `bindings[].keys` 形如 `Ctrl+Shift+P`、`Ctrl+Enter`、`F11`：修饰键接受 `Ctrl`/`Alt`/`Shift`/`Super` 及等价写法 `Control`/`Option`/`Opt`/`Cmd`/`Command`/`Meta`/`Win`/`Platform`（归一化为 ctrl/alt/shift/super），最后一段为非修饰键；重复/未知修饰键、空键或裸修饰键报 `profile.semantic.keymap_invalid_keys`，同一组合重复绑定报 `profile.semantic.keymap_duplicate_keys`。
 - `disabled_bindings[]` 与 `bindings[]` 同结构（`action` + `keys`），用于禁用内置默认键位；`action`/`keys` 校验规则相同（未知动作报 `profile.semantic.keymap_unknown_action`，非法组合报 `profile.semantic.keymap_invalid_keys`，重复禁用的同一组合报 `profile.semantic.keymap_duplicate_keys`，指针为 `/keymap/disabled_bindings/<i>/...`）。
 - GUI 读取 `global` Profile 的 `keymap.bindings` 覆盖内置默认键位（后出现的同组合绑定生效），`keymap.disabled_bindings` 抑制对应的内置默认 action+组合（只抑制该动作的该默认键，不影响其它默认键）。解析优先级：自定义 `keymap.bindings` > 启用的内置默认 > 被 `disabled_bindings` 禁用的默认不响应；Profile 选择器打开时方向键/Esc/Enter 仍由选择器优先处理。设置 → 快捷键页直接编辑两段（自定义 chip 删除写回 `keymap.bindings`；内置默认 chip 删除写入 `keymap.disabled_bindings` 并隐藏；添加…重新捕获被禁用的同一默认键时从 `disabled_bindings` 移除以恢复默认；写回保留注释）。
+
+### 5.1 `kind: quick-commands`
+
+底部快速命令/输入栏的快捷命令由 Core 管理的单例 `kind: quick-commands` Profile 承载（内置只读 `id: quick-commands`，`profiles/quick-commands.yaml` 可作为用户覆盖；GUI 仅经 Core `profile.read`/`profile.save`/`profile.create` 与 Profile 事件读写，不直接读写文件）。内置定义含默认组与 `clear`/`help` 两条默认命令：
+
+  ```yaml
+  schema_version: 1
+  id: quick-commands
+  kind: quick-commands
+  name: 快速命令
+  enabled: true
+  default_group: default
+  groups:
+    - id: default
+      name: 默认
+      sessions: []      # 绑定的非内置会话 Profile id
+      groups: []        # 绑定的 profiles.groups.<id> 分组
+      commands:
+        - id: clear
+          name: 清屏
+          command: clear
+          enabled: true
+        - id: help
+          name: 帮助
+          command: help
+          enabled: true
+  ```
+
+字段：`enabled`（功能总开关，默认 `true`；关闭后隐藏底部命令 dock 与状态栏命令栏段并保留配置）、`default_group`（必填，必须引用 `groups[].id`）、`groups[].id`/`name`/`sessions`/`groups`/`commands`、`commands[].id`/`name`/`command`/`description`/`enabled`（`false` 为休眠：保留配置与设置页可见、不出现在底部 chip）以及兼容 `QuickCommand` 结构的可选 `parameters`/`confirm`/`target`/`shortcut`。限制：最多 64 个组、每组最多 100 条命令、组/命令 id 1–128 字符且各自唯一、命令文本非空且 ≤8192 字符、组名/命令名 ≤128 字符、说明 ≤512 字符。
+
+校验：非 `kind: quick-commands` Profile 出现 `enabled`/`default_group`/`groups` 报 `profile.semantic.quick_commands_kind`；缺失 `groups` 报 `profile.semantic.quick_commands_groups_required`；非法/重复 id、空命令、超限与 `default_group` 不匹配分别报 `profile.semantic.quick_command_*` / `duplicate_quick_command*` / `quick_commands_*`。按会话 Profile id / 分组绑定，内置与 `~/.ssh/config` 导入分组以虚拟组 `__builtin__`/`__sshconfig__` 保留显示但默认不绑定；未命中回退默认组。不保留旧本地 JSON 数据文件读写路径、旧版 JSON v1/v2 兼容/迁移逻辑，也不读取旧数据。
 
 ## 6. `kind: terminal`
 

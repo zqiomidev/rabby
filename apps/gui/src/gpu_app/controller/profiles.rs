@@ -358,6 +358,9 @@ impl GuiApp {
                 cx.notify();
             }
             Pending::GlobalSave { .. } | Pending::GlobalCreate { .. } => {}
+            Pending::QuickCommandsRead => {
+                self.handle_quick_commands_document(doc, cx);
+            }
             Pending::ThemeDoc { id } => {
                 let _ = self.theme_registry.register_yaml(&doc.content);
                 let base = self.resolve_base_theme_id();
@@ -555,6 +558,10 @@ impl GuiApp {
                 self.on_global_saved(crate::workspace_config::default_global_template(), revision, created, cx);
                 self.finish_reset_defaults(cx);
             }
+            Pending::QuickCommandsSave { sent_seq, actions }
+            | Pending::QuickCommandsCreate { sent_seq, actions } => {
+                self.handle_quick_commands_saved(sent_seq, actions, revision, cx);
+            }
             Pending::ThemeImportSave { theme, .. } => {
                 let id = theme.id.clone();
                 let name = theme.name.clone();
@@ -636,6 +643,9 @@ impl GuiApp {
                     let rid = self.ipc.profile_read("global");
                     self.track(rid, Pending::GlobalRead);
                     self.request_plugin_list();
+                }
+                if id == crate::quick_commands::QUICK_COMMANDS_PROFILE_ID {
+                    self.request_quick_commands_profile();
                 }
                 let active_or_selected = self.active_profile_id().as_deref() == Some(id.as_str())
                     || self.profiles.selected.as_deref() == Some(id.as_str());

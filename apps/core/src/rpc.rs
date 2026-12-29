@@ -4522,6 +4522,8 @@ mod tests {
             id: "deploy".into(),
             name: None,
             command: "./deploy.sh ${environment} ${tag}".into(),
+            description: None,
+            enabled: true,
             parameters: vec![
                 QuickCommandParam {
                     name: "environment".into(),
@@ -4727,6 +4729,108 @@ mod tests {
         assert_eq!(info.connection_type, ConnectionType::Local);
         let close = call(&state, Request::SessionClose { session_id: info.id }).await;
         assert!(matches!(close, Response::Ok), "unexpected close response: {close:?}");
+    }
+
+    #[tokio::test]
+    async fn quick_commands_profile_is_a_core_managed_user_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(ProfileStore::with_dirs(vec![(
+            dir.path().to_path_buf(),
+            rabby_profile_store::ProfileScope::User,
+        )]));
+        let supervisor = Arc::new(SessionSupervisor::new());
+        let (events, _) = broadcast::channel(256);
+        let state = Arc::new(CoreState::new(store, supervisor, events));
+
+        let Response::Profiles(summaries) = call(&state, Request::ProfileList).await else {
+            panic!("expected profiles");
+        };
+        let quick = summaries
+            .iter()
+            .find(|profile| profile.id == "quick-commands")
+            .expect("builtin quick-commands profile listed");
+        assert_eq!(quick.kind, "quick-commands");
+
+        let Response::Profile(doc) = call(
+            &state,
+            Request::ProfileRead { id: "quick-commands".into() },
+        )
+        .await
+        else {
+            panic!("expected quick-commands document");
+        };
+        assert!(doc.content.contains("kind: quick-commands"));
+        assert!(doc.path.starts_with("builtin://"));
+
+        // Builtin is read-only; first save requires materialising the override.
+        let (code, _) = expect_error(
+            call(
+                &state,
+                Request::ProfileSave {
+                    id: "quick-commands".into(),
+                    expected_revision: doc.revision,
+                    content: doc.content.clone(),
+                },
+            )
+            .await,
+        );
+        assert_eq!(code, "builtin_read_only");
+
+        let override_content = doc
+            .content
+            .replacen("enabled: true\n", "enabled: false\n", 1)
+            .replace(
+                "        command: help\n        enabled: true\n",
+                "        command: help\n        enabled: false\n",
+            );
+        let Response::Saved { revision } = call(
+            &state,
+            Request::ProfileCreate {
+                id: "quick-commands".into(),
+                content: override_content,
+            },
+        )
+        .await
+        else {
+            panic!("expected quick-commands create to succeed");
+        };
+        assert_eq!(revision, 1);
+
+        let Response::Profile(created) = call(
+            &state,
+            Request::ProfileRead { id: "quick-commands".into() },
+        )
+        .await
+        else {
+            panic!("expected user quick-commands document");
+        };
+        assert!(created.content.contains("enabled: false"));
+        assert!(!created.path.starts_with("builtin://"));
+
+        let updated = created.content.replace("enabled: false", "enabled: true");
+        let Response::Saved { revision } = call(
+            &state,
+            Request::ProfileSave {
+                id: "quick-commands".into(),
+                expected_revision: created.revision,
+                content: updated,
+            },
+        )
+        .await
+        else {
+            panic!("expected quick-commands save to succeed");
+        };
+        assert_eq!(revision, 2);
+        let Response::Profile(saved) = call(
+            &state,
+            Request::ProfileRead { id: "quick-commands".into() },
+        )
+        .await
+        else {
+            panic!("expected saved quick-commands document");
+        };
+        assert!(saved.content.contains("enabled: true"));
+        assert!(saved.content.contains("id: help"));
     }
 
     struct HistoryIo {

@@ -232,7 +232,7 @@ fn summary_of(e: &ProfileEntry, auto: bool) -> ProfileSummary {
         .value
         .as_ref()
         .and_then(|v| rabby_profile::kind_of(v))
-        .map(|k| (format!("{k:?}").to_lowercase(), v_bool(e.value.as_ref(), "favorite")))
+        .map(|k| (k.as_str().to_string(), v_bool(e.value.as_ref(), "favorite")))
         .unwrap_or_else(|| ("unknown".into(), false));
     ProfileSummary {
         id: e.id.clone(),
@@ -1727,6 +1727,49 @@ quick_commands:
                 "builtin {filename} has validation errors: {errors:?}"
             );
         }
+    }
+
+    #[test]
+    fn builtin_quick_commands_profile_is_listed_and_overrideable() {
+        let store = ProfileStore::with_dirs(Vec::new());
+        let doc = store
+            .read_document("quick-commands")
+            .expect("builtin quick-commands profile");
+        assert!(doc.content.contains("kind: quick-commands"), "{}", doc.content);
+        assert!(doc.content.contains("id: quick-commands"), "{}", doc.content);
+        let summary = store
+            .list_summaries()
+            .into_iter()
+            .find(|summary| summary.id == "quick-commands")
+            .expect("quick-commands summary");
+        assert_eq!(summary.kind, "quick-commands");
+        // The builtin is read-only until materialized as a user override.
+        let err = store
+            .save("quick-commands", doc.revision, &doc.content)
+            .expect_err("builtin must be read-only");
+        assert!(matches!(err, StoreError::BuiltinReadOnly { .. }), "{err:?}");
+
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)]);
+        let override_content = doc
+            .content
+            .replace("enabled: true", "enabled: false")
+            .replace("default_group: default", "default_group: default");
+        assert_eq!(store.create("quick-commands", &override_content).unwrap(), 1);
+        let created = store.read_document("quick-commands").unwrap();
+        assert!(created.content.contains("enabled: false"));
+        let updated = created.content.replace("enabled: false", "enabled: true");
+        assert_eq!(store.save("quick-commands", created.revision, &updated).unwrap(), 2);
+        assert!(store.read_document("quick-commands").unwrap().content.contains("enabled: true"));
+        store.delete("quick-commands").unwrap();
+        store.reload().unwrap();
+        assert!(store
+            .read_document("quick-commands")
+            .unwrap()
+            .path
+            .starts_with("builtin://"));
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -36,7 +36,9 @@ pub use model::{
     DEFAULT_WASM_TIMEOUT_MS, MIN_WASM_TIMEOUT_MS, MAX_WASM_TIMEOUT_MS,
     DEFAULT_WASM_MAX_MEMORY_BYTES, MIN_WASM_MAX_MEMORY_BYTES, MAX_WASM_MAX_MEMORY_BYTES,
     DEFAULT_WASM_MAX_FUEL, MIN_WASM_MAX_FUEL, MAX_WASM_MAX_FUEL,
-    QuickCommand, QuickCommandParam, QuickCommandTarget, ReconnectConfig, RestoreConfig,
+    QuickCommand, QuickCommandGroupConfig, QuickCommandParam, QuickCommandTarget, ReconnectConfig, RestoreConfig,
+    MAX_QUICK_COMMANDS_PER_GROUP, MAX_QUICK_COMMAND_CHARS, MAX_QUICK_COMMAND_DESCRIPTION_CHARS,
+    MAX_QUICK_COMMAND_GROUPS, MAX_QUICK_COMMAND_GROUP_NAME_CHARS, MAX_QUICK_COMMAND_ID_CHARS,
     RestartOnProfileChange, RuntimeConfig, RuntimeLoggingConfig, ShellConfig, ShellPreset,
     SshForwardsConfig, TerminalConfig, WorkspaceConfig,
     DEFAULT_MCP_HTTP_ALLOW, DEFAULT_MCP_HTTP_BIND, DEFAULT_MCP_HTTP_MAX_BODY_BYTES,
@@ -370,6 +372,97 @@ quick_commands:
             .diagnostics
             .iter()
             .any(|d| d.code == "profile.semantic.undeclared_parameter"));
+    }
+
+    #[test]
+    fn quick_commands_profile_validates_groups_bindings_and_sleeping_commands() {
+        let valid = r#"
+schema_version: 1
+id: quick-commands
+kind: quick-commands
+name: 快速命令
+enabled: false
+default_group: default
+groups:
+  - id: default
+    name: 默认
+    commands:
+      - id: clear
+        name: 清屏
+        command: clear
+        description: 清空终端
+        enabled: true
+      - id: sleepy
+        command: echo sleepy
+        enabled: false
+  - id: prod
+    name: 生产
+    sessions: [prod-ssh]
+    groups: [webfront]
+    commands:
+      - id: deploy
+        command: ./deploy.sh
+"#;
+        let report = validate_text(valid, Format::Yaml, "quick-commands.yaml", &ctx());
+        assert!(
+            !report.diagnostics.iter().any(|d| d.severity == "error"),
+            "{:?}",
+            report.diagnostics
+        );
+        let parsed: crate::Profile = serde_yaml::from_str(valid).unwrap();
+        assert_eq!(parsed.kind, ProfileKind::QuickCommands);
+        assert_eq!(parsed.enabled, Some(false));
+        assert_eq!(parsed.default_group.as_deref(), Some("default"));
+        assert_eq!(parsed.groups.len(), 2);
+        assert_eq!(parsed.groups[1].sessions, vec!["prod-ssh".to_string()]);
+        assert!(!parsed.groups[0].commands[1].enabled);
+
+        let terminal_with_groups = r#"
+schema_version: 1
+id: t
+kind: terminal
+groups:
+  - id: default
+    commands: []
+"#;
+        let report = validate_text(terminal_with_groups, Format::Yaml, "t.yaml", &ctx());
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "profile.semantic.quick_commands_kind"));
+
+        let missing_groups = "schema_version: 1\nid: quick-commands\nkind: quick-commands\n";
+        let report = validate_text(missing_groups, Format::Yaml, "quick-commands.yaml", &ctx());
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "profile.semantic.quick_commands_groups_required"));
+
+        let bad_groups = r#"
+schema_version: 1
+id: quick-commands
+kind: quick-commands
+default_group: missing
+groups:
+  - id: default
+    name: 默认
+    commands:
+      - id: dup
+        command: clear
+      - id: dup
+        command: help
+"#;
+        let report = validate_text(bad_groups, Format::Yaml, "quick-commands.yaml", &ctx());
+        for code in [
+            "profile.semantic.duplicate_quick_command",
+            "profile.semantic.quick_command_default_group",
+        ] {
+            assert!(
+                report.diagnostics.iter().any(|d| d.code == code),
+                "missing {code}: {:?}",
+                report.diagnostics
+            );
+        }
     }
 
     #[test]

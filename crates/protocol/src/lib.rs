@@ -694,7 +694,7 @@ pub struct PluginCommandBarContribution {
     #[serde(default)]
     pub quick_commands: Vec<PluginQuickCommandItem>,
     /// Optional data file name inside the plugin data directory
-    /// (`rabby_paths::plugin_data_dir(plugin_id)`), e.g. `quick_commands.json`.
+    /// (`rabby_paths::plugin_data_dir(plugin_id)`), e.g. `session_state.json`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_file: Option<String>,
 }
@@ -1832,7 +1832,7 @@ mod tests {
         // Contribution fields round-trip; status_bar items
         // default slot/order/kind/toggle.
         let extended: Response = serde_json::from_str(
-            r#"{"result":"pluginList","data":{"plugins":[{"id":"p","name":"P","version":"1.0.0","kind":"wasm","targets":["core"],"contributions":{"status_bar":[{"id":"rec","icon":"record","action":"toggle","slot":"right","order":40,"kind":"toggle","toggle":"recording"}],"command_bar":{"id":"command-bar","placeholder":"输入命令","show_input":true,"quick_commands":[{"id":"clear","name":"清屏","command":"clear"}],"data_file":"quick_commands.json"},"cli_commands":[{"id":"logs","about":"列出日志"}]}}]}}"#,
+            r#"{"result":"pluginList","data":{"plugins":[{"id":"p","name":"P","version":"1.0.0","kind":"wasm","targets":["core"],"contributions":{"status_bar":[{"id":"rec","icon":"record","action":"toggle","slot":"right","order":40,"kind":"toggle","toggle":"recording"}],"command_bar":{"id":"command-bar","placeholder":"输入命令","show_input":true,"quick_commands":[{"id":"clear","name":"清屏","command":"clear"}],"data_file":"session_state.json"},"cli_commands":[{"id":"logs","about":"列出日志"}]}}]}}"#,
         )
         .unwrap();
         match extended {
@@ -1846,7 +1846,7 @@ mod tests {
                 assert_eq!(p.contributions.status_bar[0].toggle.as_deref(), Some("recording"));
                 let cb = p.contributions.command_bar.as_ref().unwrap();
                 assert!(cb.show_input);
-                assert_eq!(cb.data_file.as_deref(), Some("quick_commands.json"));
+                assert_eq!(cb.data_file.as_deref(), Some("session_state.json"));
                 assert_eq!(cb.quick_commands[0].command, "clear");
                 assert_eq!(p.contributions.cli_commands[0].id, "logs");
             }

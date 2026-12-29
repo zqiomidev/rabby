@@ -57,6 +57,13 @@ impl GuiApp {
                         Pending::ThemeImportConflictFetch { .. } | Pending::ThemeImportSave { .. }
                     ) {
                         self.on_theme_import_request_error(pending, message, cx);
+                    } else if matches!(
+                        &pending,
+                        Pending::QuickCommandsRead
+                            | Pending::QuickCommandsSave { .. }
+                            | Pending::QuickCommandsCreate { .. }
+                    ) {
+                        self.on_quick_commands_request_error(pending, message, cx);
                     } else if !message.is_empty() {
                         self.notice_error(message, cx);
                     }
@@ -86,6 +93,8 @@ impl GuiApp {
                 self.notice = None;
                 self.sessions_synced = false;
                 self.settings_save_in_flight = false;
+                self.quick_commands_save_in_flight = false;
+                self.quick_commands_save_queue.clear();
                 self.stats_in_flight = false;
                 self.stats_last_poll = None;
                 // Re-declare visibility after (re)connect.
@@ -102,6 +111,8 @@ impl GuiApp {
                 self.plugins.clear();
                 self.plugin_menu_open = false;
                 self.settings_save_in_flight = false;
+                self.quick_commands_save_in_flight = false;
+                self.quick_commands_save_queue.clear();
                 self.stats_in_flight = false;
                 self.stats_last_poll = None;
                 #[cfg(not(all(test, feature = "gpu-test")))]
@@ -131,6 +142,8 @@ impl GuiApp {
                     self.mark_pending_session_failed(&id, &offline);
                 }
                 self.settings_save_in_flight = false;
+                self.quick_commands_save_in_flight = false;
+                self.quick_commands_save_queue.clear();
                 self.stats_in_flight = false;
                 self.stats_last_poll = None;
             }
@@ -167,6 +180,7 @@ impl GuiApp {
             let rid = self.ipc.profile_read("global");
             self.track(rid, Pending::GlobalRead);
         }
+        self.request_quick_commands_profile();
         let subscriptions: Vec<(String, u64)> = self
             .sessions
             .iter_mut()
@@ -627,6 +641,50 @@ impl GuiApp {
             }
             Pending::SessionStats { .. } => {
                 self.stats_in_flight = false;
+            }
+            Pending::QuickCommandsRead => {
+                self.notice_error(
+                    t_args(
+                        "notices.read_profile_for_quick_failed",
+                        &[
+                            (
+                                "config",
+                                crate::quick_commands::QUICK_COMMANDS_PROFILE_ID.to_string(),
+                            ),
+                            ("message", message.to_string()),
+                        ],
+                    ),
+                    cx,
+                );
+            }
+            Pending::QuickCommandsSave { actions, .. } => {
+                if code == "builtin_read_only" || code == "not_found" {
+                    // Built-in quick-commands Profile is read-only (or there is
+                    // no user file yet): materialise the local Profile via
+                    // `profile.create`, preserving queued mutations in order.
+                    self.quick_commands_save_in_flight = false;
+                    let mut all = actions;
+                    all.extend(self.quick_commands_save_queue.drain(..));
+                    self.quick_commands_save_queue = all;
+                    self.start_quick_commands_create(cx);
+                    return;
+                }
+                self.quick_commands_save_in_flight = false;
+                let mut all = actions;
+                all.extend(self.quick_commands_save_queue.drain(..));
+                let _ = self.quick_commands_store.revert_to_persisted();
+                self.on_quick_commands_profile_changed(cx);
+                self.fail_quick_commands_actions(all, message, cx);
+                self.request_quick_commands_profile();
+            }
+            Pending::QuickCommandsCreate { actions, .. } => {
+                self.quick_commands_save_in_flight = false;
+                let mut all = actions;
+                all.extend(self.quick_commands_save_queue.drain(..));
+                let _ = self.quick_commands_store.revert_to_persisted();
+                self.on_quick_commands_profile_changed(cx);
+                self.fail_quick_commands_actions(all, message, cx);
+                self.request_quick_commands_profile();
             }
             Pending::QuickCommandFetch { profile_id, .. } => {
                 let msg = t_args(

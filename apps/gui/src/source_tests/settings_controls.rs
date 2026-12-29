@@ -56,16 +56,24 @@ fn native_command_bar_and_logging_own_dock_and_status_segments() {
     let zh = file("locales/zh-CN.yaml");
     let en = file("locales/en-US.yaml");
 
-    // Native command-bar data lives in `<data-root>/state/quick_commands.json`
-    // as v2 command groups only; legacy plugin/v1 migration is removed.
+    // Quick-command data is a Core-managed `quick-commands` Profile (YAML,
+    // read/saved over IPC); no local JSON file path remains.
     assert!(lib.contains("pub mod quick_commands;"));
     assert!(!lib.contains("pub mod plugin_host;"));
-    assert!(qc.contains("QUICK_COMMANDS_FILE"));
-    assert!(qc.contains("quick_commands.json"));
-    assert!(qc.contains("state_dir"));
+    assert!(qc.contains("QUICK_COMMANDS_PROFILE_ID"));
+    assert!(qc.contains("load_from_profile("));
+    assert!(qc.contains("apply_local("));
+    assert!(!qc.contains("quick_commands.json"));
+    assert!(!qc.contains("std::fs"));
+    assert!(!qc.contains("state_dir"));
     assert!(!qc.contains("legacy_data_file_path"));
     assert!(!qc.contains("LEGACY_COMMAND_BAR_PLUGIN_ID"));
     assert!(qc.contains("toggle_visible"));
+    let quick_controller = source("gpu_app/controller/quick_profile.rs");
+    assert!(quick_controller.contains("profile_read("));
+    assert!(quick_controller.contains("profile_save("));
+    assert!(quick_controller.contains("profile_create("));
+    assert!(quick_controller.contains("QUICK_COMMANDS_PROFILE_ID"));
 
     // App wiring: native dock state, native session.logging RPC, no plugin
     // delegates for command-bar / logging.
@@ -578,11 +586,13 @@ fn feature_master_switches_gate_pages_status_segments_and_dock() {
     assert!(core_rpc.contains("reload_session_logging"));
     assert!(core_rpc.contains("logging_disabled"));
 
-    // Quick commands master switch: persisted `enabled` default true, and
-    // gates the bottom dock, status-bar segment and Ctrl+L shortcut.
+    // Quick commands master switch: persisted `enabled` default true in the
+    // `quick-commands` Profile, saved via Core, and gates the bottom dock,
+    // status-bar segment and Ctrl+L shortcut.
     assert!(qc.contains("pub enabled: bool"));
     assert!(qc.contains("fn feature_enabled("));
-    assert!(qc.contains("fn set_feature_enabled("));
+    assert!(qc.contains("fn load_from_profile("));
+    assert!(app.contains("commit_quick_commands_profile"));
     assert!(app.contains("fn quick_commands_enabled("));
     assert!(bottom.contains("if !self.quick_commands_enabled()"));
     assert!(input.contains("if !self.quick_commands_enabled()"));

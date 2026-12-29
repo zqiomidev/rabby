@@ -150,7 +150,7 @@ impl GuiApp {
         {
             panels.hl_group.clear();
         }
-        let file = self.quick_commands_store.quick_commands_file();
+        let file = self.quick_commands_store.profile();
         if !file.groups.iter().any(|g| g.id == panels.cmd_group) {
             panels.cmd_group = file.default_group.clone();
         }
@@ -299,20 +299,16 @@ impl GuiApp {
         self.notice_success(t("settings.highlights.saved"), cx);
     }
 
-    pub(super) fn commit_command_groups(&mut self, file: QuickCommandsFile, cx: &mut Context<Self>) {
-        match self.quick_commands_store.save_quick_commands_file(&file) {
-            Ok(()) => {
-                self.quick_bar.set_chips(Vec::new());
-                self.applied_chip = None;
-                self.notice_success(t("settings.quick_commands.saved"), cx);
-            }
-            Err(message) => {
-                self.notice_error(
-                    t_args("settings.quick_commands.save_failed", &[("message", message)]),
-                    cx,
-                );
-            }
-        }
+    pub(super) fn commit_command_groups(
+        &mut self,
+        profile: QuickCommandsProfile,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_quick_commands_profile(
+            profile,
+            QuickCommandsSaveAction::Commit,
+            cx,
+        );
     }
 }
 

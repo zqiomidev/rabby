@@ -131,6 +131,20 @@ pub(super) enum Pending {
         command: String,
     },
     QuickCommandSave { profile_id: String, command_id: String },
+    /// Core `profile.read` for the built-in user-overridable
+    /// `quick-commands` Profile (GUI quick-command bar / groups).
+    QuickCommandsRead,
+    /// Core `profile.save` of the quick-commands Profile.
+    QuickCommandsSave {
+        sent_seq: u64,
+        actions: Vec<QuickCommandsSaveAction>,
+    },
+    /// Core `profile.create` materialising the user override when the
+    /// quick-commands Profile is still Core's read-only built-in.
+    QuickCommandsCreate {
+        sent_seq: u64,
+        actions: Vec<QuickCommandsSaveAction>,
+    },
     DataPlaneAttach { session_id: String },
     PluginList,
     PluginAction { plugin_id: String, action_id: String },
@@ -274,12 +288,28 @@ pub(super) enum QuickDialogOrigin {
     Settings,
 }
 
+/// Post-save UI effect for a persisted quick-commands Profile mutation.
+#[derive(Clone)]
+pub(super) enum QuickCommandsSaveAction {
+    /// Settings quick-command panel commit (success toast).
+    Commit,
+    /// Master switch toggle; disabling also closes the dock and dialog.
+    ToggleEnabled { enabled: bool },
+    /// Shared add/edit dialog submit from the bottom dock or Settings page.
+    Dialog {
+        origin: QuickDialogOrigin,
+        command_id: String,
+    },
+    /// "Restore defaults" from General settings.
+    ResetDefaults,
+}
+
 /// Shared add/edit dialog state for quick commands (name + command content),
 /// reused by the bottom command dock and the Settings -> Quick commands page.
 #[derive(Clone)]
 pub(super) struct QuickCommandDialog {
     pub origin: QuickDialogOrigin,
-    /// Target command group id inside `quick_commands.json`.
+    /// Target command group id inside the `quick-commands` Profile.
     pub group_id: String,
     /// `Some(id)` when editing an existing command; `None` adds a new one.
     pub edit_id: Option<String>,
@@ -440,6 +470,10 @@ pub struct GuiApp {
     pub(super) plugin_menu_open: bool,
     /// Native bottom command-bar state (quick commands + per-session visibility).
     pub(super) quick_commands_store: QuickCommandsStore,
+    /// A quick-commands Profile save/create is in flight.
+    pub(super) quick_commands_save_in_flight: bool,
+    /// Later quick-commands mutations queued behind the in-flight save.
+    pub(super) quick_commands_save_queue: Vec<QuickCommandsSaveAction>,
 
     // Command bar and notices
     pub(super) quick_bar: QuickBarState,
@@ -577,6 +611,8 @@ impl GuiApp {
             plugins: Vec::new(),
             plugin_menu_open: false,
             quick_commands_store: QuickCommandsStore::new(),
+            quick_commands_save_in_flight: false,
+            quick_commands_save_queue: Vec::new(),
             quick_bar,
             applied_chip: None,
             command_history: CommandHistory::with_capacity(100),

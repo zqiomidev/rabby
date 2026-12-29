@@ -79,12 +79,25 @@ function Click-E2ESettingsToggleUntil {
   return $hit
 }
 
+function Get-E2EQuickCommandsYaml {
+  try {
+    $r = Invoke-Cli @("profile", "show", "quick-commands")
+    if ($null -ne $r -and $null -ne $r.data -and $null -ne $r.data.content) {
+      return [string]$r.data.content
+    }
+  } catch { }
+  return ""
+}
+
 function Wait-E2EQuickCommandsEnabled([bool]$Expected, [int]$TimeoutMs = 4000) {
   return (Wait-For {
-    try {
-      $parsed = (Get-Content -LiteralPath $script:E2E.QuickCommandsFile -Raw -ErrorAction Stop) | ConvertFrom-Json
-      if ([bool]$parsed.enabled -eq $Expected) { $parsed } else { $null }
-    } catch { $null }
+    $yaml = Get-E2EQuickCommandsYaml
+    if ($Expected) {
+      if ($yaml -match "(?m)^enabled: true\r?$") { return $yaml }
+    } else {
+      if ($yaml -match "(?m)^enabled: false\r?$") { return $yaml }
+    }
+    return $null
   } $TimeoutMs)
 }
 
@@ -356,11 +369,9 @@ function Invoke-GuiE2ESettings {
   Start-Sleep -Milliseconds 250
   Check ($null -ne (Wait-E2EUiaId -Id "settings-quick-commands-enabled" -TimeoutMs 2500)) "quick commands master switch is rendered"
   Check ($null -ne (Find-E2EUiaId -Id "config-tab-qcmd-groups" -TimeoutMs 1200)) "quick commands tabs visible while enabled"
-  $qcOff = Click-E2ESettingsToggleUntil -Id "settings-quick-commands-enabled" -What "quick commands master switch saved enabled: false in quick_commands.json" -Cond {
-    try {
-      $parsed = (Get-Content -LiteralPath $script:E2E.QuickCommandsFile -Raw -ErrorAction Stop) | ConvertFrom-Json
-      if ([bool]$parsed.enabled -eq $false) { $parsed } else { $null }
-    } catch { $null }
+  $qcOff = Click-E2ESettingsToggleUntil -Id "settings-quick-commands-enabled" -What "quick commands master switch saved enabled: false in quick-commands Profile" -Cond {
+    $yaml = Get-E2EQuickCommandsYaml
+    if ($yaml -match "(?m)^enabled: false\r?$") { $yaml } else { $null }
   }
   Check ($null -ne (Wait-E2EUiaAbsent -Id "config-tab-qcmd-groups" -TimeoutMs 2500)) "quick commands tabs hidden when master switch is off"
   Check ($null -ne (Wait-E2EUiaAbsent -Id "settings-quick-commands-add-group" -TimeoutMs 2500)) "quick commands controls hidden when master switch is off"
@@ -382,11 +393,9 @@ function Invoke-GuiE2ESettings {
   Open-Settings
   Open-SettingsPage "quick-commands"
   Start-Sleep -Milliseconds 250
-  $qcOn = Click-E2ESettingsToggleUntil -Id "settings-quick-commands-enabled" -What "quick commands master switch re-enabled enabled: true in quick_commands.json" -Cond {
-    try {
-      $parsed = (Get-Content -LiteralPath $script:E2E.QuickCommandsFile -Raw -ErrorAction Stop) | ConvertFrom-Json
-      if ([bool]$parsed.enabled -eq $true) { $parsed } else { $null }
-    } catch { $null }
+  $qcOn = Click-E2ESettingsToggleUntil -Id "settings-quick-commands-enabled" -What "quick commands master switch re-enabled enabled: true in quick-commands Profile" -Cond {
+    $yaml = Get-E2EQuickCommandsYaml
+    if ($yaml -match "(?m)^enabled: true\r?$") { $yaml } else { $null }
   }
   Check ($null -ne (Wait-E2EUiaId -Id "config-tab-qcmd-groups" -TimeoutMs 2500)) "quick commands tabs return after re-enabling"
   Ensure-Foreground

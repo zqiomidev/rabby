@@ -27,6 +27,7 @@ use gpui_kit::base::input::{
 };
 
 use super::{ConnectionStatus, GuiApp, Pending};
+use super::QuickCommandsSaveAction;
 use crate::i18n::{apply_locale, t, t_args};
 use crate::keymap::KeymapBindings;
 use crate::settings_config::{

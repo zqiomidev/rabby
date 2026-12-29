@@ -210,7 +210,7 @@ impl GuiApp {
                 out
             }
             PanelDropdown::CmdGroup(group_id) => {
-                let file = self.quick_commands_store.quick_commands_file();
+                let file = self.quick_commands_store.profile();
                 let bound = file
                     .groups
                     .iter()
@@ -232,7 +232,7 @@ impl GuiApp {
                 out
             }
             PanelDropdown::CmdSession(profile_id) => {
-                let file = self.quick_commands_store.quick_commands_file();
+                let file = self.quick_commands_store.profile();
                 let bound = file
                     .groups
                     .iter()
@@ -332,7 +332,7 @@ impl GuiApp {
                 self.commit_highlights(cx);
             }
             PanelDropdown::CmdGroup(group_id) => {
-                let mut file = self.quick_commands_store.quick_commands_file();
+                let mut file = self.quick_commands_store.profile();
                 let ids: Vec<String> = file
                     .groups
                     .iter()
@@ -350,7 +350,7 @@ impl GuiApp {
                 self.commit_command_groups(file, cx);
             }
             PanelDropdown::CmdSession(profile_id) => {
-                let mut file = self.quick_commands_store.quick_commands_file();
+                let mut file = self.quick_commands_store.profile();
                 let ids: Vec<String> = file.groups.iter().map(|group| group.id.clone()).collect();
                 for group in &mut file.groups {
                     group.sessions.retain(|id| id != profile_id);

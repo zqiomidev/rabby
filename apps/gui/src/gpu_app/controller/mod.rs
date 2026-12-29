@@ -9,6 +9,7 @@ mod ipc_events;
 mod picker;
 mod profiles;
 mod quick_dialog;
+mod quick_profile;
 mod sessions;
 mod terminal;
 mod theme;

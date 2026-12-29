@@ -62,7 +62,7 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 <data-root>/
   profiles/     # 用户配置 YAML（GUI “打开配置文件夹”打开此目录）
   logs/         # 调试日志与会话日志（sessions/）
-  state/        # runtime-state.json（Core 运行状态快照）、quick_commands.json（原生底部命令栏快捷命令）
+  state/        # runtime-state.json（Core 运行状态快照）
   plugins/      # 用户插件包（一级子目录为插件，含 plugin.yaml + 可执行入口或 plugin.wasm）
 ```
 

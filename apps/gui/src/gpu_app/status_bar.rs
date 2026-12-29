@@ -75,7 +75,7 @@ pub(super) struct StatusActionSegments {
 }
 
 /// Visibility of the native right-side action segments from the two feature
-/// master switches: quick commands (`quick_commands.json` `enabled`) controls
+/// master switches: quick commands (`quick-commands` Profile `enabled`) controls
 /// the command-bar toggle, session logging (`logging.sessions.feature_enabled`)
 /// controls the recording toggle. Order stays `command_bar` then `recording`.
 pub(super) fn status_action_segments(
