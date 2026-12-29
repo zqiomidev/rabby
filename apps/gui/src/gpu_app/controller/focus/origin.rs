@@ -221,10 +221,18 @@ impl GuiApp {
                 && page == SettingsPage::QuickCommands
                 && self.settings_ui.config_panels.cmd_group_dialog.is_some();
         }
-        if matches!(key, "log-sess-size" | "log-sess-files" | "log-sess-age") {
+        if matches!(
+            key,
+            "log-sess-size" | "log-sess-files" | "log-sess-age" | "log-sess-duration" | "log-sess-lines" | "log-sess-filename"
+        ) {
             return settings_surface_top(top)
                 && page == SettingsPage::Logging
                 && self.settings_ui.config_panels.log_tab == LogTab::Rotate;
+        }
+        if matches!(key, "log-sess-ts-template") {
+            return settings_surface_top(top)
+                && page == SettingsPage::Logging
+                && self.settings_ui.config_panels.log_tab == LogTab::Record;
         }
         settings_surface_top(top)
             && matches!(

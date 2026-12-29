@@ -133,6 +133,36 @@ impl TimestampFormatter {
         self.local(dt).format("%Y-%m-%dT%H-%M-%S").to_string()
     }
 
+    /// `YYYY-MM-DD` in the configured timezone.
+    pub fn date(&self, dt: DateTime<Utc>) -> String {
+        self.local(dt).format("%Y-%m-%d").to_string()
+    }
+
+    /// Filesystem-safe time `HH-MM-SS` in the configured timezone.
+    pub fn safe_time(&self, dt: DateTime<Utc>) -> String {
+        self.local(dt).format("%H-%M-%S").to_string()
+    }
+
+    /// `HH:MM:SS` in the configured timezone.
+    pub fn time(&self, dt: DateTime<Utc>) -> String {
+        self.local(dt).format("%H:%M:%S").to_string()
+    }
+
+    /// `HH:MM:SS.mmm` in the configured timezone.
+    pub fn time_ms(&self, dt: DateTime<Utc>) -> String {
+        self.local(dt).format("%H:%M:%S%.3f").to_string()
+    }
+
+    /// UTC offset rendered as `Z` (UTC without test override) or `+HH:MM`.
+    pub fn offset(&self, dt: DateTime<Utc>) -> String {
+        let use_z = self.timezone == Timezone::Utc && self.offset_override_minutes.is_none();
+        if use_z {
+            "Z".to_string()
+        } else {
+            self.local(dt).format("%:z").to_string()
+        }
+    }
+
     /// Rotation period identifier for the given schedule (`hourly`, `daily`,
     /// `weekly`); an empty string for [`RotationSchedule::None`].
     pub fn period_key(&self, dt: DateTime<Utc>, schedule: RotationSchedule) -> String {

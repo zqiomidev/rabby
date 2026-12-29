@@ -5,7 +5,7 @@ summary: "调试/会话日志格式、轮转保留、正则高亮与原生 loggi
 type: spec
 status: current
 order: 8
-updated: 2026-12-28
+updated: 2026-12-29
 related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
 ---
 
@@ -30,15 +30,18 @@ related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
 
 - 默认 RFC 3339；`timezone: local | utc`。文本前缀 `<timestamp> <LEVEL> <component> <message>`；JSONL 字段 `ts/level/component/session_id/message`。
 - 会话日志格式：`raw`（原始输出字节）| `text` | `jsonl`；时间戳按写入块生成，不依赖文件 mtime。
-- 文件名时间戳使用文件系统安全格式，与内容时间戳解耦。
+- 内容时间戳模板 `logging.sessions.timestamp_template`（默认 `{rfc3339}`）：支持 `{rfc3339}`（含毫秒与偏移，如 `2026-12-23T21:30:00.123+08:00` / UTC 为 `Z`）、`{date}`（`YYYY-MM-DD`）、`{time}`（`HH:MM:SS`）、`{time_ms}`（`HH:MM:SS.mmm`）、`{offset}`（`+HH:MM` 或 `Z`）、`{epoch}`（Unix 秒）、`{epoch_ms}`（Unix 毫秒）；字面量可自由组合，未知变量、未闭合花括号、控制字符或超长（>128 字符）由 `profile.validate` 报 `profile.semantic.logging_timestamp_template`。`runtime.logging.timestamps` / `runtime.logging.timestamp_template` 可按 Profile 覆盖；`timezone` 始终作用于模板中所有日期/时间/偏移变量。
+- **`raw` 语义**：逐字节原样写入终端输出（不含时间戳、不跳过空行、不做换行归一化）；`timestamps` / `timestamp_template` / `skip_empty_lines` 仅对 `text`/`jsonl` 生效，GUI 在 `raw` 下隐藏这些控件避免无效设置。需要时间戳请选择 `text` 或 `jsonl`。
+- 文件名模板 `logging.sessions.filename_template`（默认 `{profile}-{session}`）定义日志文件名主干（不含目录与 `.log` 扩展名），在打开会话日志时渲染：支持 `{profile}`（清洗后的 Profile id）、`{session}`（清洗后的会话 id）、`{group}`（分组目录名，规则见 §3）、`{date}`（`YYYY-MM-DD`）、`{time}`（`HH-MM-SS`）、`{timestamp}`（`YYYY-MM-DDTHH-MM-SS`，均为日志 `timezone` 下的文件系统安全格式）。字面量只允许字母/数字/`-`/`_`/`.`，禁止路径分隔符、`..`、首尾 `.`、控制字符与未知/畸形变量（`profile.semantic.logging_filename_template`）；GUI 内联提示错误。渲染后的名称若与既有活跃文件 `<stem>.log` 冲突，会自动追加 `-2`、`-3`… 后缀，绝不覆盖或续写既有文件；内容文件名时间戳与内容时间戳解耦。
 
-## 3. 轮转与保留
+## 3. 轮转与保留与目录分组
 
-- 时间轮转 `hourly | daily | weekly | none`，大小轮转 `max_size_mb`（先触发者生效）；切分不拆断 UTF-8 字符/逻辑行。
-- 保留策略 `max_files` 与 `max_age_days`；只清理本应用命名的归档文件。
-- 归档命名 `<prefix>.<timestamp>[.<seq>].log`（可选 `.log.gz`）；轮转顺序为关闭旧文件 → 重命名 → 新建活跃文件；忽略损坏的临时文件。
+- 时间轮转 `hourly | daily | weekly | none`，大小轮转 `max_size_mb`，单文件最长时长 `max_duration_hours`（0=不限，自活跃文件打开起计时），单文件最大行数 `max_lines`（0=不限，按换行符计数、只在行边界轮转，不拆断逻辑行）；任一条件先触发者生效；切分不拆断 UTF-8 字符/逻辑行。
+- 保留策略 `max_files` 与 `max_age_days`；只清理本应用命名的归档文件（同前缀）。
+- 归档命名 `<stem>.<timestamp>[.<seq>].log`（可选 `.log.gz`），其中 `<stem>` 为文件名模板渲染结果；轮转顺序为关闭旧文件 → 重命名 → 新建活跃文件；忽略损坏的临时文件。会话关闭时活跃文件会被归档为 `<stem>.<timestamp>.log`。
+- 按分组存放：`logging.sessions.group_dirs: true` 时在解析后的会话日志目录下再按会话所属 Profile 分组创建子目录（默认 `false` 保持原目录布局，不做旧日志迁移）；默认/无分组归入 `ungrouped/`，内置虚拟分组 `__builtin__` → `builtin/`，`~/.ssh/config` 导入虚拟分组 `__sshconfig__` → `sshconfig/`；用户分组 id 按文件系统安全规则清洗（保留字母数字 `-` `_`，其余替换为 `_`，截断 64 字符，无有效字母数字时回退 `group`）；目录组件不含分隔符/`..`，路径不会逃逸日志根目录。
 - 调试日志（app log）始终使用固定策略：按 1 MiB 大小轮转、最多保留 5 个归档、不按时间/年龄清理、不压缩；`global.logging.app.rotation` 已移除，配置中出现按未知字段拒绝。
-- 默认路径：日志根 `<data-root>/logs`（解析见 docs/09 §4）；调试日志可用 `RABBY_LOG_DIR` 或 `global.logging.app.dir` 覆盖；会话日志默认 `<data-root>/logs/sessions/`，文件按 `<profile_id>-<session_id>.<timestamp>.log` 区分；相对 `logging.*.dir` 锚定 `<data-root>`。
+- 默认路径：日志根 `<data-root>/logs`（解析见 docs/09 §4）；调试日志可用 `RABBY_LOG_DIR` 或 `global.logging.app.dir` 覆盖；会话日志默认 `<data-root>/logs/sessions/`，文件名由 `filename_template`（默认 `{profile}-{session}`）决定，归档为 `<stem>.<timestamp>.log`；相对 `logging.*.dir` 锚定 `<data-root>`。
 - 不读取/不迁移旧版 `~/.config/rabby` 的配置/插件/日志数据。
 
 ## 4. 配置（`global.logging` 与 `runtime.logging`）
@@ -58,15 +61,20 @@ logging:
     enabled: false            # 新建会话默认是否录制
     # dir: <data-root>/logs/sessions
     format: raw               # raw | text | jsonl
-    timestamps: true
-    rotation: { schedule: daily, max_size_mb: 50, max_files: 20, max_age_days: 30, compress: false }
+    timestamps: true          # 仅 text/jsonl 生效
+    timestamp_template: "{rfc3339}"   # 时间戳模板，见 §2
+    filename_template: "{profile}-{session}"  # 文件名模板，见 §2
+    scope: output             # output（默认）| input | both；input/both 会记录键盘输入
+    skip_empty_lines: false   # 仅 text/jsonl 生效
+    group_dirs: false         # 按 Profile 分组创建子目录，见 §3
+    rotation: { schedule: daily, max_size_mb: 50, max_files: 20, max_age_days: 30, compress: false, max_duration_hours: 0, max_lines: 0 }
   highlights_enabled: true    # 终端高亮总开关（默认 true）
   highlights: []              # 默认组规则，见 §6
   highlight_groups: {}        # 命名高亮组（按会话/配置分组绑定；内置与 ~/.ssh/config 导入虚拟分组 __builtin__/__sshconfig__ 可显示但默认不启用），见 §6
   highlight_default_group: default  # 默认高亮组：缺省/空/default=隐式默认组 logging.highlights；命名组 id=该组作为默认组
 ```
 
-`logging.app` 仅包含 `enabled`/`dir`/`format`（固定轮转，不提供 `rotation` 配置）；`logging.sessions.rotation` 与 `runtime.logging.rotation` 为当前会话日志轮转配置。terminal Profile 的 `runtime.logging` 可覆盖 `input/output/format/rotation`；继承/extends 规则同配置系统。`logging.sessions.feature_enabled`（默认 `true`）是会话日志功能总开关：为 `false` 时不自动录制（覆盖 `enabled`、`group_defaults`/`profile_defaults` 与 `runtime.logging`），显式 `session.logging` 开启返回稳定错误码 `logging_disabled`（关闭录制与查询始终允许），热更新关闭时 Core 停止当前活动录制；GUI 隐藏会话日志页子配置与状态栏录制段，但保留 `sessions` 子配置。`logging.sessions.enabled: true` 仅在功能开关开启时作为新会话默认录制标志：新建会话自动打开日志并上报 `SessionInfo.recording: true`。实时开关（GUI 状态栏原生录制段、CLI `session logging --on/--off`、MCP `session_logging`）统一走 Core 原生 `session.logging` RPC，只影响当前会话，不修改配置文件。热更新只影响后续日志/写入，不追溯已写内容。
+`logging.app` 仅包含 `enabled`/`dir`/`format`（固定轮转，不提供 `rotation` 配置）；`logging.sessions.rotation` 与 `runtime.logging.rotation` 为当前会话日志轮转配置（含 `max_duration_hours`、`max_lines`）。terminal Profile 的 `runtime.logging` 可覆盖 `input/output/format/timestamps/timestamp_template/rotation`；继承/extends 规则同配置系统。`logging.sessions.scope`（`output` 默认 / `input` / `both`）决定记录流；全局 `logging.terminal_input: true` 会额外强制包含输入流（安全告警在 `profile.validate` 对 `terminal_input` 或 scope 含输入均报 `profile.semantic.logging_terminal_input`）；实时录制开关强制 `input=false, output=true`。`logging.sessions.skip_empty_lines` 仅对 `text/jsonl` 跳过空白行。`filename_template`/`timestamp_template`/`group_dirs` 均参与 `profile.validate` L3 校验与 GUI 设置页即时写回。`logging.sessions.feature_enabled`（默认 `true`）是会话日志功能总开关：为 `false` 时不自动录制（覆盖 `enabled`、`group_defaults`/`profile_defaults` 与 `runtime.logging`），显式 `session.logging` 开启返回稳定错误码 `logging_disabled`（关闭录制与查询始终允许），热更新关闭时 Core 停止当前活动录制；GUI 隐藏会话日志页子配置与状态栏录制段，但保留 `sessions` 子配置。`logging.sessions.enabled: true` 仅在功能开关开启时作为新会话默认录制标志：新建会话自动打开日志并上报 `SessionInfo.recording: true`。实时开关（GUI 状态栏原生录制段、CLI `session logging --on/--off`、MCP `session_logging`）统一走 Core 原生 `session.logging` RPC，只影响当前会话，不修改配置文件。热更新只影响后续日志/写入，不追溯已写内容。
 
 ## 5. Core 原生日志架构落点
 
@@ -104,7 +112,7 @@ logging:
 
 ## 7. 验收要点
 
-1. 调试/会话日志时间戳与 `timezone` 正确；轮转（时间/大小）、保留清理与归档命名正确，不截断字符/行。
+1. 调试/会话日志时间戳与 `timezone` 正确（含 `timestamp_template` 变量与 `raw` 忽略时间戳的语义）；轮转（时间/大小/时长/行数）、保留清理与归档命名正确，不截断字符/行；`filename_template` 与 `group_dirs` 按规则落盘且不覆盖既有文件/不逃逸目录。
 2. 慢磁盘不阻塞终端；日志/错误无秘密明文；会话日志默认关闭，录制开关状态在状态栏与 `SessionInfo.recording` 一致。
 3. 原生日志不受插件开关影响（不存在 `plugin_disabled` 语义）；关闭默认录制或实时停用后不新建/续写日志且不崩溃；CLI `logs` 只返回元数据。
 4. 高亮：优先级/多规则/宽字符映射正确，无效正则在 `profile.validate` 报诊断，仅可见行处理无明显性能回退。

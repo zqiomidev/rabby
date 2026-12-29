@@ -3282,6 +3282,98 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn session_logging_writes_timestamp_template_and_group_directory() {
+        #[cfg(windows)]
+        let (program, args) = ("cmd.exe", "args: [\"/Q\"]");
+        #[cfg(not(windows))]
+        let (program, args) = ("/bin/sh", "args: []");
+        let logs = tempfile::tempdir().unwrap();
+        let log_dir = logs.path().display().to_string().replace('\\', "/");
+        let yaml = format!(
+            "schema_version: 1\nid: local-group-log\nkind: terminal\ngroup: work\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args}\n"
+        );
+        let global = format!(
+            "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  timezone: utc\n  sessions:\n    enabled: true\n    dir: '{log_dir}'\n    format: text\n    timestamps: true\n    timestamp_template: '{{epoch}} {{date}} {{time}} {{offset}}'\n    filename_template: 'core-{{group}}-{{session}}'\n    group_dirs: true\n    scope: output\n"
+        );
+        let (_dir, state) = core_state(&[
+            ("global.yaml", global.as_str()),
+            ("local-group-log.yaml", yaml.as_str()),
+        ]);
+        let info = match call(
+            &state,
+            Request::SessionOpen {
+                profile_id: "local-group-log".into(),
+                background: false,
+            },
+        )
+        .await
+        {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        assert!(info.recording, "enabled=true records by default");
+        let marker = "GROUP_LOG_TIMESTAMP_MARKER";
+        let _ = call(
+            &state,
+            Request::SessionInput {
+                session_id: info.id.clone(),
+                target: Target::Session(info.id.clone()),
+                data_base64: BASE64.encode(format!("echo {marker}\r").as_bytes()),
+                source: ClientSource::Cli,
+            },
+        )
+        .await;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            let snap = state.supervisor.snapshot(&info.id).await.unwrap();
+            if snapshot_text(&snap).contains(marker) {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "marker never rendered");
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        call(&state, Request::SessionClose { session_id: info.id.clone() }).await;
+        let group_dir = logs.path().join("work");
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(4);
+        let mut found: Option<String> = None;
+        while tokio::time::Instant::now() < deadline {
+            if let Ok(rd) = std::fs::read_dir(&group_dir) {
+                for entry in rd.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if let Ok(content) = std::fs::read_to_string(entry.path()) {
+                        if content.contains(marker) {
+                            assert!(
+                                name.starts_with(&format!("core-work-{}.", info.id)),
+                                "filename template must render group/session: {name}"
+                            );
+                            found = Some(content);
+                            break;
+                        }
+                    }
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        }
+        let content = found.expect("log file written under group directory");
+        let marker_line = content
+            .lines()
+            .find(|line| line.contains(marker))
+            .expect("marker line present");
+        // `<epoch> <YYYY-MM-DD> <HH:MM:SS> Z INFO output ...`
+        let parts: Vec<&str> = marker_line.splitn(6, ' ').collect();
+        assert_eq!(parts.len(), 6, "{marker_line}");
+        assert!(parts[0].chars().all(|c| c.is_ascii_digit()), "{marker_line}");
+        assert_eq!(parts[1].len(), 10, "{marker_line}");
+        assert_eq!(parts[2].len(), 8, "{marker_line}");
+        assert_eq!(parts[3], "Z", "{marker_line}");
+        assert_eq!(parts[4], "INFO", "{marker_line}");
+        assert!(parts[5].starts_with("output "), "{marker_line}");
+    }
+
+    #[tokio::test]
     async fn logging_is_native_core_feature_and_builtin_style_ids_are_not_plugins() {
         #[cfg(windows)]
         let (program, args) = ("cmd.exe", "args: [\"/Q\"]");

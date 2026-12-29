@@ -306,14 +306,21 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     sessions:
       feature_enabled: true   # 会话日志功能总开关（默认 true）；false 时不自动录制且隐藏录制入口
       enabled: false          # 持久化“默认开启录制”标志：true 时新会话自动录制（状态栏可实时开关）
-      format: raw
-      timestamps: true
+      format: raw             # raw | text | jsonl（raw 忽略时间戳/空行跳过）
+      timestamps: true        # 仅 text/jsonl 生效
+      timestamp_template: "{rfc3339}"   # 内容时间戳模板（docs/08 §2）
+      filename_template: "{profile}-{session}"  # 文件名主干模板（docs/08 §2）
+      scope: output           # output | input | both（记录范围）
+      skip_empty_lines: false # text/jsonl 跳过空行
+      group_dirs: false       # 按 Profile 分组创建子目录（默认关闭）
       rotation:
         schedule: daily
         max_size_mb: 50
         max_files: 20
         max_age_days: 30
         compress: false
+        max_duration_hours: 0  # 单文件最长时长（0=不限）
+        max_lines: 0           # 单文件最大行数（0=不限）
     highlights:
       - id: errors
         pattern: '(?i)\b(ERROR|FATAL|panic)\b'
@@ -739,12 +746,14 @@ Profile 可以覆盖全局外观：
       input: false
       output: true
       format: text
+      timestamps: true
+      timestamp_template: "{rfc3339}"
       rotation:
         schedule: daily
         max_size_mb: 50
   ```
 
-`runtime.logging` 覆盖 `global.logging.sessions` 的开关/格式/轮转；默认会话日志关闭，开启前提示可能记录敏感输出。`global.logging.sessions.feature_enabled` 是会话日志功能总开关（默认 `true`）：为 `false` 时不自动录制（覆盖 `enabled`、分组/会话默认与 `runtime.logging`），显式 `session.logging` 开启返回 `logging_disabled`，热更新关闭时停止当前录制，GUI 隐藏会话日志配置内容与状态栏录制入口但保留会话日志子配置。`global.logging.sessions.enabled: true` 是持久化的“默认开启录制”标志：功能开启时新建会话自动开始录制；GUI 右下角状态栏的录制开关可对当前会话实时开始/停止（写入同一安全会话日志目录，权限/秘密永不出现在日志中），不会改变默认标志。时间戳与轮转详见 [08-logging.md](08-logging.md)。
+`runtime.logging` 覆盖 `global.logging.sessions` 的开关/格式/时间戳/轮转；默认会话日志关闭，开启前提示可能记录敏感输出。`global.logging.sessions.feature_enabled` 是会话日志功能总开关（默认 `true`）：为 `false` 时不自动录制（覆盖 `enabled`、分组/会话默认与 `runtime.logging`），显式 `session.logging` 开启返回 `logging_disabled`，热更新关闭时停止当前录制，GUI 隐藏会话日志配置内容与状态栏录制入口但保留会话日志子配置。`global.logging.sessions.enabled: true` 是持久化的“默认开启录制”标志：功能开启时新建会话自动开始录制；GUI 右下角状态栏的录制开关可对当前会话实时开始/停止（写入同一安全会话日志目录，权限/秘密永不出现在日志中），不会改变默认标志。`logging.sessions` 还支持 `filename_template`/`timestamp_template`/`scope`/`skip_empty_lines`/`group_dirs` 与轮转字段 `max_duration_hours`/`max_lines`（模板变量、`raw` 语义与分组目录规则见 [08-logging.md](08-logging.md) §2–§4）。
 
 `restart_on_profile_change`：`none` / `new-sessions-only` / `restart` / `prompt`。
 

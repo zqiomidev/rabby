@@ -22,7 +22,8 @@ use std::{
 use crate::{
     async_writer::AsyncLogWriter,
     config::{
-        safe_file_prefix, ResolvedSessionLog, SessionLogFormat, DEFAULT_QUEUE_CAPACITY,
+        render_filename_template, render_timestamp_template, FilenameTemplateContext,
+        ResolvedSessionLog, SessionLogFormat, DEFAULT_QUEUE_CAPACITY,
     },
     rotation::RollingWriter,
     stats::{WriterStats, WriterStatsSnapshot},
@@ -136,8 +137,22 @@ impl SessionLogSink {
         queue_capacity: usize,
     ) -> Result<Self, LogError> {
         let dir = config.resolve_dir();
-        let prefix = safe_file_prefix(profile_id, session_id);
         let formatter = TimestampFormatter::new(config.timezone);
+        let now = clock.now();
+        let date = formatter.date(now);
+        let time = formatter.safe_time(now);
+        let timestamp = formatter.file_stamp(now);
+        let ctx = FilenameTemplateContext {
+            profile_id,
+            session_id,
+            group: config.profile_group.as_deref(),
+            date: &date,
+            time: &time,
+            timestamp: &timestamp,
+        };
+        let rendered = render_filename_template(&config.filename_template, &ctx)
+            .map_err(|e| LogError::Init(format!("invalid session log filename template: {e}")))?;
+        let prefix = unique_log_prefix(&dir, &rendered);
         let stats = Arc::new(WriterStats::default());
         let rolling = RollingWriter::open(
             dir,
@@ -219,7 +234,7 @@ impl SessionLogSink {
                     return;
                 }
                 let ts = if self.config.timestamps {
-                    Some(self.formatter.rfc3339(self.clock.now()))
+                    Some(self.render_timestamp())
                 } else {
                     None
                 };
@@ -264,7 +279,19 @@ impl SessionLogSink {
         }
     }
 
+    fn render_timestamp(&self) -> String {
+        let now = self.clock.now();
+        render_timestamp_template(&self.config.timestamp_template, &self.formatter, now)
+            .unwrap_or_else(|_| self.formatter.rfc3339(now))
+    }
+
     fn format_line(&self, out: &mut String, stream: Stream, line: &str, ts: Option<&str>) {
+        if self.config.skip_empty_lines
+            && matches!(self.config.format, SessionLogFormat::Text | SessionLogFormat::Jsonl)
+            && line.trim().is_empty()
+        {
+            return;
+        }
         match self.config.format {
             SessionLogFormat::Text => {
                 if let Some(ts) = ts {
@@ -311,7 +338,7 @@ impl SessionLogSink {
             return;
         }
         let ts = if self.config.timestamps {
-            Some(self.formatter.rfc3339(self.clock.now()))
+            Some(self.render_timestamp())
         } else {
             None
         };
@@ -332,6 +359,21 @@ impl SessionLogSink {
             self.writer.enqueue(out.into_bytes());
         }
     }
+}
+
+/// Ensure a new session log never appends to an existing active file when the
+/// rendered filename template collides (e.g. a template without `{session}`).
+fn unique_log_prefix(dir: &std::path::Path, stem: &str) -> String {
+    if !dir.join(format!("{stem}.log")).exists() {
+        return stem.to_string();
+    }
+    for seq in 2u32..=100_000 {
+        let candidate = format!("{stem}-{seq}");
+        if !dir.join(format!("{candidate}.log")).exists() {
+            return candidate;
+        }
+    }
+    stem.to_string()
 }
 
 /// Decode bytes to text while carrying an incomplete UTF-8 sequence over to
@@ -401,6 +443,11 @@ mod tests {
             output,
             format,
             timestamps,
+            timestamp_template: crate::config::DEFAULT_TIMESTAMP_TEMPLATE.to_string(),
+            filename_template: crate::config::DEFAULT_FILENAME_TEMPLATE.to_string(),
+            skip_empty_lines: false,
+            group_dirs: false,
+            profile_group: None,
             dir: Some(dir.to_string_lossy().into_owned()),
             timezone: Timezone::Utc,
             rotation,
@@ -418,6 +465,8 @@ mod tests {
             max_files: 10,
             max_age_days: 0,
             compress: false,
+            max_duration_hours: 0,
+            max_lines: 0,
         }
     }
 
@@ -557,6 +606,148 @@ mod tests {
     }
 
     #[test]
+    fn custom_templates_group_dirs_and_skip_empty_lines_are_written() {
+        let clock = Arc::new(ManualClock::new(
+            Utc.with_ymd_and_hms(2026, 12, 23, 13, 30, 0).unwrap(),
+        ));
+        let dir = std::env::temp_dir().join(format!(
+            "pt-log-sink-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let config = ResolvedSessionLog {
+            enabled: true,
+            input: false,
+            output: true,
+            format: SessionLogFormat::Text,
+            timestamps: true,
+            timestamp_template: "{date} {time} {offset}".into(),
+            filename_template: "log-{session}-{group}-{date}".into(),
+            skip_empty_lines: true,
+            group_dirs: true,
+            profile_group: Some("work/team 1".into()),
+            dir: Some(dir.to_string_lossy().into_owned()),
+            timezone: Timezone::Utc,
+            rotation: rot(),
+        };
+        let mut sink =
+            SessionLogSink::with_clock("s-9", "prof", config, clock, 64).unwrap();
+        sink.log_output(b"hello\n\n   \nworld\n");
+        assert!(sink.shutdown(SESSION_CLOSE_TIMEOUT));
+        let group_dir = dir.join("work_team_1");
+        let files: Vec<_> = fs::read_dir(&group_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        let name = files[0].file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(
+            name,
+            "log-s-9-work_team_1-2026-12-23.2026-12-23T13-30-00.log"
+        );
+        let content = fs::read_to_string(&files[0]).unwrap();
+        assert_eq!(
+            content,
+            "2026-12-23 13:30:00 Z INFO output hello\n\
+             2026-12-23 13:30:00 Z INFO output world\n"
+        );
+        clean(&dir);
+    }
+
+    #[test]
+    fn filename_collision_never_overwrites_existing_log() {
+        let clock = Arc::new(ManualClock::new(
+            Utc.with_ymd_and_hms(2026, 12, 23, 13, 30, 0).unwrap(),
+        ));
+        let dir = std::env::temp_dir().join(format!(
+            "pt-log-sink-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("prof-s-dup.log"), "existing\n").unwrap();
+        let mut config = ResolvedSessionLog {
+            enabled: true,
+            input: false,
+            output: true,
+            format: SessionLogFormat::Raw,
+            timestamps: true,
+            timestamp_template: crate::config::DEFAULT_TIMESTAMP_TEMPLATE.to_string(),
+            filename_template: crate::config::DEFAULT_FILENAME_TEMPLATE.to_string(),
+            skip_empty_lines: false,
+            group_dirs: false,
+            profile_group: None,
+            dir: Some(dir.to_string_lossy().into_owned()),
+            timezone: Timezone::Utc,
+            rotation: rot(),
+        };
+        let mut sink =
+            SessionLogSink::with_clock("s-dup", "prof", config.clone(), clock.clone(), 64)
+                .unwrap();
+        sink.log_output(b"new\n");
+        assert!(sink.shutdown(SESSION_CLOSE_TIMEOUT));
+        assert_eq!(
+            fs::read_to_string(dir.join("prof-s-dup.log")).unwrap(),
+            "existing\n"
+        );
+        let files: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(files.len(), 2, "{files:?}");
+        let archived = files
+            .iter()
+            .find(|n| n.starts_with("prof-s-dup-2."))
+            .expect("collision suffix used");
+        assert_eq!(
+            fs::read_to_string(dir.join(archived)).unwrap(),
+            "new\n"
+        );
+        clean(&dir);
+    }
+
+    #[test]
+    fn invalid_filename_template_is_reported_as_log_error() {
+        let clock = Arc::new(ManualClock::new(
+            Utc.with_ymd_and_hms(2026, 12, 23, 13, 30, 0).unwrap(),
+        ));
+        let mut config = ResolvedSessionLog {
+            enabled: true,
+            input: false,
+            output: true,
+            format: SessionLogFormat::Raw,
+            timestamps: true,
+            timestamp_template: crate::config::DEFAULT_TIMESTAMP_TEMPLATE.to_string(),
+            filename_template: "../{bad}-{session}".into(),
+            skip_empty_lines: false,
+            group_dirs: false,
+            profile_group: None,
+            dir: Some(std::env::temp_dir().to_string_lossy().into_owned()),
+            timezone: Timezone::Utc,
+            rotation: rot(),
+        };
+        let res = SessionLogSink::with_clock("s-10", "prof", config.clone(), clock, 8);
+        assert!(res.is_err());
+        let tmp = tempfile::tempdir().unwrap();
+        config.filename_template = "{profile}-{session}".into();
+        config.dir = Some(tmp.path().to_string_lossy().into_owned());
+        assert!(SessionLogSink::with_clock(
+            "s-10",
+            "prof",
+            config,
+            Arc::new(ManualClock::new(
+                Utc.with_ymd_and_hms(2026, 12, 23, 13, 30, 0).unwrap(),
+            )),
+            8
+        )
+        .is_ok());
+    }
+
+    #[test]
     fn open_error_is_returned_not_panicking() {
         let clock = Arc::new(ManualClock::new(Utc.with_ymd_and_hms(2026, 12, 23, 13, 30, 0).unwrap()));
         let tmp = tempfile::tempdir().unwrap();
@@ -568,6 +759,11 @@ mod tests {
             output: true,
             format: SessionLogFormat::Raw,
             timestamps: true,
+            timestamp_template: crate::config::DEFAULT_TIMESTAMP_TEMPLATE.to_string(),
+            filename_template: crate::config::DEFAULT_FILENAME_TEMPLATE.to_string(),
+            skip_empty_lines: false,
+            group_dirs: false,
+            profile_group: None,
             dir: Some(file.join("nested").to_string_lossy().into_owned()),
             timezone: Timezone::Utc,
             rotation: rot(),

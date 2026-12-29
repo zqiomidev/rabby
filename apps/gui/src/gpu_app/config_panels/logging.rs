@@ -59,7 +59,8 @@ impl GuiApp {
         let mut body: Vec<AnyElement> = Vec::new();
         match active_tab {
             LogTab::Record => {
-                let defaults_rows = vec![
+                let is_raw = form.sessions_format == "raw";
+                let mut defaults_rows = vec![
                     FormRow::new(t("settings.logging.default_enabled"))
                         .description(t("settings.logging.default_enabled_desc"))
                         .control(toggle_switch(
@@ -70,19 +71,6 @@ impl GuiApp {
                             move |this, cx| {
                                 this.settings_ui.config_panels.logging.sessions_enabled =
                                     !form.sessions_enabled;
-                                this.commit_logging(cx);
-                            },
-                        ))
-                        .render(p),
-                    FormRow::new(t("settings.logging.timestamps"))
-                        .control(toggle_switch(
-                            "log-sess-timestamps",
-                            p,
-                            form.sessions_timestamps,
-                            cx,
-                            move |this, cx| {
-                                this.settings_ui.config_panels.logging.sessions_timestamps =
-                                    !form.sessions_timestamps;
                                 this.commit_logging(cx);
                             },
                         ))
@@ -116,27 +104,101 @@ impl GuiApp {
                         })
                         .render(p),
                 ];
+                // Raw keeps exact terminal bytes; timestamp controls only
+                // apply to text/jsonl (hidden for raw so no dead control).
+                if !is_raw {
+                    defaults_rows.push(
+                        FormRow::new(t("settings.logging.timestamps"))
+                            .control(toggle_switch(
+                                "log-sess-timestamps",
+                                p,
+                                form.sessions_timestamps,
+                                cx,
+                                move |this, cx| {
+                                    this.settings_ui.config_panels.logging.sessions_timestamps =
+                                        !form.sessions_timestamps;
+                                    this.commit_logging(cx);
+                                },
+                            ))
+                            .render(p),
+                    );
+                    if form.sessions_timestamps {
+                        let ts_err = field_err("sessions_timestamp_template");
+                        let ts_input = self.config_input(
+                            "log-sess-ts-template",
+                            &form.sessions_timestamp_template,
+                            false,
+                            window,
+                            cx,
+                        );
+                        let ts_box = input_box(
+                            p,
+                            Some(ts_input),
+                            p.metric(MetricsKey::ControlWidth),
+                            ts_err.is_some(),
+                        );
+                        defaults_rows.push(
+                            FormRow::new(t("settings.logging.timestamp_template"))
+                                .description(t("settings.logging.timestamp_template_desc"))
+                                .width(p.metric(MetricsKey::ControlWidth))
+                                .control(ts_box)
+                                .errors(
+                                    ts_err
+                                        .map(|msg| vec![(msg, true)])
+                                        .unwrap_or_default(),
+                                )
+                                .render(p),
+                        );
+                    }
+                }
                 body.push(section_card(
                     p,
                     Some(&t("settings.logging.section.defaults")),
                     defaults_rows,
                 ));
 
-                let content_rows = vec![
-                    FormRow::new(t("settings.logging.terminal_input"))
-                        .description(t("settings.logging.terminal_input_desc"))
-                        .control(toggle_switch(
-                            "log-terminal-input",
+                let mut content_rows = vec![FormRow::new(t("settings.logging.scope"))
+                    .description(t("settings.logging.scope_desc"))
+                    .width(select_width)
+                    .control({
+                        let kind = PanelDropdown::LogScope;
+                        self.panel_select(
                             p,
-                            form.terminal_input,
+                            "log-sess-scope",
+                            t_o(&form.sessions_scope),
+                            kind.clone(),
+                            open_kind.as_ref() == Some(&kind),
                             cx,
-                            move |this, cx| {
-                                this.settings_ui.config_panels.logging.terminal_input =
-                                    !form.terminal_input;
-                                this.commit_logging(cx);
-                            },
-                        ))
-                        .render(p),
+                        )
+                    })
+                    .errors(
+                        field_err("sessions_scope")
+                            .map(|msg| vec![(msg, true)])
+                            .unwrap_or_default(),
+                    )
+                    .render(p)];
+                if !is_raw {
+                    content_rows.push(
+                        FormRow::new(t("settings.logging.skip_empty_lines"))
+                            .description(t("settings.logging.skip_empty_lines_desc"))
+                            .control(toggle_switch(
+                                "log-sess-skip-empty",
+                                p,
+                                form.sessions_skip_empty_lines,
+                                cx,
+                                move |this, cx| {
+                                    this.settings_ui
+                                        .config_panels
+                                        .logging
+                                        .sessions_skip_empty_lines =
+                                        !form.sessions_skip_empty_lines;
+                                    this.commit_logging(cx);
+                                },
+                            ))
+                            .render(p),
+                    );
+                }
+                content_rows.push(
                     FormRow::new(t("settings.logging.environment"))
                         .control(toggle_switch(
                             "log-environment",
@@ -150,7 +212,7 @@ impl GuiApp {
                             },
                         ))
                         .render(p),
-                ];
+                );
                 body.push(section_card(
                     p,
                     Some(&t("settings.logging.section.content")),
@@ -173,12 +235,52 @@ impl GuiApp {
                 )
                 .invalid(dir_invalid)
                 .render(p, cx, |this, cx| this.choose_logging_dir(cx));
-                let storage_rows = vec![FormRow::new(t("settings.logging.dir"))
-                    .description(t("settings.logging.dir_desc"))
-                    .width(p.metric(MetricsKey::ControlWidth))
-                    .control(dir_control)
-                    .errors(dir_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
-                    .render(p)];
+                let filename_error = field_err("sessions_filename_template");
+                let filename_input = self.config_input(
+                    "log-sess-filename",
+                    &form.sessions_filename_template,
+                    false,
+                    window,
+                    cx,
+                );
+                let filename_box = input_box(
+                    p,
+                    Some(filename_input),
+                    p.metric(MetricsKey::ControlWidth),
+                    filename_error.is_some(),
+                );
+                let storage_rows = vec![
+                    FormRow::new(t("settings.logging.dir"))
+                        .description(t("settings.logging.dir_desc"))
+                        .width(p.metric(MetricsKey::ControlWidth))
+                        .control(dir_control)
+                        .errors(dir_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
+                        .render(p),
+                    FormRow::new(t("settings.logging.filename_template"))
+                        .description(t("settings.logging.filename_template_desc"))
+                        .width(p.metric(MetricsKey::ControlWidth))
+                        .control(filename_box)
+                        .errors(
+                            filename_error
+                                .map(|msg| vec![(msg, true)])
+                                .unwrap_or_default(),
+                        )
+                        .render(p),
+                    FormRow::new(t("settings.logging.group_dirs"))
+                        .description(t("settings.logging.group_dirs_desc"))
+                        .control(toggle_switch(
+                            "log-sess-group-dirs",
+                            p,
+                            form.sessions_group_dirs,
+                            cx,
+                            move |this, cx| {
+                                this.settings_ui.config_panels.logging.sessions_group_dirs =
+                                    !form.sessions_group_dirs;
+                                this.commit_logging(cx);
+                            },
+                        ))
+                        .render(p),
+                ];
                 body.push(section_card(
                     p,
                     Some(&t("settings.logging.section.storage")),
@@ -188,6 +290,8 @@ impl GuiApp {
                 let size_error = field_err("sessions_max_size_mb");
                 let files_error = field_err("sessions_max_files");
                 let age_error = field_err("sessions_max_age_days");
+                let duration_error = field_err("sessions_max_duration_hours");
+                let lines_error = field_err("sessions_max_lines");
                 let size_input = {
                     let e = self.config_input(
                         "log-sess-size",
@@ -217,6 +321,26 @@ impl GuiApp {
                         cx,
                     );
                     input_box(p, Some(e), numeric_width, age_error.is_some())
+                };
+                let duration_input = {
+                    let e = self.config_input(
+                        "log-sess-duration",
+                        &form.sessions_max_duration_hours,
+                        false,
+                        window,
+                        cx,
+                    );
+                    input_box(p, Some(e), numeric_width, duration_error.is_some())
+                };
+                let lines_input = {
+                    let e = self.config_input(
+                        "log-sess-lines",
+                        &form.sessions_max_lines,
+                        false,
+                        window,
+                        cx,
+                    );
+                    input_box(p, Some(e), numeric_width, lines_error.is_some())
                 };
                 let rotation_rows = vec![
                     FormRow::new(t("settings.logging.rotation_schedule"))
@@ -248,6 +372,22 @@ impl GuiApp {
                         .width(numeric_width)
                         .control(age_input)
                         .errors(age_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
+                        .render(p),
+                    FormRow::new(t("settings.logging.max_duration_hours"))
+                        .description(t("settings.logging.max_duration_desc"))
+                        .width(numeric_width)
+                        .control(duration_input)
+                        .errors(
+                            duration_error
+                                .map(|msg| vec![(msg, true)])
+                                .unwrap_or_default(),
+                        )
+                        .render(p),
+                    FormRow::new(t("settings.logging.max_lines"))
+                        .description(t("settings.logging.max_lines_desc"))
+                        .width(numeric_width)
+                        .control(lines_input)
+                        .errors(lines_error.map(|msg| vec![(msg, true)]).unwrap_or_default())
                         .render(p),
                     FormRow::new(t("settings.logging.compress"))
                         .control(toggle_switch(
@@ -471,16 +611,26 @@ impl GuiApp {
         f.sessions_max_size_mb = get("log-sess-size", &f.sessions_max_size_mb);
         f.sessions_max_files = get("log-sess-files", &f.sessions_max_files);
         f.sessions_max_age_days = get("log-sess-age", &f.sessions_max_age_days);
+        f.sessions_max_duration_hours = get("log-sess-duration", &f.sessions_max_duration_hours);
+        f.sessions_max_lines = get("log-sess-lines", &f.sessions_max_lines);
+        f.sessions_timestamp_template =
+            get("log-sess-ts-template", &f.sessions_timestamp_template);
+        f.sessions_filename_template =
+            get("log-sess-filename", &f.sessions_filename_template);
     }
 }
 
-/// Panel input keys backed by numeric logging rotation fields, paired with
+/// Panel input keys backed by numeric/template logging fields, paired with
 /// the parsed form value that should be displayed for them.
-fn logging_numeric_panel_fields(form: &LoggingForm) -> [(&'static str, &str); 3] {
+fn logging_numeric_panel_fields(form: &LoggingForm) -> [(&'static str, &str); 7] {
     [
         ("log-sess-size", form.sessions_max_size_mb.as_str()),
         ("log-sess-files", form.sessions_max_files.as_str()),
         ("log-sess-age", form.sessions_max_age_days.as_str()),
+        ("log-sess-duration", form.sessions_max_duration_hours.as_str()),
+        ("log-sess-lines", form.sessions_max_lines.as_str()),
+        ("log-sess-ts-template", form.sessions_timestamp_template.as_str()),
+        ("log-sess-filename", form.sessions_filename_template.as_str()),
     ]
 }
 

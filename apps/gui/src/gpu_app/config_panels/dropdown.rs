@@ -153,6 +153,13 @@ impl GuiApp {
                     .map(|value| item(t_o(value), value == current))
                     .collect()
             }
+            PanelDropdown::LogScope => {
+                let current = self.settings_ui.config_panels.logging.sessions_scope.as_str();
+                ["output", "input", "both"]
+                    .into_iter()
+                    .map(|value| item(t_o(value), value == current))
+                    .collect()
+            }
             PanelDropdown::HlGroup(group_id) => {
                 let bound = self
                     .settings
@@ -290,6 +297,15 @@ impl GuiApp {
                 const VALUES: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
                 if let Some(value) = VALUES.get(index) {
                     self.settings_ui.config_panels.logging.level = (*value).to_string();
+                }
+                self.commit_logging(cx);
+            }
+            PanelDropdown::LogScope => {
+                const VALUES: [&str; 3] = ["output", "input", "both"];
+                if let Some(value) = VALUES.get(index) {
+                    let logging = &mut self.settings_ui.config_panels.logging;
+                    logging.sessions_scope = (*value).to_string();
+                    logging.terminal_input = matches!(*value, "input" | "both");
                 }
                 self.commit_logging(cx);
             }
