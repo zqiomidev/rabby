@@ -335,6 +335,8 @@ Windows 上通过：
 
 - 同一串口不能被多个 Session 同时打开。
 
+- 默认串口 Profile（自动检测、新建模板、快速连接）使用 `line_ending: auto`，终端 Enter 的单个 CR 原样写入设备，不做 CRLF 二次转换；用户仍可在 Profile 中显式配置 `line_ending` 覆盖。
+
 - Windows COM 端口名称与 USB VID/PID 需要展示。
 
 ## 8. Telnet

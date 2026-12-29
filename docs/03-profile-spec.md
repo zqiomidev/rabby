@@ -532,7 +532,7 @@ WSL 仅 Windows 可用。Core 通过 `wsl.exe` 启动 PTY，并解析发行版�
     stop_bits: one
     flow_control: none
     encoding: utf-8
-    line_ending: crlf
+    line_ending: auto       # 默认透传终端输入（Enter 发送单个 CR）；可手动改为 lf / crlf / cr
     slow_send: false        # 慢速逐字节发送（部分设备需要）
     # 流处理与高级选项（Tabby 对应字段；缺省不改变行为）
     input_mode: local-echo  # normal / local-echo / readline / readline-hex
@@ -590,7 +590,7 @@ Windows 示例设备：`COM3`。校验位支持 `none/even/odd/mark/space`（Mar
 | WSL | `wsl` | `distro`、`shell.preset: auto`（Windows） |
 | Telnet | `telnet` | `host`、`port: 23`、`input_mode: readline`、`output_newlines: crlf` |
 | 原始套接字 | `telnet` | `host`、`port: 1234`、`input_mode: local-echo`、`output_newlines: crlf` |
-| 串口 | `serial` | `device`（如 `COM3`）、`baud_rate: 115200`、8N1、无流控 |
+| 串口 | `serial` | `device`（如 `COM3`）、`baud_rate: 115200`、8N1、无流控、`encoding: utf-8`、`line_ending: auto` |
 
 内置连接类型仅作为可复制骨架；具体取值由用户编辑（密钥仍通过 `secret://` 引用）。
 
@@ -611,7 +611,7 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 | 本机 Shell | `auto-shell-powershell`、`auto-shell-cmd`（Windows）；`auto-shell-zsh`、`auto-shell-fish`（Unix） | `PowerShell` / `Command Prompt` / `Zsh` / `Fish`；`connection.type: local` + 对应 `shell.preset` | 仅当对应可执行文件存在时生成；不重复生成 Bash（静态内置 `local-bash`/`git-bash` 已覆盖，GUI 按平台只显示其一）；静态内置项保持不变 |
 | `~/.ssh/config` | `auto-ssh-<slug>`（按别名小写 slug；冲突追加 `-2`…） | 名称固定取 Host 别名（目标 `user@host:port` 由 GUI 作为次级描述显示，不重复）；`connection.type: ssh`、`host`、`port`（仅显式指定时）、`username`、`auth`、`known_hosts.policy: accept-new`、可选 `jump_hosts` | 仅可连接的 `Host` 别名；见下方规则 |
 | WSL | `auto-wsl-<slug>` | `WSL · <distro>`；`connection.type: wsl`、`distro`、`shell.preset: auto` | 仅 Windows；通过 `wsl.exe --list --quiet` 枚举，UTF-16LE 正确解码，空结果回退 `--list --verbose`；过滤 `docker-desktop*` 后端辅助发行版与提示/非法行 |
-| 串口 | `auto-serial-<slug>` | 友好名（如 `USB-SERIAL CH340 (COM3)`）或设备名；`connection.type: serial`、`device`、`baud_rate: 115200`、8N1、`flow_control: none`、`encoding: utf-8`、`line_ending: crlf` | Windows 枚举 `COM*`（`HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` + SetupAPI `Ports` 友好名）；Linux 仅 `/dev/ttyUSB*`、`/dev/ttyACM*`（不列 `/dev/ttyS*`）；macOS `/dev/cu.*`；忽略不可读/异常设备 |
+| 串口 | `auto-serial-<slug>` | 友好名（如 `USB-SERIAL CH340 (COM3)`）或设备名；`connection.type: serial`、`device`、`baud_rate: 115200`、8N1、`flow_control: none`、`encoding: utf-8`、`line_ending: auto` | Windows 枚举 `COM*`（`HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` + SetupAPI `Ports` 友好名）；Linux 仅 `/dev/ttyUSB*`、`/dev/ttyACM*`（不列 `/dev/ttyS*`）；macOS `/dev/cu.*`；忽略不可读/异常设备 |
 
 `~/.ssh/config` 解析细节（Windows 使用 `%USERPROFILE%\.ssh\config`，Unix 使用 `$HOME/.ssh/config`）：
 
