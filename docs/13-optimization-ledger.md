@@ -23,7 +23,7 @@ tags: [process, ledger, improvement]
 - 最后更新：2026-12-29
 - 本轮 P0/P1（已处理，见 §4）：AGENTS/docs 文档冲突收敛、优化账本与自我提升 Skill、测试/构建并发规范与脚本、GUI e2e 脚本向 UIA/新 UI 适配、locale 死 key 清理。
 - 兼容清理阶段 1–3 已完成并线性整合（见 §4 与 OPT-014）；`docs/PROGRESS.md`、`CHANGELOG.md`、`AGENTS.md` 已同步本轮无注释模板与 `local-default` 删除语义。
-- 待处理：P2 13 项 + P3 7 项（见 §2/§3），其中 OPT-003 部分已由 WT1 `refactor/ui-module-split` 与 2026-12-28 共享控件整合覆盖；2026-12-28 已落地方案 B/下拉交互/统一路径控件/高亮与快速命令布局/缓存行数/虚拟会话组/常规页增强/Windows 打包（见 §4），其余条目保持待处理。
+- 待处理：P2 9 项 + P3 7 项（见 §2/§3，含本轮新增 OPT-016），其中 OPT-003 部分已由 WT1 `refactor/ui-module-split` 与 2026-12-28 共享控件整合覆盖；2026-12-28 已落地方案 B/下拉交互/统一路径控件/高亮与快速命令布局/缓存行数/虚拟会话组/常规页增强/Windows 打包（见 §4），其余条目保持待处理。
 
 ## 2. 待处理优化项（P2-P3）
 
@@ -44,6 +44,7 @@ tags: [process, ledger, improvement]
 | OPT-013 | P3 | CLI/GUI 对齐 | 调研 CLI/GUI | 阶段 1 已派发（`feat/cli-gui-alignment`: attach 重同步/帮助纠偏、core mcp、profile create/delete、session stats/history/read/snapshot --format/open-dir）；阶段 2 仍缺：GUI 设置类 CLI 命令全覆盖、插件授权编辑、日志/高亮/快捷键等管理命令、CLI attach raw TTY/full-screen、GUI 是否复用 core-client 的架构决策 | 等阶段 1 合并后按 CLI/GUI 对齐报告评估阶段 2 范围与优先级 | needs-decision |
 | OPT-014 | P3 | 兼容清理 | 合规总则 / WT2 审计 | `AGENTS.md` 新总则禁止 `<1.0.0` 兼容；只读审计完成；阶段 1（A01/A02/A04/A06/A07/A08/A31/A35/A36/A37/A38/C02/C05/C06/C11）已合并 `8146423`/`39b382c`；阶段 2/3 与收尾整合完成（插件/协议/IPC/Core/SDK/主题/文档/e2e，删除 `local-default` 兼容链路与全部 Profile 模板注释） | 已按审计分批清理并同步 docs/tests/e2e；后续新增功能继续遵循禁兼容总则 | done |
 | OPT-015 | P3 | 文档/Skill 体系 | 回顾全员 | 文档真相源层级、mockup 评审标注、Skill 路径引用与能力清单易漂移；需持续维护“用户最新拍板 > 任务 prompt/mockup > docs/12 > docs/06 架构 > AGENTS/Skill/e2e”优先级 | 每次任务复盘核对冲突并记录；清理 mockup 评审标注或提供干净版本；保持 AGENTS/Skill 入口唯一 | open |
+| OPT-016 | P2 | 流程协作/构建 | WT2 串口/终端修复任务 | `scripts/dev/cargo-parallel.sh` 的锁目录在 owner 进程异常退出后残留（本轮 wt-5 owner pid=187 已无进程，wt-2/wt-4 等待 10+ 分钟），只能人工删除或等 1800s 超时 | 在等锁循环中校验 owner pid 存活/锁 mtime，安全回收陈旧锁并记录日志；保留活跃构建互斥，补脚本自测/文档 | open |
 
 ## 3. 需产品/架构拍板清单
 
@@ -79,6 +80,7 @@ tags: [process, ledger, improvement]
 | 2026-12-28 | CLI 薄壳化与 Release 体积优化（P1） | `rabby mcp` 改为启动 `rabby-daemon --mcp-stdio`；mcp-server HTTP feature 仅 Core 启用；新增 `profile.import` Core RPC（cli import 改为 Core 校验/写入）；profile `validation` feature 可选、内置模板移至 profile、移除 CLI profile-store/logging/serde_yaml 直接依赖；CLI Release 11,293,696→3,396,608 字节（-69.9%）；core e2e 236 + mcp e2e 24 + workspace/GUI 测试通过 |
 | 2026-12-28 | 真机 GUI e2e 全量回归与脚本修复（P1） | `1f23bb5`：MCP 模块按 master 开关关闭的默认夹具先启用再验证 3 Tab；下拉辅助增加打开/关闭重试避免切换竞态；真机 11 模块 / 351 checks 全通过，无头子 Agent 复跑 749/223/272/27 全通过，debug/release 重建完成 |
 | 2026-12-29 | 终端 scrollback 连续滚动与轻量滚动条（P1/P2） | `TerminalGrid::frame` 修正滚动窗口（原 offset>rows 后固定显示最新历史行导致滑不动）；GUI 本地 scrollback 容量与 `session.history` 请求改按 `terminal.scrollback_lines`（Profile 覆盖优先，移除 1000 硬编码），向上滚动按 `history.seq` 刷新 Core 完整历史；删除「已回滚 N 行 / 回到底部」指示条及 locale/测试；新增令牌化轻量垂直滚动条（点击/拖动跳转）；补充 terminal-render 滚动/边界测试与 GUI 源码守护 |
+| 2026-12-29 | 串口默认换行/波特率重连/状态栏位置与终端滚动条（WT2 `fix/serial-terminal-issues`） | `46cd25f` 串口默认 `line_ending` 改 `auto`（自动检测/新建模板/快速连接 + docs/03/05）；`28e87f1` Core 串口瞬时占用有界重试 + 重连 factory 重读最新 Profile，GUI 自动检测只读 Profile 改物化 `serial-<port>`、串口重连刷新 Profile 并在参数变化时原位重开；`a6b2c40` 串口修改波特率入口移至右侧操作区重连左侧；`2be04a6` 新增 `metrics.scrollbar.width=10` 并加宽贴边终端滚动条（同步主题内置 YAML/docs/07/12/源码测试）；`2138b6c` 修复 `TerminalGrid` 空白行重叠误判大滚动导致 `help` 回看滚动历史污染并补回归测试；真实 COM3 短测通过，GUI lib 232 passed/1 ignored、源码断言 30 passed、非 GUI 全量 check/受影响 crate 测试/docs 校验通过 |
 
 ## 5. 新增条目模板
 
