@@ -76,6 +76,7 @@ related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-de
 
 - 单测：`rabby-adapter-ssh` SFTP v3 帧编解码/路径安全/mode 字符串/状态映射；`rabby-core` SFTP RPC 路由、错误码、秘密不泄漏、生命周期清理；`rabby-gui` 状态栏条件/顺序、侧栏状态机、拖拽 API 接线、i18n 与令牌源码守护。
 - 真机 GUI e2e：`connections` 模块在真实 SSH 会话内验证 `status-sftp` 按钮、侧栏打开（刷新/新建目录控件）、经同一会话列出远端主目录与关闭；拖入上传/拖出下载（含 staging 预取时序）尚未纳入真机 e2e 自动化；符号链接不跟随、不递归；不提供文件权限修改与远程终端命令执行。
+- **SFTP 不支持场景（真实 WSL 复现与复跑）**：`scripts/runtime/run-sftp-unsupported-e2e.sh` 在 WSL `Ubuntu-24.04` 启动独立临时 sshd（默认端口 2224，配置显式**不含** `Subsystem sftp`，不干扰共享 2222/2223；不修改系统 sshd 配置，退出时按临时 PID 停止并删除目录），以临时 `RABBY_DATA_DIR`/Profile 启动 Core：先正常打开 SSH 终端会话，再调用 `rabby sftp open <session_id>` 并要求无头清理（不启动 GUI）。真实复现（合并前分支，实测）：OpenSSH 服务端在收到子系统请求后立即回复 `subsystem request failed`（sshd 日志 `subsystem request for sftp ... failed, subsystem not found`），但当前 `russh 0.67.1` 的 `Channel::request_subsystem` 仅发送请求不等待确认，客户端随后等待 `SSH_FXP_VERSION` 直至 `connect_timeout_seconds`（测试配置 8s），表现为 `code=ssh_connect_failed`、`message=SSH connection to 127.0.0.1:2224 failed: SFTP connection setup timed out after 8s`、耗时约 8.1s。合并 `sftp_unsupported` 映射后，脚本默认断言稳定错误码 `sftp_unsupported`、错误消息友好（非空、≤512 字符、提及 SFTP/subsystem、无 panic/backtrace/内部调试信息）、错误/CLI stderr/Core 日志不泄漏私钥且 SSH 会话仍存活；复跑：`cargo build -p rabby-core -p rabby-cli && bash scripts/runtime/run-sftp-unsupported-e2e.sh`（`EXPECT_CODE=ssh_connect_failed` 可观察合并前行为；`KEEP_TMP=1` / `KEEP_SSHD=1` 保留现场，结束前确认 2224 端口与临时目录已清理）。
 
 ## 9. SCP v1 客户端（CLI / MCP，无 GUI）
 
