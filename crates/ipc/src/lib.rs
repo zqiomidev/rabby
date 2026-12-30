@@ -127,15 +127,23 @@ fn pipe_path(raw: &str) -> String {
 // ---------------------------------------------------------------------------
 
 /// Serialize `value` into a length-prefixed frame (without writing to a stream).
+///
+/// Writes the 4-byte length placeholder once, serializes the JSON directly into
+/// the same buffer, then backfills the length — avoiding the extra payload Vec
+/// and full-frame memcpy of `serde_json::to_vec` + `build_frame`.
 pub fn encode_frame<T: Serialize>(value: &T) -> Result<Vec<u8>, IpcError> {
-    let payload = serde_json::to_vec(value)?;
-    if payload.len() > MAX_FRAME_BYTES {
+    let mut out = Vec::with_capacity(256);
+    out.extend_from_slice(&[0u8; 4]);
+    serde_json::to_writer(&mut out, value)?;
+    let payload_len = out.len() - 4;
+    if payload_len > MAX_FRAME_BYTES {
         return Err(IpcError::FrameTooLarge {
-            len: payload.len() as u32,
+            len: payload_len as u32,
             max: MAX_FRAME_BYTES,
         });
     }
-    Ok(build_frame(&payload))
+    out[..4].copy_from_slice(&(payload_len as u32).to_le_bytes());
+    Ok(out)
 }
 
 /// Wrap an already-serialized JSON payload in a length-prefixed frame.
@@ -264,23 +272,20 @@ pub async fn write_frame_async<W: AsyncWrite + Unpin>(
 }
 
 /// Write one frame and report wire bytes + JSON encode time.
+///
+/// Uses the single-buffer [`encode_message`] codec. No per-frame `flush()` is
+/// issued on this high-throughput path: the IPC transports (Windows named pipe
+/// and Unix domain socket) are unbuffered, so `write_all` already hands the
+/// complete frame to the OS immediately without delaying urgent responses.
 pub async fn write_frame_async_stats<W: AsyncWrite + Unpin>(
     writer: &mut W,
     msg: &Message,
 ) -> Result<FrameStats, IpcError> {
     let start = std::time::Instant::now();
-    let payload = serde_json::to_vec(msg)?;
+    let frame = encode_message(msg)?;
     let encode_nanos = start.elapsed().as_nanos().min(u64::MAX as u128) as u64;
-    if payload.len() > MAX_FRAME_BYTES {
-        return Err(IpcError::FrameTooLarge {
-            len: payload.len() as u32,
-            max: MAX_FRAME_BYTES,
-        });
-    }
-    let frame = build_frame(&payload);
     let bytes = frame.len();
     writer.write_all(&frame).await?;
-    writer.flush().await?;
     Ok(FrameStats {
         bytes,
         encode_nanos,
@@ -612,6 +617,21 @@ mod tests {
             let decoded = read_frame_sync(&mut cursor).unwrap();
             assert_same_message(&decoded, &msg);
             assert_eq!(cursor.position() as usize, cursor.get_ref().len());
+        }
+    }
+
+    #[test]
+    fn encode_frame_matches_length_prefix_plus_json_bytes() {
+        for msg in [
+            sample_request(),
+            Message::Response { id: 7, body: Response::Ok },
+            Message::Event(Event::TerminalResync { session_id: "s1".into(), latest_seq: 42 }),
+        ] {
+            let expected = build_frame(&serde_json::to_vec(&msg).unwrap());
+            let actual = encode_message(&msg).unwrap();
+            assert_eq!(actual, expected);
+            let decoded = decode_frame_payload(&actual[4..]).unwrap();
+            assert_same_message(&decoded, &msg);
         }
     }
 

@@ -21,12 +21,18 @@ use rabby_protocol::{
     PROTOCOL_VERSION,
 };
 use tokio::io::AsyncReadExt;
-use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{self, Receiver, Sender};
 
 /// Internal request id reserved for the worker-owned `system.hello` handshake.
 const HANDSHAKE_ID: u64 = u64::MAX;
 /// Internal request id for worker-owned data-plane detach requests.
 const INTERNAL_DETACH_ID: u64 = u64::MAX - 1;
+/// Bounded UI -> worker command queue. Overflow returns an explicit request
+/// error instead of silently hanging the caller.
+const CLIENT_COMMAND_CAPACITY: usize = 256;
+/// Bounded worker -> UI event queue. Overflow coalesces dropped deltas into
+/// `TerminalResync` recovery markers (PERF-08).
+const CLIENT_EVENT_CAPACITY: usize = 1024;
 
 /// Connection state surfaced to the UI. Never pretend to be online while
 /// disconnected.
@@ -72,8 +78,9 @@ pub struct IpcClient {
     pub client_name: String,
     pub socket_name: String,
     next_id: AtomicU64,
-    cmd_tx: UnboundedSender<ClientCommand>,
-    events_rx: Option<UnboundedReceiver<ClientEvent>>,
+    cmd_tx: Sender<ClientCommand>,
+    event_tx: Sender<ClientEvent>,
+    events_rx: Option<Receiver<ClientEvent>>,
     last_seq: Mutex<HashMap<String, u64>>,
 }
 
@@ -111,9 +118,10 @@ impl IpcClient {
 
     fn new_with_options(socket_name: Option<&str>, auto_launch: bool) -> Self {
         let resolved = rabby_core_client::resolve_endpoint(socket_name).socket;
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-        let (event_tx, events_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel(CLIENT_COMMAND_CAPACITY);
+        let (event_tx, events_rx) = mpsc::channel(CLIENT_EVENT_CAPACITY);
         let socket = resolved.clone();
+        let worker_event_tx = event_tx.clone();
         let _ = std::thread::Builder::new()
             .name("gui-ipc".into())
             .spawn(move || {
@@ -121,7 +129,7 @@ impl IpcClient {
                     .enable_all()
                     .build()
                     .expect("build IPC tokio runtime");
-                runtime.block_on(worker_main(socket, auto_launch, cmd_rx, event_tx));
+                runtime.block_on(worker_main(socket, auto_launch, cmd_rx, worker_event_tx));
             });
         Self {
             protocol_version: PROTOCOL_VERSION,
@@ -129,13 +137,14 @@ impl IpcClient {
             socket_name: resolved,
             next_id: AtomicU64::new(1),
             cmd_tx,
+            event_tx,
             events_rx: Some(events_rx),
             last_seq: Mutex::new(HashMap::new()),
         }
     }
 
     /// Take ownership of the event receiver exactly once (used by the UI task).
-    pub fn take_event_receiver(&mut self) -> Option<UnboundedReceiver<ClientEvent>> {
+    pub fn take_event_receiver(&mut self) -> Option<Receiver<ClientEvent>> {
         self.events_rx.take()
     }
 
@@ -148,7 +157,17 @@ impl IpcClient {
     fn send_request(&self, body: Request) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let message = Message::Request { id, body };
-        let _ = self.cmd_tx.send(ClientCommand::Send { message });
+        if let Err(err) = self.cmd_tx.try_send(ClientCommand::Send { message }) {
+            // Never silently drop a request: report an explicit error so the
+            // UI does not wait forever for a response id that will never arrive.
+            if matches!(err, mpsc::error::TrySendError::Full(_)) {
+                tracing::warn!(id, "GUI IPC command queue full; rejecting request");
+                let _ = self.event_tx.try_send(ClientEvent::RequestError {
+                    id,
+                    message: "IPC command queue full".into(),
+                });
+            }
+        }
         id
     }
 
@@ -492,20 +511,75 @@ impl IpcClient {
     }
 }
 
+/// Bounded event emitter with delta-overflow coalescing. Deltas dropped when
+/// the UI event queue is full are folded into one `TerminalResync` per affected
+/// session so the UI recovers from a snapshot instead of showing stale state.
+struct EventEmitter {
+    tx: Sender<ClientEvent>,
+    resync_pending: HashSet<String>,
+}
+
+impl EventEmitter {
+    fn new(tx: Sender<ClientEvent>) -> Self {
+        Self {
+            tx,
+            resync_pending: HashSet::new(),
+        }
+    }
+
+    fn emit(&mut self, event: ClientEvent) {
+        match self.tx.try_send(event) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(ev)) => match ev {
+                ClientEvent::Event(Event::TerminalDelta(delta)) => {
+                    tracing::debug!(session = %delta.session_id, "GUI event queue full: dropping delta");
+                    self.resync_pending.insert(delta.session_id);
+                }
+                ClientEvent::Event(Event::TerminalResync { session_id, .. }) => {
+                    self.resync_pending.insert(session_id);
+                }
+                ClientEvent::Response { .. } => {
+                    tracing::warn!("GUI event queue full: dropping response");
+                }
+                _ => {
+                    tracing::warn!("GUI event queue full: dropping control event");
+                }
+            },
+            Err(mpsc::error::TrySendError::Closed(_)) => return,
+        }
+        if !self.resync_pending.is_empty() {
+            let sessions: Vec<String> = self.resync_pending.iter().cloned().collect();
+            for session_id in sessions {
+                match self.tx.try_send(ClientEvent::Event(Event::TerminalResync {
+                    session_id: session_id.clone(),
+                    latest_seq: 0,
+                })) {
+                    Ok(()) => {
+                        self.resync_pending.remove(&session_id);
+                    }
+                    Err(mpsc::error::TrySendError::Full(_)) => break,
+                    Err(mpsc::error::TrySendError::Closed(_)) => return,
+                }
+            }
+        }
+    }
+}
+
 async fn worker_main(
     socket: String,
     auto_launch: bool,
-    mut cmd_rx: UnboundedReceiver<ClientCommand>,
-    event_tx: UnboundedSender<ClientEvent>,
+    mut cmd_rx: Receiver<ClientCommand>,
+    event_tx: Sender<ClientEvent>,
 ) {
+    let mut emitter = EventEmitter::new(event_tx);
     let mut throttle = core_launch::LaunchThrottle::default();
     let mut announced_launch = false;
     loop {
-        let _ = event_tx.send(ClientEvent::Connection(ConnectionStatus::Connecting));
-        match connect_and_handshake(&socket, &event_tx).await {
+        emitter.emit(ClientEvent::Connection(ConnectionStatus::Connecting));
+        match connect_and_handshake(&socket, &mut emitter).await {
             Ok(conn) => {
                 announced_launch = false;
-                if !serve_connected(conn, &mut cmd_rx, &event_tx).await {
+                if !serve_connected(conn, &mut cmd_rx, &mut emitter).await {
                     return;
                 }
             }
@@ -522,7 +596,7 @@ async fn worker_main(
                         launch_hint = Some(hint.to_string());
                         if !announced_launch {
                             announced_launch = true;
-                            let _ = event_tx.send(ClientEvent::CoreLaunch(hint.to_string()));
+                            emitter.emit(ClientEvent::CoreLaunch(hint.to_string()));
                         }
                     }
                 }
@@ -530,7 +604,7 @@ async fn worker_main(
                     Some(hint) => format!("{reason} · {hint}"),
                     None => reason,
                 };
-                let _ = event_tx.send(ClientEvent::Connection(ConnectionStatus::Offline { reason }));
+                emitter.emit(ClientEvent::Connection(ConnectionStatus::Offline { reason }));
                 // Back off before retrying; still drain queued requests so the
                 // UI gets explicit offline errors instead of hanging.
                 let mut immediate = false;
@@ -546,7 +620,7 @@ async fn worker_main(
                         cmd = cmd_rx.recv() => match cmd {
                             Some(ClientCommand::Send { message }) => {
                                 if let Message::Request { id, .. } = message {
-                                    let _ = event_tx.send(ClientEvent::RequestError {
+                                    emitter.emit(ClientEvent::RequestError {
                                         id,
                                         message: "Core is offline".into(),
                                     });
@@ -571,7 +645,7 @@ async fn worker_main(
 
 async fn connect_and_handshake(
     socket: &str,
-    event_tx: &UnboundedSender<ClientEvent>,
+    emitter: &mut EventEmitter,
 ) -> Result<rabby_ipc::IpcConnection, String> {
     let mut conn = tokio::time::timeout(
         Duration::from_millis(1500),
@@ -607,7 +681,7 @@ async fn connect_and_handshake(
                             "protocol version mismatch: core={protocol_version}, gui={PROTOCOL_VERSION}"
                         ));
                     }
-                    let _ = event_tx.send(ClientEvent::Connection(ConnectionStatus::Online {
+                    emitter.emit(ClientEvent::Connection(ConnectionStatus::Online {
                         protocol_version,
                         capabilities,
                     }));
@@ -621,41 +695,74 @@ async fn connect_and_handshake(
                 }
             },
             Message::Event(event) => {
-                let _ = event_tx.send(ClientEvent::Event(event));
+                emitter.emit(ClientEvent::Event(event));
             }
             _ => {}
         }
     }
 }
 
-/// Decode one complete length-prefixed frame from `buf`, if available.
+/// Decode one complete length-prefixed frame starting at `cursor`, returning
+/// the frame result and advancing `cursor` past its bytes. Reads the payload
+/// directly from the slice via `from_slice`, avoiding a per-frame `to_vec()`.
 /// Used with cancel-safe `AsyncReadExt::read` so a pending command can never
 /// drop a partially-read frame and desynchronize the stream.
-fn decode_buffered_frame(buf: &mut Vec<u8>) -> Option<Result<Message, rabby_ipc::IpcError>> {
-    if buf.len() < 4 {
+fn decode_buffered_frame_at(
+    buf: &[u8],
+    cursor: &mut usize,
+) -> Option<Result<Message, rabby_ipc::IpcError>> {
+    if buf.len() < *cursor + 4 {
         return None;
     }
-    let len = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
+    let len = u32::from_le_bytes([
+        buf[*cursor],
+        buf[*cursor + 1],
+        buf[*cursor + 2],
+        buf[*cursor + 3],
+    ]) as usize;
     if len > MAX_FRAME_BYTES {
         return Some(Err(rabby_ipc::IpcError::FrameTooLarge {
             len: len as u32,
             max: MAX_FRAME_BYTES,
         }));
     }
-    if buf.len() < 4 + len {
+    let end = cursor.saturating_add(4).saturating_add(len);
+    if buf.len() < end {
         return None;
     }
-    let payload = buf[4..4 + len].to_vec();
-    buf.drain(..4 + len);
-    Some(rabby_ipc::decode_frame_payload(&payload))
+    let payload = &buf[*cursor + 4..end];
+    *cursor = end;
+    Some(rabby_ipc::decode_frame_payload(payload))
+}
+
+/// Drop `consumed` leading bytes from `buf` with a single shift; clearing a
+/// fully-consumed buffer is O(1) and avoids moving any trailing bytes.
+fn consume_buffered_prefix(buf: &mut Vec<u8>, consumed: usize) {
+    if consumed == 0 {
+        return;
+    }
+    if consumed == buf.len() {
+        buf.clear();
+    } else {
+        buf.copy_within(consumed.., 0);
+        buf.truncate(buf.len() - consumed);
+    }
+}
+
+/// Decode one complete length-prefixed frame from `buf`, if available.
+fn decode_buffered_frame(buf: &mut Vec<u8>) -> Option<Result<Message, rabby_ipc::IpcError>> {
+    let mut cursor = 0;
+    let frame = decode_buffered_frame_at(buf, &mut cursor);
+    consume_buffered_prefix(buf, cursor);
+    frame
 }
 
 /// Serve an established connection. Returns `false` when the UI side dropped
 /// the command channel and the worker should exit.
 async fn serve_connected(
     conn: rabby_ipc::IpcConnection,
-    cmd_rx: &mut UnboundedReceiver<ClientCommand>,
-    event_tx: &UnboundedSender<ClientEvent>,
+    cmd_rx: &mut Receiver<ClientCommand>,
+    emitter: &mut EventEmitter,
 ) -> bool {
     let (mut reader, mut writer) = tokio::io::split(conn);
     let mut read_buf: Vec<u8> = Vec::new();
@@ -683,15 +790,16 @@ async fn serve_connected(
             read = reader.read(&mut chunk) => {
                 match read {
                     Ok(0) => {
-                        let _ = event_tx.send(ClientEvent::Connection(ConnectionStatus::Offline {
+                        emitter.emit(ClientEvent::Connection(ConnectionStatus::Offline {
                             reason: "Core connection lost: connection closed before a complete frame was received".into(),
                         }));
                         return true;
                     }
                     Ok(n) => {
                         read_buf.extend_from_slice(&chunk[..n]);
+                        let mut cursor = 0;
                         loop {
-                            match decode_buffered_frame(&mut read_buf) {
+                            match decode_buffered_frame_at(&read_buf, &mut cursor) {
                                 None => break,
                                 Some(Ok(Message::Response { id, body })) => {
                                     if id == INTERNAL_DETACH_ID {
@@ -708,11 +816,11 @@ async fn serve_connected(
                                             Ok(shm) => {
                                                 shm_readers.insert(info.session_id.clone(), shm);
                                                 shm_detaching.remove(&info.session_id);
-                                                let _ = event_tx.send(ClientEvent::Response { id, body });
+                                                emitter.emit(ClientEvent::Response { id, body });
                                             }
                                             Err(e) => {
                                                 let session_id = info.session_id.clone();
-                                                let _ = event_tx.send(ClientEvent::Response {
+                                                emitter.emit(ClientEvent::Response {
                                                     id,
                                                     body: Response::Error {
                                                         code: "data_plane_unavailable".into(),
@@ -727,7 +835,7 @@ async fn serve_connected(
                                         }
                                         continue;
                                     }
-                                    let _ = event_tx.send(ClientEvent::Response { id, body });
+                                    emitter.emit(ClientEvent::Response { id, body });
                                 }
                                 Some(Ok(Message::Event(Event::TerminalDeltaShm { session_id, seq }))) => {
                                     let read = match shm_readers.get_mut(&session_id) {
@@ -737,13 +845,13 @@ async fn serve_connected(
                                     match read {
                                         Ok(payload) => match serde_json::from_slice::<TerminalDelta>(&payload) {
                                             Ok(delta) => {
-                                                let _ = event_tx.send(ClientEvent::Event(
+                                                emitter.emit(ClientEvent::Event(
                                                     Event::TerminalDelta(delta),
                                                 ));
                                             }
                                             Err(_) => {
                                                 shm_readers.remove(&session_id);
-                                                let _ = event_tx.send(ClientEvent::Event(
+                                                emitter.emit(ClientEvent::Event(
                                                     Event::TerminalResync {
                                                         session_id: session_id.clone(),
                                                         latest_seq: seq,
@@ -756,7 +864,7 @@ async fn serve_connected(
                                         },
                                         Err(_) => {
                                             shm_readers.remove(&session_id);
-                                            let _ = event_tx.send(ClientEvent::Event(
+                                            emitter.emit(ClientEvent::Event(
                                                 Event::TerminalResync {
                                                     session_id: session_id.clone(),
                                                     latest_seq: seq,
@@ -769,20 +877,21 @@ async fn serve_connected(
                                     }
                                 }
                                 Some(Ok(Message::Event(event))) => {
-                                    let _ = event_tx.send(ClientEvent::Event(event));
+                                    emitter.emit(ClientEvent::Event(event));
                                 }
                                 Some(Ok(Message::Request { .. })) => {}
                                 Some(Err(e)) => {
-                                    let _ = event_tx.send(ClientEvent::Connection(ConnectionStatus::Offline {
+                                    emitter.emit(ClientEvent::Connection(ConnectionStatus::Offline {
                                         reason: format!("Core connection lost: {e}"),
                                     }));
                                     return true;
                                 }
                             }
                         }
+                        consume_buffered_prefix(&mut read_buf, cursor);
                     }
                     Err(e) => {
-                        let _ = event_tx.send(ClientEvent::Connection(ConnectionStatus::Offline {
+                        emitter.emit(ClientEvent::Connection(ConnectionStatus::Offline {
                             reason: format!("Core connection lost: {e}"),
                         }));
                         return true;
@@ -798,17 +907,17 @@ async fn serve_connected(
                     if let Err(e) = rabby_ipc::write_frame_async(&mut writer, &message).await {
                         let reason = format!("Core write failed: {e}");
                         if let Some(id) = id {
-                            let _ = event_tx.send(ClientEvent::RequestError {
+                            emitter.emit(ClientEvent::RequestError {
                                 id,
                                 message: reason.clone(),
                             });
                         }
-                        let _ = event_tx.send(ClientEvent::Connection(ConnectionStatus::Offline { reason }));
+                        emitter.emit(ClientEvent::Connection(ConnectionStatus::Offline { reason }));
                         return true;
                     }
                 }
                 Some(ClientCommand::Reconnect) => {
-                    let _ = event_tx.send(ClientEvent::Connection(ConnectionStatus::Offline {
+                    emitter.emit(ClientEvent::Connection(ConnectionStatus::Offline {
                         reason: crate::i18n::t("notices.manual_reconnect"),
                     }));
                     return true;
@@ -820,272 +929,4 @@ async fn serve_connected(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use rabby_protocol::{
-        ConnectionType, Event as CoreEvent, GlyphRun, LineDelta, ProfileSummary, SessionInfo,
-        SessionState, TerminalDelta,
-    };
-    use std::sync::Arc;
-    use tokio::sync::oneshot;
-
-    fn unique_socket(prefix: &str) -> String {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        format!("{prefix}-{}-{nanos}", std::process::id())
-    }
-
-    async fn next_event<F>(
-        rx: &mut UnboundedReceiver<ClientEvent>,
-        mut predicate: F,
-        timeout_ms: u64,
-    ) -> Option<ClientEvent>
-    where
-        F: FnMut(&ClientEvent) -> bool,
-    {
-        let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
-        loop {
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
-                return None;
-            }
-            match tokio::time::timeout(remaining, rx.recv()).await {
-                Ok(Some(ev)) if predicate(&ev) => return Some(ev),
-                Ok(Some(_)) => continue,
-                Ok(None) => return None,
-                Err(_) => return None,
-            }
-        }
-    }
-
-    async fn fake_core_server(
-        listener: rabby_ipc::IpcListener,
-        received_input: Arc<Mutex<Vec<u8>>>,
-        done: oneshot::Sender<()>,
-    ) {
-        let mut conn = listener.accept().await.unwrap();
-        loop {
-            match conn.read_message().await {
-                Ok(Message::Request { id, body }) => {
-                    let mut push_event = false;
-                    let response = match body {
-                        Request::SystemHello { .. } => Response::Hello {
-                            protocol_version: PROTOCOL_VERSION,
-                            capabilities: vec!["profile.list".into(), "session.input".into()],
-                        },
-                        Request::ProfileList => Response::Profiles(vec![ProfileSummary {
-                            id: "windows-pwsh".into(),
-                            name: "Local Shell (Auto)".into(),
-                            kind: "terminal".into(),
-                            favorite: true,
-                            diagnostic_error_count: 0,
-                            diagnostic_warning_count: 1,
-                            auto: false,
-                        }]),
-                        Request::SessionInput { data_base64, .. } => {
-                            let bytes = base64::engine::general_purpose::STANDARD
-                                .decode(data_base64.as_bytes())
-                                .unwrap();
-                            received_input.lock().unwrap().extend_from_slice(&bytes);
-                            Response::Ok
-                        }
-                        Request::SystemStatus => Response::Status {
-                            version: "0.1.0".into(),
-                            uptime_seconds: 5,
-                            session_count: 1,
-                        },
-                        Request::SessionList => {
-                            push_event = true;
-                            Response::Sessions(vec![SessionInfo {
-                                id: "s-1".into(),
-                                profile_id: "windows-pwsh".into(),
-                                state: SessionState::Connected,
-                                connection_type: ConnectionType::Local,
-                                profile_revision: 1,
-                                recording: false,
-                                display_name: "Local Shell (Auto)".into(),
-                                alias: None,
-                            }])
-                        }
-                        _ => Response::Ok,
-                    };
-                    conn.write_message(&Message::Response { id, body: response })
-                        .await
-                        .unwrap();
-                    if push_event {
-                        let delta = TerminalDelta {
-                            session_id: "s-1".into(),
-                            seq: 1,
-                            revision: 1,
-                            lines: vec![LineDelta {
-                                row: 0,
-                                runs: vec![GlyphRun {
-                                    column: 0,
-                                    text: "ok".into(),
-                                    style: 0,
-                                }],
-                            }],
-                            cursor_row: 0,
-                            cursor_column: 2,
-                            modes: Default::default(),
-                            styles: Default::default(),
-                        };
-                        conn.write_message(&Message::Event(CoreEvent::TerminalDelta(delta)))
-                            .await
-                            .unwrap();
-                    }
-                }
-                _ => break,
-            }
-        }
-        let _ = done.send(());
-    }
-
-    #[tokio::test]
-    async fn client_handshake_correlates_responses_events_and_input() {
-        let socket = unique_socket("rabby-gui-test");
-        let listener = rabby_ipc::IpcListener::bind(&socket).await.unwrap();
-        let received = Arc::new(Mutex::new(Vec::new()));
-        let (done_tx, _done_rx) = oneshot::channel();
-        let server_received = Arc::clone(&received);
-        let server = tokio::spawn(fake_core_server(listener, server_received, done_tx));
-
-        let mut client = IpcClient::new(Some(&socket));
-        let mut rx = client.take_event_receiver().unwrap();
-
-        let online = next_event(
-            &mut rx,
-            |ev| matches!(ev, ClientEvent::Connection(ConnectionStatus::Online { .. })),
-            5000,
-        )
-        .await
-        .expect("online handshake event");
-        match online {
-            ClientEvent::Connection(ConnectionStatus::Online { protocol_version, capabilities }) => {
-                assert_eq!(protocol_version, PROTOCOL_VERSION);
-                assert!(capabilities.contains(&"session.input".to_string()));
-            }
-            other => panic!("unexpected: {other:?}"),
-        }
-
-        let profile_id = client.profile_list();
-        let response = next_event(
-            &mut rx,
-            |ev| matches!(ev, ClientEvent::Response { id, .. } if *id == profile_id),
-            3000,
-        )
-        .await
-        .expect("profile.list response");
-        match response {
-            ClientEvent::Response { id, body: Response::Profiles(profiles) } => {
-                assert_eq!(id, profile_id);
-                assert_eq!(profiles.len(), 1);
-                assert_eq!(profiles[0].id, "windows-pwsh");
-            }
-            other => panic!("unexpected: {other:?}"),
-        }
-
-        let input_id = client.session_input("s-1", Target::Active, b"echo hi\r");
-        assert!(matches!(
-            next_event(
-                &mut rx,
-                |ev| matches!(ev, ClientEvent::Response { id, .. } if *id == input_id),
-                3000
-            )
-            .await,
-            Some(ClientEvent::Response { body: Response::Ok, .. })
-        ));
-        assert_eq!(received.lock().unwrap().as_slice(), b"echo hi\r");
-
-        let list_id = client.session_list();
-        let sessions = next_event(
-            &mut rx,
-            |ev| matches!(ev, ClientEvent::Response { id, .. } if *id == list_id),
-            3000,
-        )
-        .await
-        .expect("session.list response");
-        assert!(matches!(
-            sessions,
-            ClientEvent::Response { body: Response::Sessions(list), .. } if list.len() == 1
-        ));
-        let delta = next_event(
-            &mut rx,
-            |ev| matches!(ev, ClientEvent::Event(CoreEvent::TerminalDelta(d)) if d.seq == 1),
-            3000,
-        )
-        .await
-        .expect("terminal.delta event");
-        assert!(matches!(delta, ClientEvent::Event(CoreEvent::TerminalDelta(_))));
-
-        drop(client);
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn client_reports_offline_without_claiming_online() {
-        let socket = unique_socket("rabby-gui-missing");
-        let mut client = IpcClient::new(Some(&socket));
-        let mut rx = client.take_event_receiver().unwrap();
-        let offline = next_event(
-            &mut rx,
-            |ev| matches!(ev, ClientEvent::Connection(ConnectionStatus::Offline { .. })),
-            4000,
-        )
-        .await
-        .expect("offline event");
-        assert!(matches!(offline, ClientEvent::Connection(ConnectionStatus::Offline { .. })));
-
-        // Requests queued while offline get an explicit error, never hang.
-        let id = client.profile_list();
-        let error = next_event(
-            &mut rx,
-            |ev| matches!(ev, ClientEvent::RequestError { id: rid, .. } if *rid == id),
-            4000,
-        )
-        .await
-        .expect("offline request error");
-        assert!(matches!(error, ClientEvent::RequestError { .. }));
-    }
-
-    #[test]
-    fn buffered_frame_decoder_handles_split_frames_and_rejects_huge_length() {
-        let msg = Message::Request { id: 7, body: Request::SystemStatus };
-        let bytes = rabby_ipc::encode_message(&msg).unwrap();
-        let mut buf = Vec::new();
-        for (i, byte) in bytes.iter().copied().enumerate() {
-            buf.push(byte);
-            if i + 1 < bytes.len() {
-                assert!(decode_buffered_frame(&mut buf).is_none(), "partial frame at {i}");
-            } else {
-                let decoded = decode_buffered_frame(&mut buf).unwrap().unwrap();
-                assert!(matches!(decoded, Message::Request { id: 7, .. }));
-                assert!(buf.is_empty());
-            }
-        }
-        // Two frames concatenated decode in order without losing bytes.
-        let mut two = bytes.clone();
-        two.extend_from_slice(&bytes);
-        assert!(matches!(decode_buffered_frame(&mut two).unwrap().unwrap(), Message::Request { id: 7, body: Request::SystemStatus }));
-        assert!(matches!(decode_buffered_frame(&mut two).unwrap().unwrap(), Message::Request { id: 7, body: Request::SystemStatus }));
-        assert!(two.is_empty());
-        // Oversized prefix is reported without waiting for payload.
-        let mut huge = ((MAX_FRAME_BYTES + 1) as u32).to_le_bytes().to_vec();
-        assert!(matches!(
-            decode_buffered_frame(&mut huge),
-            Some(Err(rabby_ipc::IpcError::FrameTooLarge { .. }))
-        ));
-    }
-
-    #[test]
-    fn tracks_last_seq_per_session() {
-        let client = IpcClient::new(Some("unused-in-this-test-socket"));
-        assert_eq!(client.last_seq("s-1"), 0);
-        client.observe_delta("s-1", 7);
-        client.observe_delta("s-1", 3);
-        assert_eq!(client.last_seq("s-1"), 7);
-        assert_eq!(client.last_seq("s-2"), 0);
-    }
-}
+mod tests;

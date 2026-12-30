@@ -19,11 +19,29 @@ pub const DEFAULT_DELTA_QUEUE_CAPACITY: usize = 32;
 /// Bounded per-client hook event queue capacity (docs/10 §7.2): overflow drops
 /// events and the hook dispatcher emits `hook.dropped` via the control queue.
 pub const DEFAULT_HOOK_QUEUE_CAPACITY: usize = 64;
+/// Soft cap for the control queue (responses + non-delta events). Exceeding it
+/// evicts the oldest droppable event rather than growing without bound.
+pub const DEFAULT_CONTROL_QUEUE_CAPACITY: usize = 512;
+/// Hard cap reached only when every queued control message is a response or a
+/// critical event; the connection is closed so the client reconnects instead of
+/// letting memory grow unbounded.
+pub const MAX_CONTROL_QUEUE_CAPACITY: usize = 1024;
+
+/// Whether a control message may be dropped without breaking RPC or state
+/// recovery. Responses and shutdown/resync markers must never be discarded.
+fn is_droppable_control(msg: &Message) -> bool {
+    match msg {
+        Message::Response { .. } => false,
+        Message::Event(Event::CoreShutdown | Event::TerminalResync { .. }) => false,
+        Message::Event(_) | Message::Request { .. } => true,
+    }
+}
 
 #[derive(Debug)]
 struct OutboxState {
-    /// Responses and non-delta events (never dropped; low frequency).
+    /// Responses and non-delta events (bounded; see `push_control`).
     control: VecDeque<Message>,
+    control_capacity: usize,
     /// Observe-only hook events (bounded; overflow reported as `hook.dropped`).
     hooks: VecDeque<Event>,
     hook_capacity: usize,
@@ -72,6 +90,8 @@ pub struct ClientOutbox {
     state: Mutex<OutboxState>,
     notify: Notify,
     metrics: std::sync::Arc<MetricsStore>,
+    /// Count of control events evicted or rejected due to the bounded queue.
+    control_dropped: std::sync::atomic::AtomicU64,
 }
 
 impl ClientOutbox {
@@ -79,6 +99,7 @@ impl ClientOutbox {
         Self {
             state: Mutex::new(OutboxState {
                 control: VecDeque::new(),
+                control_capacity: DEFAULT_CONTROL_QUEUE_CAPACITY,
                 hooks: VecDeque::new(),
                 hook_capacity: DEFAULT_HOOK_QUEUE_CAPACITY,
                 resyncs: VecDeque::new(),
@@ -89,6 +110,7 @@ impl ClientOutbox {
             }),
             notify: Notify::new(),
             metrics,
+            control_dropped: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -97,6 +119,20 @@ impl ClientOutbox {
     pub fn with_hook_capacity(self, capacity: usize) -> Self {
         self.state.lock().expect("outbox lock").hook_capacity = capacity.max(1);
         self
+    }
+
+    /// Override the bounded control queue capacity (tests / diagnostics).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn with_control_capacity(self, capacity: usize) -> Self {
+        self.state.lock().expect("outbox lock").control_capacity = capacity.max(1);
+        self
+    }
+
+    /// Number of control events evicted or rejected by the bounded queue.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn control_dropped(&self) -> u64 {
+        self.control_dropped
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Queue an observe-only hook event into the bounded hook queue. Returns
@@ -113,11 +149,45 @@ impl ClientOutbox {
         true
     }
 
-    /// Queue a response or non-delta event.
+    /// Queue a response or non-delta event with a bounded capacity.
+    ///
+    /// Overflow evicts the oldest droppable control event (keeping responses
+    /// and shutdown/resync markers intact). When only responses/critical events
+    /// remain and the hard cap is reached, the outbox closes so the slow client
+    /// reconnects instead of accumulating unbounded memory.
     pub fn push_control(&self, msg: Message) {
         let mut state = self.state.lock().expect("outbox lock");
         if state.closed {
             return;
+        }
+        if state.control.len() >= state.control_capacity {
+            if let Some(idx) = state.control.iter().position(is_droppable_control) {
+                state.control.remove(idx);
+                self.control_dropped
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                tracing::debug!(
+                    dropped = self.control_dropped(),
+                    capacity = state.control_capacity,
+                    "control queue overflow: evicted oldest droppable event"
+                );
+            } else {
+                let hard_cap = state
+                    .control_capacity
+                    .saturating_mul(2)
+                    .min(MAX_CONTROL_QUEUE_CAPACITY.max(state.control_capacity));
+                if state.control.len() >= hard_cap {
+                    state.closed = true;
+                    self.control_dropped
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    tracing::warn!(
+                        pending = state.control.len(),
+                        "control queue hard limit exceeded with only critical messages; closing slow client"
+                    );
+                    drop(state);
+                    self.notify.notify_waiters();
+                    return;
+                }
+            }
         }
         state.control.push_back(msg);
         drop(state);
@@ -341,6 +411,63 @@ mod tests {
         resync_ids.sort();
         assert_eq!(resync_ids, vec!["a".to_string(), "b".to_string(), "c".to_string()]);
         assert_eq!(msgs.len(), 4);
+    }
+
+    #[test]
+    fn control_queue_is_bounded_evicts_events_and_preserves_responses() {
+        let outbox = ClientOutbox::new(4, Arc::new(MetricsStore::new()))
+            .with_control_capacity(3);
+        outbox.push_control(Message::Response { id: 1, body: rabby_protocol::Response::Ok });
+        for seq in 1..=3 {
+            outbox.push_control(Message::Event(Event::HookEvent(rabby_protocol::HookEvent {
+                id: format!("evt_{seq}"),
+                seq,
+                name: "session.opened".into(),
+                version: 1,
+                emitted_at_ms: 1,
+                plugin_id: None,
+                session_id: None,
+                profile_id: None,
+                data: serde_json::json!({}),
+            })));
+        }
+        // Soft cap reached: pushing a new event evicts the oldest droppable event
+        // while keeping the response and resync marker intact.
+        outbox.push_control(Message::Event(Event::TerminalResync {
+            session_id: "s1".into(),
+            latest_seq: 9,
+        }));
+        assert_eq!(outbox.control_dropped(), 2);
+        let msgs = take_all(&outbox);
+        assert_eq!(msgs.len(), 3, "{msgs:?}");
+        assert!(matches!(&msgs[0], Message::Response { id: 1, .. }));
+        assert!(matches!(&msgs[1], Message::Event(Event::HookEvent(h)) if h.seq == 3));
+        assert!(matches!(&msgs[2], Message::Event(Event::TerminalResync { latest_seq: 9, .. })));
+    }
+
+    #[test]
+    fn control_queue_hard_cap_closes_slow_client_without_dropping_responses() {
+        let outbox = ClientOutbox::new(4, Arc::new(MetricsStore::new()))
+            .with_control_capacity(2);
+        for id in 1..=4 {
+            outbox.push_control(Message::Response { id, body: rabby_protocol::Response::Ok });
+        }
+        // Soft cap 2 -> hard cap 4: responses are never evicted.
+        assert_eq!(outbox.control_dropped(), 0);
+        let msgs = take_all(&outbox);
+        assert_eq!(msgs.len(), 4);
+        for (idx, msg) in msgs.iter().enumerate() {
+            assert!(matches!(msg, Message::Response { id, .. } if *id == (idx + 1) as u64));
+        }
+        // Refill to hard cap with responses only, then one more closes the outbox.
+        for id in 5..=8 {
+            outbox.push_control(Message::Response { id, body: rabby_protocol::Response::Ok });
+        }
+        outbox.push_control(Message::Response { id: 9, body: rabby_protocol::Response::Ok });
+        assert!(outbox.control_dropped() > 0);
+        assert!(outbox.state.lock().unwrap().closed, "hard cap must close outbox");
+        outbox.push_control(Message::Response { id: 10, body: rabby_protocol::Response::Ok });
+        assert_eq!(take_all(&outbox).len(), 4, "closed outbox must keep responses bounded");
     }
 
     #[tokio::test]
