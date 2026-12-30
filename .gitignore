@@ -2,6 +2,7 @@
 /dist/
 *.pdb
 /.cargo/
+/.deps/
 .agents/*
 !.agents/skills/
 .qoder

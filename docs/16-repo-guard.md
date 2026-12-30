@@ -66,6 +66,10 @@ tags: [guard, tooling, docs, process]
   - 暂存 `docs/**/*.md` 时先运行 `rabby-docs --write` 并自动 `git add` 生成文件（含 `docs/07-theme-design.md`）；
   - 每次提交依次运行 `rabby-docs --check`、`rabby-i18n --check`、`rabby-guard --check`，失败阻断提交；
   - 启用：`bash scripts/dev/install-git-hooks.sh`。
+- **工具二进制缓存**（`scripts/dev/repo-tool.sh`）：
+  - 钩子不直接 `cargo run`，而是执行 `.deps/bin/{rabby-docs,rabby-i18n,rabby-guard}`（gitignore）中的预编译二进制；仅当 `tools/<工具>`、`crates/`、`Cargo.toml` 或 `Cargo.lock` 比缓存新（或缓存缺失）时才经 `cargo-parallel.sh build` 重建并刷新缓存，避免提交被并行 worktree 的共享 Cargo target 锁卡住；
+  - 手动预热/刷新：`sh scripts/dev/repo-tool.sh --build-only rabby-docs rabby-i18n rabby-guard`；也可用 `sh scripts/dev/repo-tool.sh rabby-guard --check` 走缓存校验；
+  - CI 不使用该缓存，仍在干净环境运行 `cargo run`。
 - **PR 轻量工作流**（`.github/workflows/pr-checks.yml`）：仅编译三个工具 crate（不构建 Core/GUI），对每个 PR 运行 `rabby-docs --check`、`rabby-i18n --check`、`rabby-guard --check`；
 - **tag CI**（`.github/workflows/ci.yml`）：在 Windows 构建前运行上述三项检查；
 - 并行 Agent 共享 target 验证仍使用 `bash scripts/dev/cargo-parallel.sh <cargo 参数...>`。
