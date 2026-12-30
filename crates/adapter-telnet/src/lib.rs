@@ -501,8 +501,9 @@ mod tests {
         )
         .await;
 
-        // Input goes out with NVT line endings (CR -> CRLF) and triggers pong.
-        adapter.write_bytes(b"ping\r").await.unwrap();
+        // Input goes out with strict NVT line endings (bare LF -> CRLF) and
+        // triggers pong.
+        adapter.write_bytes(b"ping\n").await.unwrap();
         wait_until(
             || contains(&received.lock().unwrap(), b"ping\r\n"),
             "server received input",

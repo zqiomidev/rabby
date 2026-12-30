@@ -87,6 +87,41 @@ keymap:
     }
 
     #[test]
+    fn workspace_bottom_bar_visible_sessions_roundtrip_and_preserve_comments() {
+        let yaml = "schema_version: 1\nid: global\nkind: global\n# keep heading\nworkspace:\n  restore_layout: false\n  bottom_bar_height: 200\n  bottom_bar_hidden: true\n  bottom_bar_visible_sessions: [\"s-old-1\"] # keep inline\n";
+        let parsed = parse_global_settings(yaml);
+        assert!(!parsed.restore_layout);
+        assert_eq!(parsed.layout.bottom_bar_height, 108);
+        // Per-session dock state is not geometry and survives restore_layout=false.
+        assert_eq!(parsed.bottom_bar_visible_sessions, vec!["s-old-1".to_string()]);
+
+        let patched = patch_workspace_bottom_bar_visible_sessions(
+            GLOBAL,
+            &["s-abc-1".to_string(), "s-abc-2".to_string()],
+        );
+        assert!(patched.contains("# keep this comment"));
+        assert!(patched.contains("bottom_bar_visible_sessions: [\"s-abc-1\", \"s-abc-2\"]"));
+        let reparsed = parse_global_settings(&patched);
+        assert_eq!(
+            reparsed.bottom_bar_visible_sessions,
+            vec!["s-abc-1".to_string(), "s-abc-2".to_string()]
+        );
+        assert!(reparsed.restore_sessions);
+        assert_eq!(reparsed.layout.bottom_bar_height, 96);
+
+        // Empty list clears the state without touching other workspace keys.
+        let cleared = patch_workspace_bottom_bar_visible_sessions(&patched, &[]);
+        assert!(cleared.contains("bottom_bar_visible_sessions: []"));
+        assert!(parse_global_settings(&cleared)
+            .bottom_bar_visible_sessions
+            .is_empty());
+        // Round-trip is stable and keeps comments.
+        let again = patch_workspace_bottom_bar_visible_sessions(&cleared, &[]);
+        assert_eq!(again, cleared);
+        assert!(again.contains("# keep this comment"));
+    }
+
+    #[test]
     fn parses_workspace_restore_sessions_default_true() {
         assert!(parse_global_settings(GLOBAL).restore_sessions);
         assert!(parse_global_settings("workspace:\n  restore_layout: true\n").restore_sessions);
@@ -468,6 +503,12 @@ logging:
         let settings = parse_global_settings(yaml);
         assert_eq!(settings.highlight_default_group, "prod");
         assert_eq!(settings.named_default_highlight_group(), Some("prod"));
+        let named = parse_global_settings(
+            "logging:\n  highlight_default_name: \"常用规则\"\n  highlights: []\n",
+        );
+        assert_eq!(named.highlight_default_name, "常用规则");
+        let unnamed = parse_global_settings("logging:\n  highlights: []\n");
+        assert!(unnamed.highlight_default_name.is_empty());
         // Unbound sessions use the named default group's rules.
         assert_eq!(settings.resolve_highlight_rules("plain")[0].id, "prod");
         // Unknown or sentinel values normalize to the implicit default group.

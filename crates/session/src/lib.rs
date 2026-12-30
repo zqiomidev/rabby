@@ -9,6 +9,7 @@ pub mod persistence;
 pub mod reconnect;
 pub mod state;
 pub mod supervisor;
+pub mod triggers;
 
 #[cfg(test)]
 mod actor_logging_tests;
@@ -33,6 +34,8 @@ pub use reconnect::{
     IoConnectFuture, ReconnectFactory, ReconnectPolicy, ReconnectSetup, StateCallback,
 };
 pub use state::{SessionState, StateMachine, StateTransitionError};
+pub use triggers::{AutomationEngine, LineAssembler, TriggerRuleSpec, strip_ansi};
 pub use supervisor::{
-    InputAudit, SessionError, SessionLogOpener, SessionRecord, SessionSupervisor, SupervisorEvent,
+    resolve_session_display_name, sanitize_session_display, InputAudit, SessionCreateOptions,
+    SessionError, SessionLogOpener, SessionRecord, SessionSupervisor, SupervisorEvent,
 };

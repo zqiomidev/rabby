@@ -295,6 +295,7 @@ pub(in crate::gpu_app) fn readonly_field_with_slot(
             .min_w(rp(0.0))
             .truncate()
             .text_size(p.text_metric(MetricsKey::TextDesc))
+            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
             .text_color(color)
             .child(SharedString::from(text)),
     );

@@ -11,7 +11,7 @@ use gpui_kit::base::input::{
     InputEvent as BaseInputEvent, InputState, TextareaState,
 };
 use rabby_protocol::Target;
-use rabby_terminal_input::{encode_paste, Key, KeyEvent, Modifiers};
+use rabby_terminal_input::{Key, KeyEvent, Modifiers};
 
 use crate::ime_composition::ImeCommit;
 use crate::ipc_client::{ConnectionStatus, IpcClient};
@@ -23,7 +23,16 @@ use crate::keymap::{
 
 impl GuiApp {
     pub fn encode_key(&self, event: KeyEvent) -> Vec<u8> {
-        rabby_terminal_input::encode_key_with(event, &self.input_config)
+        let mut config = self.input_config;
+        if let Some(session) = self
+            .active_session_id()
+            .and_then(|id| self.sessions.get(&id))
+        {
+            let modes = session.grid.modes();
+            config.application_cursor_keys = modes.application_cursor_keys;
+            config.bracketed_paste = modes.bracketed_paste;
+        }
+        rabby_terminal_input::encode_key_with(event, &config)
     }
 
     /// Smoke-test helper: encode Ctrl+C without a GUI event loop.
@@ -68,6 +77,12 @@ impl GuiApp {
 
     pub(crate) fn focus_quick_name(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(input) = &self.quick_name_input {
+            input.update(cx, |state, cx| state.focus(window, cx));
+        }
+    }
+
+    pub(crate) fn focus_tab_rename_input(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = &self.tab_rename_input {
             input.update(cx, |state, cx| state.focus(window, cx));
         }
     }
@@ -189,6 +204,31 @@ impl GuiApp {
         }
     }
 
+    pub(crate) fn on_tab_rename_event(
+        &mut self,
+        input: &Entity<InputState>,
+        event: &BaseInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            BaseInputEvent::Change => {
+                let value = input.read(cx).value().to_string();
+                if let Some(dialog) = &mut self.tab_rename {
+                    dialog.value = value;
+                    dialog.error = None;
+                }
+                cx.notify();
+            }
+            BaseInputEvent::PressEnter { shift, .. } => {
+                if !*shift {
+                    self.submit_tab_rename_dialog(window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn on_quick_command_event(
         &mut self,
         input: &Entity<TextareaState>,
@@ -207,6 +247,31 @@ impl GuiApp {
             }
             BaseInputEvent::PressEnter { secondary, .. } => {
                 if *secondary {
+                    self.submit_quick_dialog(window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn on_quick_trigger_event(
+        &mut self,
+        input: &Entity<InputState>,
+        event: &BaseInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            BaseInputEvent::Change => {
+                let value = input.read(cx).value().to_string();
+                if let Some(dialog) = &mut self.quick_dialog {
+                    dialog.trigger_pattern = value;
+                    dialog.error = None;
+                }
+                cx.notify();
+            }
+            BaseInputEvent::PressEnter { shift, .. } => {
+                if !*shift {
                     self.submit_quick_dialog(window, cx);
                 }
             }
@@ -633,10 +698,7 @@ impl GuiApp {
                     .map(|session| session.bottom_bar_visible)
                     .unwrap_or(false);
                 if !already_visible {
-                    let visible = self.quick_commands_store.toggle_visible(&active_id);
-                    if let Some(session) = self.sessions.get_mut(&active_id) {
-                        session.bottom_bar_visible = visible;
-                    }
+                    self.set_session_bottom_bar_visible(&active_id, true, cx);
                 }
                 self.bottom_menu_open = false;
                 self.sync_command_rows(cx);
@@ -659,6 +721,23 @@ impl GuiApp {
                 let _ = self.copy_terminal_selection(cx);
             }
             Shortcut::PasteSelection => self.paste_clipboard(cx),
+            Shortcut::IntelligentCtrlC => {
+                // Configurable action (`terminal.ctrl_c`); only acts while the
+                // terminal itself is focused so inputs keep native Ctrl+C.
+                if !self.terminal_focused(window, cx) {
+                    return false;
+                }
+                match self.copy_active_selection(true, cx) {
+                    Some(true) => {
+                        cx.notify();
+                    }
+                    Some(false) | None => {
+                        // No usable selection: preserve the interrupt path.
+                        let bytes = self.ctrl_c_bytes();
+                        self.send_terminal_text_bytes(&bytes, cx);
+                    }
+                }
+            }
             Shortcut::Retry => {}
             Shortcut::Cancel => {
                 if self.profile_picker_open {
@@ -693,7 +772,7 @@ impl GuiApp {
 }
 
 impl GuiApp {
-    fn send_terminal_text_bytes(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+    pub(crate) fn send_terminal_text_bytes(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
         if bytes.is_empty() {
             return;
         }
@@ -769,11 +848,11 @@ impl EntityInputHandler for GuiApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Route GPUI's native paste through the same clipboard pipeline as
+        // shortcuts / mouse / menu so normalization, trimming, multiline
+        // confirmation and bracketed paste are identical.
         if let Some(text) = item.text() {
-            if !text.is_empty() {
-                let bytes = encode_paste(&text, false);
-                self.send_terminal_text_bytes(&bytes, cx);
-            }
+            self.request_clipboard_paste_text(text, cx);
         }
     }
 

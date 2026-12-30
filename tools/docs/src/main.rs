@@ -12,6 +12,8 @@ use std::process::ExitCode;
 
 use serde::Deserialize;
 
+mod theme;
+
 const DOC_INDEX_START: &str = "<!-- DOC_INDEX:START -->";
 const DOC_INDEX_END: &str = "<!-- DOC_INDEX:END -->";
 const ADR_INDEX_START: &str = "<!-- ADR_INDEX:START -->";
@@ -121,6 +123,10 @@ fn run() -> Result<(), Vec<String>> {
         &adr,
     )
     .map_err(|e| vec![e])?;
+    let theme_path = docs_dir.join(theme::DOC_FILE);
+    let theme_current = read_utf8(&theme_path)?;
+    let theme_expected = theme::regenerate(&theme_current)
+        .map_err(|e| vec![e])?;
 
     match mode {
         Mode::Write => {
@@ -128,6 +134,8 @@ fn run() -> Result<(), Vec<String>> {
                 .map_err(|e| vec![format!("failed to write {}: {e}", matrix_path.display())])?;
             fs::write(&adr_index_path, &adr_expected)
                 .map_err(|e| vec![format!("failed to write {}: {e}", adr_index_path.display())])?;
+            fs::write(&theme_path, &theme_expected)
+                .map_err(|e| vec![format!("failed to write {}: {e}", theme_path.display())])?;
         }
         Mode::Check => {
             let matrix_current = read_utf8(&matrix_path)?;
@@ -144,9 +152,16 @@ fn run() -> Result<(), Vec<String>> {
                     rel_path(&root, &adr_index_path)
                 ));
             }
+            if theme_current != theme_expected {
+                errors.push(format!(
+                    "stale theme block: {} (run `cargo run -p rabby-docs -- --write`)",
+                    rel_path(&root, &theme_path)
+                ));
+            }
         }
     }
 
+    theme::validate(&docs_dir, false, &mut errors);
     validate_links(&docs_dir, &mut errors);
     for warning in warnings {
         eprintln!("warning: {warning}");
@@ -159,10 +174,10 @@ fn run() -> Result<(), Vec<String>> {
     let adr_count = docs.iter().filter(|d| d.is_adr).count();
     match mode {
         Mode::Write => println!(
-            "docs: validated {living_count} living docs + {adr_count} ADRs and updated indexes"
+            "docs: validated {living_count} living docs + {adr_count} ADRs, theme tables and updated indexes"
         ),
         Mode::Check => println!(
-            "docs: validated {living_count} living docs + {adr_count} ADRs, indexes up to date"
+            "docs: validated {living_count} living docs + {adr_count} ADRs and theme tables, indexes up to date"
         ),
     }
     Ok(())
@@ -564,7 +579,7 @@ fn escape_cell(value: &str) -> String {
     value.replace('|', "\\|").replace('\r', "").replace('\n', " ")
 }
 
-fn replace_region(text: &str, start_marker: &str, end_marker: &str, body: &str) -> Result<String, String> {
+pub(crate) fn replace_region(text: &str, start_marker: &str, end_marker: &str, body: &str) -> Result<String, String> {
     let start = text
         .find(start_marker)
         .ok_or_else(|| format!("missing marker `{start_marker}`"))?;

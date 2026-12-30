@@ -7,7 +7,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext, Context, Window,
+    div, AnyElement, AppContext, Context, ParentElement, SharedString, Styled as _, Window,
+};
+use super::super::widgets::{
+    field_label, input_box_styled, primary_button, secondary_button, Dialog, DialogWidth,
+    InputBoxStyle,
 };
 use rabby_protocol::{
     ConnectionType, SessionInfo, SessionState, TerminalDelta,
@@ -82,6 +86,8 @@ impl GuiApp {
             connection_type,
             profile_revision: 0,
             recording: false,
+            display_name: name.clone(),
+            alias: None,
         };
         let (grid, scrollback_lines) = self.new_session_grid(profile_id, 80, 24);
         let view = SessionView {
@@ -102,6 +108,7 @@ impl GuiApp {
             selecting: false,
             last_error: None,
             bottom_bar_visible: false,
+            sftp_unsupported: false,
             cleared_on_connect: false,
             session_end_handled: false,
             pending_open: true,
@@ -133,8 +140,8 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.failed_open = Some((profile_id.to_string(), t("notices.core_offline_open")));
-            self.notice_error(t("notices.core_offline_open"), cx);
+            self.failed_open = Some((profile_id.to_string(), t("notices.daemon_offline_open")));
+            self.notice_error(t("notices.daemon_offline_open"), cx);
             cx.notify();
             return;
         }
@@ -196,7 +203,7 @@ impl GuiApp {
             return;
         };
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_open"), cx);
+            self.notice_error(t("notices.daemon_offline_open"), cx);
             return;
         }
         if self.pending.values().any(|pending| {
@@ -329,7 +336,7 @@ impl GuiApp {
             return;
         }
         self.sessions.remove(placeholder_id);
-        let name = self.profile_display_name(&info.profile_id);
+        let name = self.session_display_name(&info);
         if let Some(tab) = self
             .tab_bar
             .tabs
@@ -610,6 +617,9 @@ impl GuiApp {
         if let Some(view) = self.sessions.get_mut(&placeholder_id) {
             view.bottom_bar_visible = old.bottom_bar_visible;
         }
+        // The old session is being replaced: drop its persisted dock state so
+        // the fresh session id does not inherit another session's state.
+        self.forget_session_ui_state(old_session_id, cx);
         if let Some(index) = old_index {
             self.tab_bar.reorder(&placeholder_id, index);
         }
@@ -643,7 +653,7 @@ impl GuiApp {
     /// their terminal history.
     pub(crate) fn reconnect_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_reconnect"), cx);
+            self.notice_error(t("notices.daemon_offline_reconnect"), cx);
             return;
         }
         let Some(session) = self.sessions.get(session_id) else {
@@ -674,7 +684,7 @@ impl GuiApp {
     /// Profiles).
     pub(crate) fn request_in_place_reconnect(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_reconnect"), cx);
+            self.notice_error(t("notices.daemon_offline_reconnect"), cx);
             return;
         }
         let rid = self.ipc.session_reconnect(session_id);
@@ -687,7 +697,7 @@ impl GuiApp {
     /// `source=gui`; the GUI never writes log files directly).
     pub(crate) fn toggle_session_logging(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_logging"), cx);
+            self.notice_error(t("notices.daemon_offline_logging"), cx);
             cx.notify();
             return;
         }
@@ -708,17 +718,29 @@ impl GuiApp {
         cx.notify();
     }
 
+    /// Apply a `SessionInfo` update (reconnect/rename) to local view + tab.
     pub(crate) fn apply_session_update(&mut self, session: SessionInfo, cx: &mut Context<Self>) {
         let id = session.id.clone();
+        let name = self.session_display_name(&session);
         if let Some(view) = self.sessions.get_mut(&id) {
             view.info = session.clone();
+            view.name = name.clone();
             if !matches!(session.state, SessionState::Failed) {
                 view.last_error = None;
             }
         }
         self.tab_bar.set_state(&id, session.state.clone());
+        self.set_tab_name(&id, &name);
+        if self.tab_rename.as_ref().is_some_and(|dialog| dialog.session_id == id) {
+            // Keep an open rename dialog in sync with the latest alias/name.
+            if let Some(dialog) = self.tab_rename.as_mut() {
+                dialog.current_name = name;
+            }
+        }
         self.refresh_theme(cx);
     }
+
+
 
     pub(crate) fn profile_display_name(&self, profile_id: &str) -> String {
         self.profile_summaries
@@ -777,6 +799,7 @@ impl GuiApp {
         self.refresh_theme(cx);
         self.sync_core_focus();
         self.sync_open_profiles(cx);
+        self.forget_session_ui_state(session_id, cx);
         cx.notify();
     }
 
@@ -811,7 +834,7 @@ impl GuiApp {
     pub(crate) fn absorb_session(&mut self, info: SessionInfo, activate: bool, cx: &mut Context<Self>) {
         let id = info.id.clone();
         let profile_id = info.profile_id.clone();
-        let name = self.profile_display_name(&profile_id);
+        let name = self.session_display_name(&info);
         if let Some(session) = self.sessions.get_mut(&id) {
             session.info = info.clone();
             session.name = name.clone();
@@ -835,6 +858,7 @@ impl GuiApp {
                 selecting: false,
                 last_error: None,
                 bottom_bar_visible: false,
+                sftp_unsupported: false,
                 cleared_on_connect: false,
                 session_end_handled: false,
                 pending_open: false,
@@ -852,15 +876,9 @@ impl GuiApp {
         if let Some(tab) = self.tab_bar.tabs.iter_mut().find(|t| t.session_id == id) {
             tab.state = info.state.clone();
             tab.connection_type = info.connection_type;
-            if let Some(session) = self.sessions.get(&id) {
-                tab.name = session.title.clone().unwrap_or_else(|| name.clone());
-            }
+            tab.name = name.clone();
         } else {
-            let tab_name = self
-                .sessions
-                .get(&id)
-                .and_then(|s| s.title.clone())
-                .unwrap_or_else(|| name.clone());
+            let tab_name = name.clone();
             self.tab_bar.tabs.push(TabItem::new(
                 id.clone(),
                 tab_name,
@@ -875,6 +893,7 @@ impl GuiApp {
             self.tab_bar.activate(&id);
             self.overflow_open = false;
         }
+        self.apply_session_ui_state_for(&id);
         let need_subscribe = self.sessions.get(&id).map(|s| !s.subscribed).unwrap_or(false);
         if need_subscribe {
             let last_seq = self.sessions.get(&id).map(|s| s.grid.seq()).unwrap_or(0);

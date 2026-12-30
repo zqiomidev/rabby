@@ -593,6 +593,7 @@ mod tests {
                 lines: vec![],
                 cursor_row: 0,
                 cursor_column: 0,
+                modes: Default::default(),
                 styles: Default::default(),
             })),
             Message::Request {

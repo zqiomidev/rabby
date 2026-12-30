@@ -197,22 +197,26 @@ impl GuiApp {
                             ))
                             .render(p),
                     );
+                    content_rows.push(
+                        FormRow::new(t("settings.logging.strip_ansi"))
+                            .description(t("settings.logging.strip_ansi_desc"))
+                            .control(toggle_switch(
+                                "log-sess-strip-ansi",
+                                p,
+                                form.sessions_strip_ansi,
+                                cx,
+                                move |this, cx| {
+                                    this.settings_ui
+                                        .config_panels
+                                        .logging
+                                        .sessions_strip_ansi =
+                                        !form.sessions_strip_ansi;
+                                    this.commit_logging(cx);
+                                },
+                            ))
+                            .render(p),
+                    );
                 }
-                content_rows.push(
-                    FormRow::new(t("settings.logging.environment"))
-                        .control(toggle_switch(
-                            "log-environment",
-                            p,
-                            form.environment,
-                            cx,
-                            move |this, cx| {
-                                this.settings_ui.config_panels.logging.environment =
-                                    !form.environment;
-                                this.commit_logging(cx);
-                            },
-                        ))
-                        .render(p),
-                );
                 body.push(section_card(
                     p,
                     Some(&t("settings.logging.section.content")),
@@ -232,6 +236,13 @@ impl GuiApp {
                     &dir_value,
                     &default_dir,
                     t("settings.logging.dir_choose"),
+                )
+                .action(OpenFolderAction::Choose)
+                .extra_action(
+                    "log-sess-dir-open",
+                    OpenFolderAction::Open,
+                    t("settings.logging.dir_open"),
+                    |this, cx| this.open_logging_dir(cx),
                 )
                 .invalid(dir_invalid)
                 .render(p, cx, |this, cx| this.choose_logging_dir(cx));
@@ -574,6 +585,26 @@ impl GuiApp {
             .sessions_profile_defaults
             .insert(profile_id.to_string(), enabled);
         self.commit_logging(cx);
+    }
+
+    /// Open the effective session-log directory (configured or default) in
+    /// the OS file manager, creating it first when missing.
+    pub(in crate::gpu_app) fn open_logging_dir(&mut self, cx: &mut Context<Self>) {
+        let raw = self.settings_ui.config_panels.logging.sessions_dir.clone();
+        let dir = logging_dir_target(&raw);
+        if let Err(err) = std::fs::create_dir_all(&dir) {
+            self.notice_error(
+                t_args("notices.open_folder_failed", &[("message", err.to_string())]),
+                cx,
+            );
+            return;
+        }
+        if let Err(err) = crate::external_open::open_folder(&dir) {
+            self.notice_error(
+                t_args("notices.open_folder_failed", &[("message", err)]),
+                cx,
+            );
+        }
     }
 
     pub(in crate::gpu_app) fn choose_logging_dir(&mut self, cx: &mut Context<Self>) {

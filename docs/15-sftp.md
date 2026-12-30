@@ -5,7 +5,7 @@ summary: "仅 SSH 会话的 Core SFTP v3 与 SCP v1 后端、RPC/事件/错误�
 type: spec
 status: current
 order: 15
-updated: 2026-12-29
+updated: 2026-12-30
 tags: [sftp, scp, ssh, gui, cli, mcp, transfer]
 related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-design]
 ---
@@ -49,7 +49,10 @@ related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-de
 | `sftp.cancel` / `sftp.transfers` | `ok` / `sftpTransfers` | 取消指定 `transfer_id` / 查询在途传输 |
 
 - 事件：`Event::SftpTransferProgress(SftpTransferInfo)`，含 `session_id/transfer_id/direction/source/target/transferred/total/state/error_code/error_message`，按 150 ms 节流发送，完成/失败/取消立即发送终态；不含任何秘密。
-- 稳定错误码：`sftp_unavailable`、`sftp_connect_failed`、`sftp_invalid_path`、`sftp_not_found`、`sftp_permission_denied`、`sftp_conflict`、`sftp_cancelled`、`sftp_io_error`、`sftp_unsupported`、`sftp_protocol_error`、`sftp_connection_lost`、`sftp_limit_exceeded`，以及透传 `ssh_*`。
+- 稳定错误码：`sftp_unavailable`、`sftp_connect_failed`、`sftp_invalid_path`、`sftp_not_found`、`sftp_permission_denied`、`sftp_conflict`、`sftp_cancelled`、`sftp_io_error`、`sftp_unsupported`、`sftp_protocol_error`、`sftp_connection_lost`、`sftp_limit_exceeded`。
+  - `SftpSession::connect` 显式等待 `request_subsystem("sftp")` 的 `CHANNEL_SUCCESS` / `CHANNEL_FAILURE` 回复（`russh` 只负责发送请求，回复通过 `ChannelMsg` 到达）：收到 `Failure`，或通道在回复前立即 `Eof`/`Close`/关闭时，统一映射为 `sftp_unsupported`（不落入 `ssh_session_failed` / `sftp_connection_lost` 或耗尽连接超时）；消息明确说明远程服务器未启用 SFTP 并提示改用 `rabby scp`（CLI）或 `scp_upload`/`scp_download`（MCP），不含任何秘密。
+  - 连接链/TCP/握手/认证/打开通道/SFTP 握手失败、子系统回复等待超时与整体连接超时统一映射为 `sftp_connect_failed`（与 `sftp_unsupported` 区分）；SFTP v3 版本过低等协议级不支持仍为 `sftp_unsupported`。
+  - Core `SftpManager` 对返回 `sftp_unsupported` 的会话做负缓存：后续 `sftp.open`/`sftp.list` 等操作立即返回同一稳定码与消息，不再重复连接；会话关闭或重连（`session.close` / `session.reconnect` 触发的 `close_session`）清除缓存，允许重试。
 
 ## 5. 传输、并发与冲突
 
@@ -66,7 +69,8 @@ related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-de
 
 ## 7. GUI 侧边栏与拖拽交互
 
-- 状态栏右侧操作段顺序为 `[插件更多] → [SFTP 文件（仅 SSH）] → [命令栏显隐] → [日志录制] → [重新连接（最右）]`；按钮稳定 id `status-sftp`，激活态 `bg.active`，tooltip/aria 与中英文文案齐全。
+- 状态栏右侧操作段完整顺序为 `[插件更多（有外部插件工具栏动作时）] → [SFTP 文件（仅 SSH）] → [命令栏显隐（快捷命令总开关开启）] → [日志录制（会话日志总开关开启）] → [外部插件状态段（如有）] → [修改波特率（仅串口）] → [重新连接（最右）]`，省略的原生段不占位（详见 docs/12 §4）；SFTP 按钮稳定 id `status-sftp`，激活态 `bg.active`，tooltip/aria 与中英文文案齐全。
+- **不支持 SFTP 的会话**：`sftp.open` 返回 `sftp_unsupported` 时，GUI 在会话上标记 unsupported，侧边栏显示本地化提示（`sftp.unsupported`），`status-sftp` 以共享 `StatusSegment` 的只读禁用态渲染（无点击处理、`text.muted`、tooltip 说明不支持并可改用 `rabby scp`）；该会话重连后（收到 `session.reconnect` 响应）清除标记并恢复可用，与 Core 侧负缓存清理联动。GUI 不提供 SCP 入口，不自动回退。
 - 右侧 dock 侧边栏（`apps/gui/src/gpu_app/sftp/`）与终端并排、不遮挡终端；宽度走 `metrics.sftp.sidebar_width/min/max`（默认 320 / 240 / 560），可拖拽调宽，按会话记忆；`sync_terminal_size` 扣除侧栏宽度并重发 `session.resize`，开关侧栏不影响终端输入输出。
 - 头部：面包屑路径 + 可编辑路径输入（Enter 跳转 / Esc 取消）+ 刷新 + 新建目录 + 上传文件/文件夹（`prompt_for_paths`）+ 关闭；列表：目录优先、名称/大小/修改时间/权限、进入目录/向上、下载/重命名/删除确认、传输队列进度与取消、错误提示。全部复用 `widgets/` 共享控件与 `Dialog`，颜色/尺寸/图标全令牌化。
 - **拖入上传**：侧边栏监听 gpui `on_drop::<ExternalPaths>`（由 `FileDropEvent::Entered` 合成），拖入时高亮提示，支持多文件与文件夹递归上传至当前远程目录。
@@ -74,11 +78,13 @@ related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-de
 
 ## 8. 测试矩阵与限制
 
-- 单测：`rabby-adapter-ssh` SFTP v3 帧编解码/路径安全/mode 字符串/状态映射；`rabby-core` SFTP RPC 路由、错误码、秘密不泄漏、生命周期清理；`rabby-gui` 状态栏条件/顺序、侧栏状态机、拖拽 API 接线、i18n 与令牌源码守护。
+- 单测：`rabby-adapter-ssh` SFTP v3 帧编解码/路径安全/mode 字符串/状态映射，以及进程内 russh 服务器模拟的 `subsystem` 拒绝/提前关闭 → `sftp_unsupported` 与连接失败 → `sftp_connect_failed`；`rabby-core` SFTP RPC 路由、错误码、`sftp_unsupported` 负缓存与关闭/重连清除、秘密不泄漏、生命周期清理；`rabby-gui` 状态栏条件/顺序、不支持会话的本地化提示与禁用段/重连重置、侧栏状态机、拖拽 API 接线、i18n 与令牌源码守护；CLI/MCP 结构化错误码与 `rabby scp` 提示。
 - 真机 GUI e2e：`connections` 模块在真实 SSH 会话内验证 `status-sftp` 按钮、侧栏打开（刷新/新建目录控件）、经同一会话列出远端主目录与关闭；拖入上传/拖出下载（含 staging 预取时序）尚未纳入真机 e2e 自动化；符号链接不跟随、不递归；不提供文件权限修改与远程终端命令执行。
+- **SFTP 不支持场景（真实 WSL 复现与复跑）**：`scripts/runtime/run-sftp-unsupported-e2e.sh` 在 WSL `Ubuntu-24.04` 启动独立临时 sshd（默认端口 2224，配置显式**不含** `Subsystem sftp`，不干扰共享 2222/2223；不修改系统 sshd 配置，退出时按临时 PID 停止并删除目录），以临时 `RABBY_DATA_DIR`/Profile 启动 Core：先正常打开 SSH 终端会话，再调用 `rabby sftp open <session_id>` 并要求无头清理（不启动 GUI）。真实复现（合并前分支，实测）：OpenSSH 服务端在收到子系统请求后立即回复 `subsystem request failed`（sshd 日志 `subsystem request for sftp ... failed, subsystem not found`），但当前 `russh 0.67.1` 的 `Channel::request_subsystem` 仅发送请求不等待确认，客户端随后等待 `SSH_FXP_VERSION` 直至 `connect_timeout_seconds`（测试配置 8s），表现为 `code=ssh_connect_failed`、`message=SSH connection to 127.0.0.1:2224 failed: SFTP connection setup timed out after 8s`、耗时约 8.1s。合并 `sftp_unsupported` 映射后，脚本默认断言稳定错误码 `sftp_unsupported`、错误消息友好（非空、≤512 字符、提及 SFTP/subsystem、无 panic/backtrace/内部调试信息）、错误/CLI stderr/Core 日志不泄漏私钥且 SSH 会话仍存活；复跑：`cargo build -p rabby-core -p rabby-cli && bash scripts/runtime/run-sftp-unsupported-e2e.sh`（`EXPECT_CODE=ssh_connect_failed` 可观察合并前行为；`KEEP_TMP=1` / `KEEP_SSHD=1` 保留现场，结束前确认 2224 端口与临时目录已清理）。
 
 ## 9. SCP v1 客户端（CLI / MCP，无 GUI）
 
+- Canonical operations：`scp.upload`（`scp_upload` / `rabby scp upload`）与 `scp.download`（`scp_download` / `rabby scp download`）；读写分类见 `crates/profile/src/operations.rs`（两项均为 `Write`）。
 - 生态无可用的 `russh`-兼容 SCP 库（`scp` crate 全部 yanked 且非 SSH SCP；`remotefs-ssh` 同时依赖 `russh ^0.65` 与 `ssh2`/`libssh2-sys`），故在 `crates/adapter-ssh/src/scp/` 自实现 OpenSSH 传统 SCP v1 客户端：`protocol.rs`（控制行编解码、ACK、POSIX 单引号转义、路径/名称安全）、`client.rs`（`Channel::wait` 分流 stdout/stderr/exit status、64 KiB 分块、进度与取消）、`session.rs`（复用 `establish_chain` 的一次性 SSH 连接）。
 - 远端命令 `scp -[r][p]t <quoted-target>`（上传）/ `scp -[r][p]f <quoted-path>...`（下载）；控制行 `C<mode:04o> <size> <name>` / `D<mode:04o> 0 <name>` / `T<mtime> 0 <atime> 0` / `E`，ACK `0/1/2`；上传先发头等 ACK 再发 `size` 字节 + `\0` 等终态 ACK；下载先发初始 `\0` 再循环读控制行/数据并回 ACK。
 - 安全：远端路径禁止前导 `-`（选项注入）、控制字符，单引号转义；远端条目名禁止 `/`、`\`、`..`、控制字符；控制行长限 8 KiB、目录深度限 32、条目限 20000；stderr 限 16 KiB 并作为错误详情（不含秘密）。上传 `preserve_times` 时按 `-p` 发送 `T` 行并保留本地 mtime/atime/mode；下载写 `.rabby-scp` 临时文件后原子替换。
@@ -90,4 +96,5 @@ related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-de
 - CLI（`apps/cli/src/main.rs`，统一输出 pretty JSON）：
   - `rabby sftp open|close|list|mkdir|rename|delete|upload|download|transfers|cancel <session_id> ...`（`--local-path` / `--remote-path` 可重复，`--overwrite`、`--recursive`）。
   - `rabby scp upload|download <session_id> <remote|local-target> --local-path/--remote-path ... [-r] [-p]`。
+  - SFTP 相关失败统一返回 `{code, message}`（默认文本模式 stderr，`--json` 输出结构化对象）；`sftp_unsupported` 的 message 明确提示可尝试 `rabby scp`，不自动回退；MCP 对应返回 `sftp_unsupported` 并提示 `scp_upload`/`scp_download`。
 - MCP Server（`crates/mcp-server/src/server.rs`）：`sftp_open`、`sftp_close`、`sftp_list`、`sftp_mkdir`、`sftp_rename`、`sftp_delete`、`sftp_upload`、`sftp_download`、`sftp_transfers`、`sftp_cancel`、`scp_upload`、`scp_download` 共 12 个工具，合计 28 个 canonical operations（`crates/profile/src/operations.rs`）。权限策略 `global.mcp_server.permissions` 与 `session_access` 对所有工具生效；`sftp_open`/`sftp_close`/`sftp_transfers` 可省略 `session_id` 走默认会话。

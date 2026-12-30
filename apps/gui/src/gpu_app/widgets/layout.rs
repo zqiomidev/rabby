@@ -30,6 +30,7 @@ pub(in crate::gpu_app) struct PageShell {
     title: String,
     description: Option<String>,
     actions: Vec<AnyElement>,
+    pinned: Vec<AnyElement>,
     children: Vec<AnyElement>,
 }
 
@@ -40,6 +41,7 @@ impl PageShell {
             title: title.into(),
             description: None,
             actions: Vec::new(),
+            pinned: Vec::new(),
             children: Vec::new(),
         }
     }
@@ -57,6 +59,14 @@ impl PageShell {
     /// Plugins page "plugin directory" button).
     pub fn action(mut self, action: impl IntoElement) -> Self {
         self.actions.push(action.into_any_element());
+        self
+    }
+
+    /// Child fixed above the scroll area (title/pinned region never scrolls
+    /// with the remaining children). Non-empty pinned content splits the
+    /// shell into a fixed top column and an independently scrolling body.
+    pub fn pinned(mut self, child: impl IntoElement) -> Self {
+        self.pinned.push(child.into_any_element());
         self
     }
 
@@ -93,40 +103,111 @@ impl PageShell {
                 )
                 .children(self.actions)
         };
-        let mut column = div()
+        if self.pinned.is_empty() {
+            let column = shell_intro(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .max_w(p.metric_rem(MetricsKey::ContentMaxWidth)),
+                title_row,
+                self.description,
+                p,
+            )
+            .children(self.children);
+            // Outer scroll container with symmetric `space.xl` padding; the
+            // inner column is full width up to `content.max_width` and centered.
+            return div()
+                .id("page-shell-scroll")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .w_full()
+                .h_full()
+                .overflow_y_scroll()
+                .items_center()
+                .px(p.metric_rem(MetricsKey::SpaceXl))
+                .pt(p.metric_rem(MetricsKey::SpaceXl))
+                .pb(p.metric_rem(MetricsKey::SpaceXl))
+                .child(column)
+                .into_any_element();
+        }
+        // Pinned shell: the title/description/pinned region keeps its natural
+        // height (`flex_shrink_0`) so it is never squished when the window is
+        // short; only the remaining children scroll, with `min_h(0)` allowing
+        // the flex child to shrink to the available height.
+        let fixed = shell_intro(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .max_w(p.metric_rem(MetricsKey::ContentMaxWidth)),
+            title_row,
+            self.description,
+            p,
+        )
+        .children(self.pinned);
+        let column = div()
             .flex()
             .flex_col()
             .w_full()
             .max_w(p.metric_rem(MetricsKey::ContentMaxWidth))
-            .child(title_row);
-        if let Some(description) = self.description {
-            column = column.child(
-                div()
-                    .mb(p.metric_rem(MetricsKey::SpaceLg))
-                    .text_size(p.text_metric(MetricsKey::TextDesc))
-                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
-                    .text_color(p.text_muted)
-                    .child(SharedString::from(description)),
-            );
-        }
-        column = column.children(self.children);
-        // Outer scroll container with symmetric `space.xl` padding; the inner
-        // column is full width up to `content.max_width` and centered.
+            .children(self.children);
         div()
-            .id("page-shell-scroll")
             .flex()
             .flex_col()
             .flex_1()
             .w_full()
             .h_full()
-            .overflow_y_scroll()
-            .items_center()
-            .px(p.metric_rem(MetricsKey::SpaceXl))
-            .pt(p.metric_rem(MetricsKey::SpaceXl))
-            .pb(p.metric_rem(MetricsKey::SpaceXl))
-            .child(column)
+            .min_h(rp(0.0))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .flex_shrink_0()
+                    .w_full()
+                    .px(p.metric_rem(MetricsKey::SpaceXl))
+                    .pt(p.metric_rem(MetricsKey::SpaceXl))
+                    .child(fixed),
+            )
+            .child(
+                div()
+                    .id("page-shell-scroll")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .w_full()
+                    .min_h(rp(0.0))
+                    .overflow_y_scroll()
+                    .items_center()
+                    .px(p.metric_rem(MetricsKey::SpaceXl))
+                    .pb(p.metric_rem(MetricsKey::SpaceXl))
+                    .child(column),
+            )
             .into_any_element()
     }
+}
+
+fn shell_intro(
+    column: Div,
+    title_row: Div,
+    description: Option<String>,
+    p: &Palette,
+) -> Div {
+    let mut column = column.child(title_row);
+    if let Some(description) = description {
+        column = column.child(
+            div()
+                .mb(p.metric_rem(MetricsKey::SpaceLg))
+                .text_size(p.text_metric(MetricsKey::TextDesc))
+                .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                .text_color(p.text_muted)
+                .child(SharedString::from(description)),
+        );
+    }
+    column
 }
 
 // ---------------------------------------------------------------------------

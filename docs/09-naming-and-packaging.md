@@ -5,7 +5,7 @@ summary: "Rabby 命名规范、安装布局、统一数据目录与打包分发"
 type: guide
 status: current
 order: 9
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # 命名与安装布局
@@ -91,6 +91,7 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 | `RABBY_DATA_DIR` | 覆盖整个数据根（`profiles/logs/state/runtime/plugins` 全部随之移动） |
 | `RABBY_PORTABLE` | `1` 请求便携模式（`<安装根>/data`）；`0` 强制用户数据目录（优先于 `.portable` 标记） |
 | `RABBY_STATE_DIR` / `--state-dir` | 仅覆盖状态目录（默认 `<data-root>/state`） |
+| `RABBY_CORE` | 显式指定 GUI 自动拉起的 Core 可执行文件路径（优先于默认安装/开发布局定位） |
 | `RABBY_LOG_DIR` | 仅覆盖调试/应用日志目录（优先于 `logging.app.dir` 与默认） |
 | `RABBY_SOCKET` | 显式覆盖 IPC socket / 命名管道名（测试/开发/高级覆盖，按原值使用，优先于发现文件与默认 socket）；默认仍为 per-user socket（Windows 命名管道 `rabby-<token>`；Unix `$XDG_RUNTIME_DIR`/`TMPDIR`/`/tmp` 下 `rabby-<token>.sock`）。同一用户唯一 daemon 由 `<data-root>/runtime/daemon.lock` 保证，与 socket 名无关 |
 | `RABBY_PLUGIN_DIRS` / `rabby-daemon --plugin-dir` | 追加插件目录 |
@@ -103,8 +104,8 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
 - IPC socket / named pipe 基名：`rabby`（仍位于 OS 运行目录/命名管道命名空间，不在数据根内）。每条用户/数据根的唯一 daemon 锁与端点发现文件位于 `<data-root>/runtime/`；client 解析顺序为显式覆盖 → 发现文件（握手验证）→ 默认 socket。
 - 默认用户 Profile 目录：`<data-root>/profiles`（便携 `<安装根>/data/profiles`）；项目级：`.rabby/profiles`；`--profile-dir` 追加。发现顺序：内置 < 用户 < 项目 < 显式额外目录。
 - 默认插件目录（docs/10 §6.4.1）：用户 `<data-root>/plugins`；安装/系统 `<install-root>/plugins`（存在时加载）；`rabby-daemon --plugin-dir DIR`（可重复）与 `RABBY_PLUGIN_DIRS`（平台路径分隔符）追加，优先级：显式目录 → 环境变量 → 用户 → 安装目录（重复 id 取先发现者并报错）。插件启用/授权状态保存在用户 `global.yaml` 的 `plugins.entries`。
-- 默认日志：`<data-root>/logs`；会话日志默认 `<data-root>/logs/sessions`；Profile 中相对 `logging.*.dir` 锚定到 `<data-root>`（绝对路径/`~`/变量展开规则不变，见 docs/08 §3）。
-- 默认状态目录：`<data-root>/state`（`runtime-state.json` 与配置同步状态 `sync-status.json`；`--state-dir` / `RABBY_STATE_DIR` 可覆盖；`--restore-sessions` 仍为显式开启的恢复动作）。
+- 默认日志：`<data-root>/logs`，调试/应用日志默认文件名为 `rabby.log`（轮转归档 `rabby.<timestamp>.log`）；会话日志默认 `<data-root>/logs/sessions`；Profile 中相对 `logging.*.dir` 锚定到 `<data-root>`（绝对路径/`~`/变量展开规则不变，见 docs/08 §3）。
+- 默认状态目录：`<data-root>/state`（`runtime-state.json` 与配置同步状态 `sync-status.json`；`--state-dir` / `RABBY_STATE_DIR` 可覆盖；`--restore-sessions` 仍为显式开启的恢复动作）。`runtime-state.json` 当前 schema_version 为 `2`：每个会话保存 `id`、`profile_id`、`connection_type`、`profile_revision`、`state`、`recording`、可选 `alias` 与可选 `scrollback`；恢复时复用持久化 `session_id`（详见 docs/02 §5.7、docs/03 §10）。
 - SFTP 拖出 staging 目录：`<data-root>/cache/sftp-drag/s-<path-hash>`（Core 写盘、按会话隔离、随会话关闭/重连删除；文件名仅含清理后的远端 basename 与路径哈希，不含密钥/秘密，详见 docs/15 §6）。
 - keyring 服务名：`rabby`（**不做旧服务名回退**）。
 - GUI 打开配置文件夹与读写插件数据统一使用共享目录解析（`rabby_paths::profiles_dir()` / `rabby_paths::plugin_data_dir(id)` → `<data-root>/plugins/<plugin_id>`），保证与 Core 监听目录一致。

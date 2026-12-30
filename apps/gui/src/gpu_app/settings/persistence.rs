@@ -223,14 +223,17 @@ impl GuiApp {
     ) {
         let preserve_layout = self.settings_dirty;
         let previous_layout = self.settings.layout.clone();
+        let previous_bottom_bar_sessions = self.settings.bottom_bar_visible_sessions.clone();
         let parsed: GuiSettings = parse_global_settings(content);
         apply_locale(parsed.locale.as_deref());
         self.sync_tray_labels();
         self.settings = parsed;
         if preserve_layout {
             self.settings.layout = previous_layout;
+            self.settings.bottom_bar_visible_sessions = previous_bottom_bar_sessions;
         }
         self.sync_session_logging_feature_gate();
+        self.apply_session_ui_state();
         self.keymap_bindings = KeymapBindings::from_profile(
             &self.settings.keymap_bindings,
             &self.settings.keymap_disabled_bindings,
@@ -285,8 +288,8 @@ impl GuiApp {
     ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.settings_ui.save_status = SaveStatus::Error;
-            self.settings_ui.save_error = Some(t("settings.core_offline"));
-            self.notice_warning(t("settings.core_offline"), cx);
+            self.settings_ui.save_error = Some(t("settings.daemon_offline"));
+            self.notice_warning(t("settings.daemon_offline"), cx);
             cx.notify();
             return;
         }
@@ -296,8 +299,8 @@ impl GuiApp {
                 self.track(rid, Pending::GlobalRead);
             }
             self.settings_ui.save_status = SaveStatus::Error;
-            self.settings_ui.save_error = Some(t("settings.core_offline_read"));
-            self.notice_warning(t("settings.core_offline_read"), cx);
+            self.settings_ui.save_error = Some(t("settings.daemon_offline_read"));
+            self.notice_warning(t("settings.daemon_offline_read"), cx);
             self.settings_ui.pending_input_sync = true;
             cx.notify();
             return;
@@ -347,7 +350,7 @@ impl GuiApp {
         };
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.settings_ui.save_status = SaveStatus::Error;
-            self.settings_ui.save_error = Some(t("settings.core_offline"));
+            self.settings_ui.save_error = Some(t("settings.daemon_offline"));
             cx.notify();
             return;
         }
@@ -699,8 +702,8 @@ impl GuiApp {
         }
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.settings_ui.save_status = SaveStatus::Error;
-            self.settings_ui.save_error = Some(t("settings.core_offline"));
-            self.notice_warning(t("settings.core_offline"), cx);
+            self.settings_ui.save_error = Some(t("settings.daemon_offline"));
+            self.notice_warning(t("settings.daemon_offline"), cx);
             cx.notify();
             return;
         }
@@ -708,7 +711,7 @@ impl GuiApp {
             let rid = self.ipc.profile_read("global");
             self.track(rid, Pending::GlobalRead);
             self.settings_ui.save_status = SaveStatus::Error;
-            self.settings_ui.save_error = Some(t("settings.core_offline_read"));
+            self.settings_ui.save_error = Some(t("settings.daemon_offline_read"));
             cx.notify();
             return;
         }

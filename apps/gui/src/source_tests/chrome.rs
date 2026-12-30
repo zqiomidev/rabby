@@ -180,15 +180,15 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(!main_panel.contains("render_session_toolbar"));
     assert!(status_bar.contains("render_status_bar"));
     assert!(status_bar.contains("status-stats"));
-    assert!(status_bar.contains("已连接"));
-    assert!(status_bar.contains("重连中"));
+    assert!(status_bar.contains("common.connected"));
+    assert!(status_bar.contains("common.reconnecting"));
     assert!(status_bar.contains("session-status-bar"));
     assert!(status_bar.contains("status-reconnect"));
     assert!(status_bar.contains("status-recording"));
     assert!(status_bar.contains("on_click"));
-    assert!(status_bar.contains("重新连接"));
-    assert!(status_bar.contains("录制中：点击暂停录制"));
-    assert!(status_bar.contains("暂停"));
+    assert!(status_bar.contains("statusbar.reconnect"));
+    assert!(status_bar.contains("statusbar.recording_pause_tip"));
+    assert!(status_bar.contains("statusbar.recording_pause"));
     assert!(status_bar.contains("font_family(mono_font())"));
     assert!(!topbar.contains("top-reconnect-session"));
     assert!(!topbar.contains("top-recording-toggle"));
@@ -222,6 +222,12 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(term_menu.contains("term-menu-search"));
     assert!(term_menu.contains("term-menu-clear"));
     assert!(term_menu.contains("term-menu-reconnect"));
+    assert!(term_menu.contains("term_menu.copy"));
+    assert!(term_menu.contains("term_menu.paste"));
+    assert!(term_menu.contains("term_menu.select_all"));
+    assert!(term_menu.contains("term_menu.search"));
+    assert!(term_menu.contains("term_menu.clear"));
+    assert!(term_menu.contains("term_menu.reconnect"));
     assert!(term_menu.contains("clear_screen_local"));
     assert!(!app.contains("sidebar_search"));
     // Frameless Tabby title bar + searchable Profile selector dropdown.
@@ -307,17 +313,17 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     // Necessary warnings/errors remain (Core offline / shutdown, quick save,
     // plugin failures, layout/global save).
     for kept in [
-        "notices.core_offline_send",
-        "notices.core_shutting_down",
-        "notices.core_offline_reconnect",
-        "notices.core_offline_logging",
-        "notices.core_offline_plugin",
+        "notices.daemon_offline_send",
+        "notices.daemon_shutting_down",
+        "notices.daemon_offline_reconnect",
+        "notices.daemon_offline_logging",
+        "notices.daemon_offline_plugin",
         "notices.plugin_action_failed",
         "notices.global_builtin_readonly",
         "notices.layout_save_conflict",
         "notices.reconnect_failed_code",
     ] {
-        let source = if kept == "notices.core_offline_plugin" {
+        let source = if kept == "notices.daemon_offline_plugin" {
             source("gpu_app/plugin_actions.rs")
         } else {
             app
@@ -421,6 +427,46 @@ fn picker_enter_has_single_handler_and_layout_save_is_timer_armed() {
 }
 
 #[test]
+fn terminal_clipboard_paste_and_bracketed_paste_are_wired() {
+    let app = source("gpu_app");
+    let keymap = source("keymap.rs");
+    let settings_config = source("settings_config");
+    // Single clipboard pipeline shared by shortcuts/mouse/menu/native paste.
+    assert!(app.contains("request_clipboard_paste_text"));
+    assert!(app.contains("prepare_paste_text("));
+    assert!(app.contains("paste_target_ready"));
+    assert!(app.contains("send_paste_to_session"));
+    assert!(app.contains("self.confirm_paste_confirm"));
+    assert!(app.contains("self.cancel_paste_confirm"));
+    assert!(app.contains("render_paste_confirm_dialog"));
+    assert!(app.contains("Dialog::new(\"paste-confirm-dialog\")"));
+    // GPUI native paste routes through the shared pipeline (no raw send).
+    let input = source("gpu_app/controller/input.rs");
+    let paste_impl = input
+        .split("fn paste(")
+        .nth(1)
+        .and_then(|rest| rest.split("fn replace_text_in_range").next())
+        .expect("EntityInputHandler::paste body");
+    assert!(paste_impl.contains("request_clipboard_paste_text"));
+    assert!(!paste_impl.contains("session_input"));
+    // Bracketed paste combines user config with actual DECSET 2004 state.
+    assert!(app.contains("self.terminal_ui.bracketed_paste && session.grid.bracketed_paste()"));
+    assert!(app.contains("config.application_cursor_keys = modes.application_cursor_keys"));
+    // Intelligent Ctrl+C + Windows/Linux Insert shortcuts are configurable.
+    assert!(keymap.contains("Shortcut::IntelligentCtrlC"));
+    assert!(keymap.contains("terminal.ctrl_c"));
+    assert!(keymap.contains("if key == \"insert\" && !mods.alt"));
+    assert!(settings_config.contains("terminal.ctrl_c"));
+    assert!(settings_config.contains("\"Ctrl+Insert\""));
+    assert!(settings_config.contains("\"Shift+Insert\""));
+    // New terminal settings are wired to YAML patches.
+    assert!(app.contains("warn_on_multiline_paste"));
+    assert!(app.contains("trim_whitespace_on_paste"));
+    assert!(settings_config.contains("patch_terminal_warn_on_multiline_paste"));
+    assert!(settings_config.contains("patch_terminal_bracketed_paste"));
+}
+
+#[test]
 fn windows_gui_uses_gui_subsystem_and_embeds_multi_size_icon() {
     let main_src = file("src/main.rs");
     assert!(main_src.contains("windows_subsystem = \"windows\""));
@@ -470,4 +516,52 @@ fn windows_gui_uses_gui_subsystem_and_embeds_multi_size_icon() {
     let packaging = read_file(&manifest_dir().join("../../scripts/packaging/package-windows.sh"));
     assert!(packaging.contains("ICON_SOURCE=\"$ROOT/apps/gui/assets/rabby.ico\""));
     assert!(packaging.contains("-DICON_PATH="));
+}
+
+#[test]
+fn tab_rename_and_per_session_dock_state_use_shared_controls_and_session_ids() {
+    let sessions = source("gpu_app/controller/sessions.rs");
+    let topbar = source("gpu_app/topbar.rs");
+    let status_bar = source("gpu_app/status_bar.rs");
+    let ipc_events = source("gpu_app/controller/ipc_events.rs");
+    let workspace = file("src/workspace_config.rs");
+    let app = source("gpu_app.rs");
+
+    // Shared Dialog + InputBoxStyle rename modal with double-click/F2 entry.
+    assert!(sessions.contains("Dialog::new(\"tab-rename-dialog\")"));
+    assert!(sessions.contains("input_box_styled("));
+    assert!(sessions.contains("tab-rename-input"));
+    assert!(sessions.contains("DialogWidth::Small"));
+    assert!(sessions.contains("rename_tab_invalid"));
+    assert!(sessions.contains("ipc.session_rename("));
+    assert!(topbar.contains("event.click_count() >= 2"));
+    assert!(topbar.contains("open_tab_rename_dialog"));
+    assert!(topbar.contains("short_session_id"));
+    assert!(ipc_events.contains("Response::SessionRenamed"));
+    assert!(ipc_events.contains("Pending::SessionRename"));
+    assert!(app.contains("TabRenameDialog"));
+
+    // Tab + status bar consume the same Core-resolved display name and show
+    // the short session id in tooltips; session ids remain the addressing key.
+    assert!(status_bar.contains("session_display_name"));
+    assert!(status_bar.contains("short_session_id"));
+    assert!(status_bar.contains("sftp_unsupported"));
+    assert!(sessions.contains("pub(crate) fn session_display_name"));
+
+    // ISSUE-003: per-session command dock visibility persists keyed by the
+    // immutable session id in workspace.bottom_bar_visible_sessions.
+    assert!(workspace.contains("bottom_bar_visible_sessions"));
+    assert!(workspace.contains("patch_workspace_bottom_bar_visible_sessions"));
+    assert!(sessions.contains("set_session_bottom_bar_visible"));
+    assert!(sessions.contains("apply_session_ui_state"));
+    assert!(sessions.contains("forget_session_ui_state"));
+    assert!(sessions.contains("bottom_bar_visible_sessions"));
+    // Toggles route through the shared setter (no ad-hoc visibility writes).
+    let bottom = source("gpu_app/bottom.rs");
+    assert!(bottom.contains("set_session_bottom_bar_visible"));
+    assert!(!bottom.contains("quick_commands_store.toggle_visible"));
+    // Core session recording state is persisted/restored by session id too.
+    let persistence = file("../../crates/session/src/persistence.rs");
+    assert!(persistence.contains("pub recording: bool"));
+    assert!(persistence.contains("pub alias: Option<String>"));
 }

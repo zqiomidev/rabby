@@ -69,6 +69,13 @@ impl GuiApp {
         {
             return Some(FocusOrigin::QuickCommandInput);
         }
+        if self
+            .tab_rename_input
+            .as_ref()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+        {
+            return Some(FocusOrigin::TabRenameInput);
+        }
         for (field, input) in &self.settings_ui.inputs {
             if input.read(cx).focus_handle(cx).is_focused(window) {
                 return Some(FocusOrigin::SettingsInput(*field));
@@ -223,6 +230,11 @@ impl GuiApp {
             return top == Some(FocusLayer::ConfigPanelDialog)
                 && page == SettingsPage::Highlights
                 && self.settings_ui.config_panels.hl_group_dialog.is_some();
+        }
+        if key == "hl-def-g-name" {
+            return top == Some(FocusLayer::ConfigPanelDialog)
+                && page == SettingsPage::Highlights
+                && self.settings_ui.config_panels.hl_default_name_dialog.is_some();
         }
         if key == "cmd-g-name" {
             return top == Some(FocusLayer::ConfigPanelDialog)
@@ -400,6 +412,9 @@ impl GuiApp {
             FocusOrigin::QuickNameInput | FocusOrigin::QuickCommandInput => {
                 self.quick_dialog.is_some() && top == Some(FocusLayer::QuickCommandDialog)
             }
+            FocusOrigin::TabRenameInput => {
+                self.tab_rename.is_some() && top == Some(FocusLayer::TabRenameDialog)
+            }
             FocusOrigin::SettingsInput(field) => {
                 settings_open
                     && settings_surface
@@ -432,6 +447,11 @@ impl GuiApp {
         self.settings_ui.config_panels.pending_delete.is_some().hash(&mut hasher);
         self.settings_ui.config_panels.hl_rule_dialog.is_some().hash(&mut hasher);
         self.settings_ui.config_panels.hl_group_dialog.is_some().hash(&mut hasher);
+        self.settings_ui
+            .config_panels
+            .hl_default_name_dialog
+            .is_some()
+            .hash(&mut hasher);
         self.settings_ui.config_panels.cmd_group_dialog.is_some().hash(&mut hasher);
         self.settings_ui.dropdown.is_some().hash(&mut hasher);
         self.settings_ui.hotkey_capture.is_some().hash(&mut hasher);
@@ -459,6 +479,7 @@ impl GuiApp {
             dialog.group_id.hash(&mut hasher);
             dialog.edit_id.hash(&mut hasher);
         }
+        self.paste_confirm.is_some().hash(&mut hasher);
         self.term_search.open.hash(&mut hasher);
         self.bottom_menu_open.hash(&mut hasher);
         self.term_menu.is_some().hash(&mut hasher);
@@ -548,6 +569,13 @@ impl GuiApp {
                     false
                 }
             }
+            FocusOrigin::TabRenameInput => {
+                if self.tab_rename_input.is_none() {
+                    return false;
+                }
+                self.focus_tab_rename_input(window, cx);
+                true
+            }
             FocusOrigin::SettingsInput(field) => {
                 if let Some(input) = self.settings_ui.inputs.get(field).cloned() {
                     input.update(cx, |state, cx| state.focus(window, cx));
@@ -604,6 +632,7 @@ impl GuiApp {
                 self.ensure_password_dialog_focus(window, cx)
             }
             Some(FocusLayer::QuickCommandDialog) => self.focus_quick_name(window, cx),
+            Some(FocusLayer::TabRenameDialog) => self.focus_tab_rename_input(window, cx),
             Some(FocusLayer::ConfigPanelDialog) => {
                 self.ensure_config_dialog_focus(window, cx)
             }
@@ -706,6 +735,8 @@ impl GuiApp {
             Some("hl-d-name")
         } else if self.settings_ui.config_panels.hl_group_dialog.is_some() {
             Some("hl-g-name")
+        } else if self.settings_ui.config_panels.hl_default_name_dialog.is_some() {
+            Some("hl-def-g-name")
         } else if self.settings_ui.config_panels.cmd_group_dialog.is_some() {
             Some("cmd-g-name")
         } else {

@@ -388,7 +388,7 @@ impl GuiApp {
 
     pub(crate) fn request_serial_baud_for_profile(&mut self, profile_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_open"), cx);
+            self.notice_error(t("notices.daemon_offline_open"), cx);
             return;
         }
         let rid = self.ipc.profile_read(profile_id);
@@ -434,7 +434,7 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_open"), cx);
+            self.notice_error(t("notices.daemon_offline_open"), cx);
             return;
         }
         if let Some(existing) = self.find_reusable_quick_profile(&quick) {
@@ -472,7 +472,7 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_open"), cx);
+            self.notice_error(t("notices.daemon_offline_open"), cx);
             return;
         }
         // A baud-confirmed auto serial device may already have a matching
@@ -527,7 +527,7 @@ impl GuiApp {
         // Plain quick command: send raw bytes through the GUI Core client
         // (`source=gui`).
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_send"), cx);
+            self.notice_error(t("notices.daemon_offline_send"), cx);
             cx.notify();
             return;
         }

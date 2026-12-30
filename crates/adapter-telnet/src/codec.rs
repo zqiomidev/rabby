@@ -133,9 +133,10 @@ impl TelnetCodec {
         out
     }
 
-    /// Encode terminal input for the server: UTF-8 lossy text mode with NVT
-    /// line endings (CR -> CRLF) unless BINARY was negotiated with the peer,
-    /// then escape 0xFF as IAC IAC.
+    /// Encode terminal input for the server: strict NVT line endings (bare CR
+    /// and bare LF both become CRLF; existing CRLF is not doubled) unless
+    /// BINARY was negotiated with the peer, then escape 0xFF as IAC IAC.
+    /// All other bytes pass through unchanged (no lossy UTF-8 conversion).
     pub fn encode_outgoing(&self, data: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(data.len() + 8);
         if self.binary_local {
@@ -144,8 +145,7 @@ impl TelnetCodec {
             }
             return out;
         }
-        let text = String::from_utf8_lossy(data);
-        for b in nvt_outgoing(&text).bytes() {
+        for b in nvt_outgoing_bytes(data) {
             push_escaped(&mut out, b);
         }
         out
@@ -407,21 +407,30 @@ fn push_escaped(out: &mut Vec<u8>, byte: u8) {
     }
 }
 
-/// NVT outgoing line endings: CR LF stays CR LF, a bare CR becomes CR LF.
-fn nvt_outgoing(text: &str) -> String {
-    if !text.contains('\r') {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len() + 8);
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\r' {
-            if chars.peek() == Some(&'\n') {
-                chars.next();
+/// Strict NVT outgoing line endings over raw bytes (RFC 854): CR LF is kept
+/// as CR LF, while a bare CR or bare LF becomes CR LF. Every other byte
+/// (including 0xFF, which the caller escapes as IAC IAC) passes through.
+fn nvt_outgoing_bytes(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + 8);
+    let mut i = 0;
+    while i < data.len() {
+        match data[i] {
+            b'\r' => {
+                if i + 1 < data.len() && data[i + 1] == b'\n' {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                out.extend_from_slice(b"\r\n");
             }
-            out.push_str("\r\n");
-        } else {
-            out.push(ch);
+            b'\n' => {
+                out.extend_from_slice(b"\r\n");
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
         }
     }
     out
@@ -561,13 +570,18 @@ mod tests {
     #[test]
     fn outgoing_nvt_and_escaping() {
         let c = codec();
-        // Enter (CR) becomes CR LF; existing CRLF is not doubled.
+        // Strict NVT: CR, LF and CRLF all become CRLF without doubling.
         assert_eq!(c.encode_outgoing(b"cmd\r"), b"cmd\r\n".to_vec());
+        assert_eq!(c.encode_outgoing(b"cmd\n"), b"cmd\r\n".to_vec());
         assert_eq!(c.encode_outgoing(b"cmd\r\n"), b"cmd\r\n".to_vec());
+        assert_eq!(c.encode_outgoing(b"a\rb\nc\r\nd"), b"a\r\nb\r\nc\r\nd".to_vec());
         assert_eq!(c.encode_outgoing(b"plain"), b"plain".to_vec());
-        // Non-UTF-8 input is lossy in text mode (U+FFFD).
-        let lossy = c.encode_outgoing(&[0xFF]);
-        assert_eq!(String::from_utf8(lossy).unwrap(), "\u{fffd}");
+        // Non-UTF-8 / binary bytes are preserved and 0xFF is escaped as IAC IAC.
+        assert_eq!(c.encode_outgoing(&[0xFF]), vec![IAC, IAC]);
+        assert_eq!(
+            c.encode_outgoing(&[0xFF, 0x00, 0xFE, b'\n']),
+            vec![IAC, IAC, 0x00, 0xFE, b'\r', b'\n']
+        );
 
         // After DO BINARY the client switches to binary local mode: raw bytes,
         // no CR LF expansion, 0xFF escaped as IAC IAC.
@@ -575,8 +589,8 @@ mod tests {
         assert_eq!(c.feed(&[IAC, DO, OPT_BINARY]).wire, vec![IAC, WILL, OPT_BINARY]);
         assert!(c.is_binary_local());
         assert_eq!(
-            c.encode_outgoing(&[0xFF, b'\r', 0x01]),
-            vec![IAC, IAC, b'\r', 0x01]
+            c.encode_outgoing(&[0xFF, b'\r', b'\n', 0x01]),
+            vec![IAC, IAC, b'\r', b'\n', 0x01]
         );
         // BINARY from server disables NVT translation on incoming data.
         assert_eq!(c.feed(&[IAC, WILL, OPT_BINARY]).wire, vec![IAC, DO, OPT_BINARY]);

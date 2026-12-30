@@ -1,11 +1,17 @@
 //! Profile → serial connection parameters and text-mode encoding helpers.
 //!
-//! Pure logic only: no device is opened here, so all validation, line-ending
-//! and encoding rules can be unit-tested without serial hardware.
+//! Pure logic only: no device is opened here, so all validation and encoding
+//! rules can be unit-tested without serial hardware.
+//!
+//! The serial transport is byte-transparent: raw device bytes are forwarded to
+//! the terminal model and client input bytes are written unchanged (no UTF-8
+//! lossy round-trip, no adapter-level line-ending rewriting). Newline policy is
+//! applied exactly once by the session stream middleware (`input_newlines` /
+//! `output_newlines`), so hex/binary modes and arbitrary 0xFF bytes survive.
 
 use std::{fmt, str::FromStr};
 
-use rabby_profile::{ConnectionConfig, LineEnding, Profile};
+use rabby_profile::{ConnectionConfig, Profile};
 
 use crate::AdapterError;
 
@@ -119,8 +125,9 @@ impl FromStr for FlowControl {
     }
 }
 
-/// Text-mode encoding. docs/05 §7.3: the phase-2 serial MVP only supports
-/// printable text; non-UTF-8 bytes are replaced lossily.
+/// Text-mode encoding declaration (docs/05 §7.3). The adapter never re-encodes
+/// bytes; only `utf-8` is accepted for text-mode Profiles and the terminal
+/// model handles display decoding. Hex/binary stream modes stay byte-exact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SerialEncoding {
     Utf8,
@@ -146,56 +153,6 @@ impl FromStr for SerialEncoding {
     }
 }
 
-impl SerialEncoding {
-    /// Decode raw device bytes for display/logging using the configured
-    /// encoding's replacement policy (`lossy` for UTF-8).
-    pub fn decode_lossy<'a>(self, bytes: &'a [u8]) -> std::borrow::Cow<'a, str> {
-        match self {
-            Self::Utf8 => String::from_utf8_lossy(bytes),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum LineEndingPolicy {
-    /// Pass bytes through unchanged.
-    #[default]
-    Auto,
-    /// Normalise every line break to LF (`\n`).
-    Lf,
-    /// Normalise every line break to CRLF (`\r\n`).
-    Crlf,
-    /// Normalise every line break to CR (`\r`).
-    Cr,
-}
-
-impl FromStr for LineEndingPolicy {
-    type Err = String;
-
-    fn from_str(raw: &str) -> Result<Self, Self::Err> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "auto" => Ok(Self::Auto),
-            "lf" => Ok(Self::Lf),
-            "crlf" => Ok(Self::Crlf),
-            "cr" => Ok(Self::Cr),
-            other => Err(format!(
-                "invalid line_ending '{other}': expected auto, lf, crlf or cr"
-            )),
-        }
-    }
-}
-
-impl From<LineEnding> for LineEndingPolicy {
-    fn from(value: LineEnding) -> Self {
-        match value {
-            LineEnding::Auto => Self::Auto,
-            LineEnding::Lf => Self::Lf,
-            LineEnding::Crlf => Self::Crlf,
-            LineEnding::Cr => Self::Cr,
-        }
-    }
-}
-
 /// Resolved parameters for opening a serial terminal session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SerialSpawnSpec {
@@ -206,7 +163,6 @@ pub struct SerialSpawnSpec {
     pub stop_bits: StopBits,
     pub flow_control: FlowControl,
     pub encoding: SerialEncoding,
-    pub line_ending: LineEndingPolicy,
     pub slow_send: bool,
     pub xon: bool,
     pub xoff: bool,
@@ -224,7 +180,6 @@ impl SerialSpawnSpec {
             stop_bits,
             flow_control,
             encoding,
-            line_ending,
             slow_send,
             xoff,
             xany,
@@ -266,10 +221,6 @@ impl SerialSpawnSpec {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(terminal.encoding);
         let encoding: SerialEncoding = parse_field(&encoding_raw, "encoding")?;
-        let line_ending: LineEndingPolicy = match line_ending.as_deref().map(str::trim) {
-            Some(raw) if !raw.is_empty() => parse_field(raw, "line_ending")?,
-            _ => LineEndingPolicy::from(terminal.line_ending),
-        };
 
         Ok(Self {
             device: device.to_string(),
@@ -279,7 +230,6 @@ impl SerialSpawnSpec {
             stop_bits,
             flow_control,
             encoding,
-            line_ending,
             slow_send: slow_send.unwrap_or(false),
             xon: matches!(flow_control, FlowControl::Software),
             xoff: *xoff,
@@ -303,45 +253,14 @@ fn parse_field<T: FromStr<Err = String>>(raw: &str, field: &str) -> Result<T, Ad
         .map_err(|e| AdapterError::Config(format!("{field}: {e}")))
 }
 
-/// Transform outgoing terminal input into device bytes.
+/// Serial transport is byte-transparent: input bytes are written unchanged.
 ///
-/// Text mode: input is decoded as UTF-8 with replacement (`lossy`) and
-/// re-encoded, then line breaks are normalised according to `line_ending`.
-pub fn encode_outgoing(
-    data: &[u8],
-    encoding: SerialEncoding,
-    line_ending: LineEndingPolicy,
-) -> Vec<u8> {
-    let text = encoding.decode_lossy(data);
-    apply_line_ending(&text, line_ending).into_bytes()
-}
-
-/// Normalise CR, LF and CRLF line breaks in `text` to the requested policy.
-pub fn apply_line_ending(text: &str, line_ending: LineEndingPolicy) -> String {
-    if line_ending == LineEndingPolicy::Auto || !text.contains(['\r', '\n']) {
-        return text.to_string();
-    }
-    let target = match line_ending {
-        LineEndingPolicy::Auto => unreachable!(),
-        LineEndingPolicy::Lf => "\n",
-        LineEndingPolicy::Crlf => "\r\n",
-        LineEndingPolicy::Cr => "\r",
-    };
-    let mut out = String::with_capacity(text.len() + 8);
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\r' => {
-                if chars.peek() == Some(&'\n') {
-                    chars.next();
-                }
-                out.push_str(target);
-            }
-            '\n' => out.push_str(target),
-            other => out.push(other),
-        }
-    }
-    out
+/// Text encoding validation lives in [`SerialEncoding`]; newline translation is
+/// performed once by the session stream middleware (`input_newlines` /
+/// `output_newlines`), never here. This preserves binary/hex bytes (including
+/// `0xFF`) and avoids double newline conversion.
+pub fn encode_outgoing(data: &[u8]) -> Vec<u8> {
+    data.to_vec()
 }
 
 impl fmt::Display for DataBits {
@@ -374,13 +293,12 @@ mod tests {
         assert_eq!(spec.stop_bits, StopBits::One);
         assert_eq!(spec.flow_control, FlowControl::None);
         assert_eq!(spec.encoding, SerialEncoding::Utf8);
-        assert_eq!(spec.line_ending, LineEndingPolicy::Auto);
     }
 
     #[test]
-    fn parses_explicit_framing_and_line_ending() {
+    fn parses_explicit_framing() {
         let profile = serial_profile(
-            "  device: COM3\n  baud_rate: 9600\n  data_bits: 7\n  parity: even\n  stop_bits: two\n  flow_control: hardware\n  encoding: UTF-8\n  line_ending: crlf\n",
+            "  device: COM3\n  baud_rate: 9600\n  data_bits: 7\n  parity: even\n  stop_bits: two\n  flow_control: hardware\n  encoding: UTF-8\n",
         );
         let spec = SerialSpawnSpec::from_profile(&profile).unwrap();
         assert_eq!(spec.device, "COM3");
@@ -390,17 +308,15 @@ mod tests {
         assert_eq!(spec.stop_bits, StopBits::Two);
         assert_eq!(spec.flow_control, FlowControl::Hardware);
         assert_eq!(spec.encoding, SerialEncoding::Utf8);
-        assert_eq!(spec.line_ending, LineEndingPolicy::Crlf);
     }
 
     #[test]
-    fn falls_back_to_terminal_encoding_and_line_ending() {
-        let yaml = "schema_version: 1\nid: serial-board\nkind: terminal\nconnection:\n  type: serial\n  device: /dev/ttyS0\n  baud_rate: 115200\nterminal:\n  encoding: utf8\n  line_ending: lf\n";
+    fn falls_back_to_terminal_encoding() {
+        let yaml = "schema_version: 1\nid: serial-board\nkind: terminal\nconnection:\n  type: serial\n  device: /dev/ttyS0\n  baud_rate: 115200\nterminal:\n  encoding: utf8\n";
         let parsed = rabby_profile::parse::parse(yaml, rabby_profile::Format::Yaml, "s.yaml").unwrap();
         let profile = rabby_profile::from_value(parsed.value).unwrap();
         let spec = SerialSpawnSpec::from_profile(&profile).unwrap();
         assert_eq!(spec.encoding, SerialEncoding::Utf8);
-        assert_eq!(spec.line_ending, LineEndingPolicy::Lf);
     }
 
     #[test]
@@ -414,7 +330,6 @@ mod tests {
             "  device: /dev/ttyUSB0\n  baud_rate: 115200\n  stop_bits: onepointfive\n",
             "  device: /dev/ttyUSB0\n  baud_rate: 115200\n  flow_control: magic\n",
             "  device: /dev/ttyUSB0\n  baud_rate: 115200\n  encoding: latin1\n",
-            "  device: /dev/ttyUSB0\n  baud_rate: 115200\n  line_ending: weird\n",
         ];
         for case in cases {
             let err = SerialSpawnSpec::from_profile(&serial_profile(case)).unwrap_err();
@@ -436,49 +351,22 @@ mod tests {
     }
 
     #[test]
-    fn line_ending_policies_normalise_cr_lf_crlf() {
-        let input = "a\r\nb\nc\rd";
-        assert_eq!(apply_line_ending(input, LineEndingPolicy::Auto), input);
-        assert_eq!(apply_line_ending(input, LineEndingPolicy::Lf), "a\nb\nc\nd");
-        assert_eq!(apply_line_ending(input, LineEndingPolicy::Crlf), "a\r\nb\r\nc\r\nd");
-        assert_eq!(apply_line_ending(input, LineEndingPolicy::Cr), "a\rb\rc\rd");
-        // Lone CR at end and consecutive breaks.
-        assert_eq!(apply_line_ending("x\r", LineEndingPolicy::Crlf), "x\r\n");
-        assert_eq!(apply_line_ending("x\r\r\n", LineEndingPolicy::Lf), "x\n\n");
-        assert_eq!(apply_line_ending("plain", LineEndingPolicy::Crlf), "plain");
-    }
-
-    #[test]
-    fn encode_outgoing_is_lossy_utf8_and_policy_aware() {
-        // Enter from the terminal arrives as CR; CRLF policy expands it.
+    fn encode_outgoing_is_byte_transparent_preserving_binary_and_newlines() {
+        // Serial adapter writes bytes unchanged: no lossy UTF-8 round-trip,
+        // no adapter-level newline rewriting (middleware handles it once).
+        for input in [
+            &b"help\r"[..],
+            &b"help\r\n"[..],
+            &b"a\rb"[..],
+            &b"a\nb"[..],
+            &b"\xff\x00\xfeok"[..],
+            "温度=25℃\r\n".as_bytes(),
+        ] {
+            assert_eq!(encode_outgoing(input), input.to_vec());
+        }
         assert_eq!(
-            encode_outgoing(b"help\r", SerialEncoding::Utf8, LineEndingPolicy::Crlf),
-            b"help\r\n".to_vec()
-        );
-        assert_eq!(
-            encode_outgoing(b"help\r\n", SerialEncoding::Utf8, LineEndingPolicy::Crlf),
-            b"help\r\n".to_vec()
-        );
-        assert_eq!(
-            encode_outgoing(b"a\rb", SerialEncoding::Utf8, LineEndingPolicy::Lf),
-            b"a\nb".to_vec()
-        );
-        assert_eq!(
-            encode_outgoing(b"a\rb", SerialEncoding::Utf8, LineEndingPolicy::Auto),
-            b"a\rb".to_vec()
-        );
-        // Valid UTF-8 passes through unchanged with Auto.
-        let text = "温度=25℃\r\n".as_bytes();
-        assert_eq!(
-            encode_outgoing(text, SerialEncoding::Utf8, LineEndingPolicy::Auto),
-            text.to_vec()
-        );
-        // Invalid UTF-8 is replaced lossily (phase-2 printable text mode).
-        let lossy = encode_outgoing(&[0xff, b'o', b'k'], SerialEncoding::Utf8, LineEndingPolicy::Auto);
-        assert_eq!(String::from_utf8(lossy).unwrap(), "\u{fffd}ok");
-        assert_eq!(
-            SerialEncoding::Utf8.decode_lossy(&[b'a', 0xff]),
-            "a\u{fffd}"
+            encode_outgoing(&[0xff, b'o', b'k']),
+            vec![0xff, b'o', b'k']
         );
     }
 
@@ -493,6 +381,5 @@ mod tests {
         assert_eq!("xonxoff".parse::<FlowControl>().unwrap(), FlowControl::Software);
         assert_eq!("rtscts".parse::<FlowControl>().unwrap(), FlowControl::Hardware);
         assert_eq!("utf8".parse::<SerialEncoding>().unwrap(), SerialEncoding::Utf8);
-        assert_eq!("CRLF".parse::<LineEndingPolicy>().unwrap(), LineEndingPolicy::Crlf);
     }
 }

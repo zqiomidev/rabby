@@ -191,24 +191,9 @@ impl GuiApp {
 }
 impl GuiApp {
     /// Quietly copy the active terminal selection (copy-on-select / clipboard
-    /// right-click) without user-facing notices.
+    /// right-click) without user-facing notices, preserving the selection.
     pub(in crate::gpu_app) fn copy_selection_silent(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(session_id) = self.active_session_id() else {
-            return false;
-        };
-        let Some(session) = self.sessions.get(&session_id) else {
-            return false;
-        };
-        let Some(selection) = session.selection.filter(|s| !s.is_empty()) else {
-            return false;
-        };
-        let frame = session.grid.frame();
-        let text = rabby_terminal_render::selected_text(&frame, &selection);
-        if text.is_empty() {
-            return false;
-        }
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        true
+        self.copy_active_selection(false, cx) == Some(true)
     }
 }
 pub(super) fn launch_url(url: &str) -> Result<(), String> {

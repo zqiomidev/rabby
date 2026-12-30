@@ -17,6 +17,10 @@ use crate::{
     parse::parse,
 };
 
+mod identity;
+mod pointer;
+mod trigger;
+
 #[cfg(feature = "validation")]
 use crate::model::json_schema;
 
@@ -81,6 +85,10 @@ pub struct SemanticContext<'a> {
     pub known_themes: Option<&'a HashSet<String>>,
     /// File that owns each id (for duplicate-id diagnostics).
     pub id_owner: Option<&'a std::collections::BTreeMap<String, String>>,
+    /// Known user Profile group ids (`global.profiles.groups`); when present,
+    /// `Profile.group` references must exist (virtual groups are always
+    /// rejected separately).
+    pub known_groups: Option<&'a std::collections::BTreeSet<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -257,7 +265,7 @@ fn refine_schema_error(
         ));
     }
     if msg.contains("anyOf") || msg.contains("oneOf") {
-        let obj = pointer_lookup(root, pointer)?;
+        let obj = pointer::pointer_lookup(root, pointer)?;
         if let Some(port) = obj.get("port") {
             if port
                 .as_u64()
@@ -284,19 +292,6 @@ fn refine_schema_error(
     None
 }
 
-#[cfg(feature = "validation")]
-fn pointer_lookup<'a>(root: &'a Value, pointer: &str) -> Option<&'a Value> {
-    let mut cur = root;
-    for seg in pointer.split('/').skip(1) {
-        let unescaped = seg.replace("~1", "/").replace("~0", "~");
-        cur = if let Ok(idx) = unescaped.parse::<usize>() {
-            cur.get(idx)?
-        } else {
-            cur.get(unescaped.as_str())?
-        };
-    }
-    Some(cur)
-}
 
 fn semantic_checks(
     p: &Profile,
@@ -326,9 +321,7 @@ fn semantic_checks(
             out,
         );
     }
-    if p.id.trim().is_empty() {
-        push("profile.semantic.empty_id", "id must not be empty".into(), "/id", out);
-    }
+    identity::validate_profile_identity(p, ctx, &push, out);
     if let Some(owner) = ctx.id_owner.and_then(|m| m.get(&p.id)) {
         if owner != file {
             push(
@@ -430,6 +423,7 @@ fn semantic_checks(
     }
     if let (Some(cfg), ProfileKind::Global) = (&p.profiles, p.kind) {
         for (id, group) in &cfg.groups {
+            identity::validate_group_entry(id, group, cfg, &push, out);
             if let Some(color) = group.color.as_deref() {
                 if !is_valid_hex_color(color) {
                     let ptr = format!("/profiles/groups/{id}/color");
@@ -620,6 +614,7 @@ fn semantic_checks(
                 }
             }
         }
+        trigger::validate_quick_command_triggers(qc, &ptr, &push, out);
     }
 
     // `kind: quick-commands` Profile (docs/03 §5.1): the feature master switch,
@@ -762,6 +757,7 @@ fn semantic_checks(
                         );
                     }
                 }
+                trigger::validate_quick_command_triggers(cmd, &cptr, &push, out);
             }
         }
         match p.default_group.as_deref().map(str::trim) {

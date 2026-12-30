@@ -241,6 +241,7 @@ mod tests {
             }],
             cursor_row: 0,
             cursor_column: 2,
+            modes: Default::default(),
             styles: Default::default(),
         }
     }
@@ -271,6 +272,8 @@ mod tests {
             connection_type: rabby_protocol::ConnectionType::Local,
             profile_revision: 1,
             recording: false,
+            display_name: "hidden".into(),
+            alias: None,
         }), &visible);
         let msgs = take_all(&outbox);
         assert_eq!(msgs.len(), 2, "hidden delta must be filtered: {msgs:?}");

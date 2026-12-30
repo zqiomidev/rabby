@@ -10,6 +10,7 @@ mod profile_import;
 mod rpc;
 mod sync;
 mod sftp;
+mod triggers;
 mod wasm_plugins;
 #[cfg(test)]
 mod perf_tests;
@@ -52,7 +53,7 @@ fn init_core_logging(
     let options = rabby_logging::AppLoggingOptions {
         filter: filter.clone(),
         stderr: true,
-        app_name: "core".into(),
+        app_name: rabby_brand::SLUG.into(),
         ..Default::default()
     };
     match rabby_logging::init_app_logging(global_logging, options) {
@@ -66,7 +67,7 @@ fn init_core_logging(
                 rabby_logging::AppLoggingOptions {
                     filter,
                     stderr: true,
-                    app_name: "core".into(),
+                    app_name: rabby_brand::SLUG.into(),
                     ..Default::default()
                 },
             )
@@ -144,11 +145,11 @@ enum DataPlaneArg {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
-
     if args.mcp_stdio {
         // Hidden internal stdio MCP adapter: shares the client endpoint
         // resolution (explicit -> discovery -> default) and never acquires the
         // daemon lock or starts Core.
+        let logging = rabby_logging::init_process_logging(rabby_logging::ProcessLoggingOptions::new(rabby_logging::PROCESS_LOG_MCP));
         let socket = rabby_core_client::resolve_endpoint(args.socket.as_deref()).socket;
         let options = rabby_mcp_server::ServerOptions {
             socket,
@@ -168,11 +169,10 @@ async fn main() -> Result<()> {
                     )
                 });
                 eprintln!("{text}");
-                std::process::exit(1);
+                logging.exit(1);
             }
         };
     }
-
     let socket_name = resolve_socket_name(args.socket.as_deref());
     // Per-user unique daemon: one exclusive lock for the whole user/data root
     // (not keyed by socket name), plus a discovery file published after bind.

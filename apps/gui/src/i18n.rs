@@ -185,6 +185,34 @@ mod tests {
     }
 
     #[test]
+    fn zh_cn_connection_copy_is_translated_and_uses_keychain_terminology() {
+        let _guard = locale_guard();
+        apply_locale(Some("zh-CN"));
+        // Consistent UI term: 系统钥匙串 (never 密钥链).
+        assert_eq!(
+            t("settings.general.reset_dialog_keep"),
+            "你创建的连接配置、用户主题与系统钥匙串中的密码都会保留。"
+        );
+        assert!(!include_str!("../locales/zh-CN.yaml").contains("密钥链"));
+        assert!(!t("connections_ui.ssh_options.password_save_hint").is_empty());
+        // Connection modal labels that used to stay in English are localized.
+        assert_eq!(t("connections_ui.ssh_options.username_placeholder"), "每次询问");
+        assert_eq!(t("connections_ui.scripts.expect"), "期望");
+        assert_eq!(t("connections_ui.scripts.send"), "发送");
+        assert_eq!(t("connections_ui.serial_options.parity_mark"), "标记");
+        assert_eq!(t("connections_ui.serial_options.parity_space"), "空格");
+
+        // English keeps the source terms.
+        apply_locale(Some("en-US"));
+        assert_eq!(t("connections_ui.ssh_options.username_placeholder"), "Ask every time");
+        assert_eq!(t("connections_ui.scripts.expect"), "Expect");
+        assert_eq!(t("connections_ui.scripts.send"), "Send");
+        assert_eq!(t("connections_ui.serial_options.parity_mark"), "Mark");
+        assert_eq!(t("connections_ui.serial_options.parity_space"), "Space");
+        apply_locale(Some("zh-CN"));
+    }
+
+    #[test]
     fn arguments_are_interpolated_per_locale() {
         let _guard = locale_guard();
         apply_locale(Some("zh-CN"));

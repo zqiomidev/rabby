@@ -133,6 +133,18 @@ fn highlight_delete_waits_for_confirmation_and_cancel_keeps_rules() {
 }
 
 #[test]
+fn highlight_default_name_uses_custom_name_or_localized_fallback() {
+    let _guard = crate::i18n::test_locale_guard();
+    crate::i18n::apply_locale(Some("zh-CN"));
+    let mut app = GuiApp::new();
+    assert_eq!(app.highlight_default_group_name(), "默认组");
+    app.settings.highlight_default_name = "常用规则".to_string();
+    assert_eq!(app.highlight_default_group_name(), "常用规则");
+    app.settings.highlight_default_name = "   ".to_string();
+    assert_eq!(app.highlight_default_group_name(), "默认组");
+}
+
+#[test]
 fn highlight_default_named_group_cannot_be_deleted() {
     let mut settings = GuiSettings::default();
     settings.highlight_groups.insert(

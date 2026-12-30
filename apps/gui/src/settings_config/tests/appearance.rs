@@ -21,6 +21,9 @@ use serde_yaml::Value;
         assert_eq!(extra.terminal.right_click, RightClickMode::Menu);
         assert!(extra.terminal.scroll_on_input);
         assert!(extra.terminal.scroll_on_output);
+        assert!(extra.terminal.warn_on_multiline_paste);
+        assert!(extra.terminal.trim_whitespace_on_paste);
+        assert!(extra.terminal.bracketed_paste);
 
         let rich = r#"
 app:
@@ -35,6 +38,9 @@ terminal:
   copy_on_select: true
   right_click: clipboard
   paste_on_middle_click: true
+  warn_on_multiline_paste: false
+  trim_whitespace_on_paste: false
+  bracketed_paste: false
   scroll_on_input: false
   scroll_on_output: false
 "#;
@@ -49,6 +55,9 @@ terminal:
         assert!(extra.terminal.copy_on_select);
         assert_eq!(extra.terminal.right_click, RightClickMode::Clipboard);
         assert!(extra.terminal.paste_on_middle_click);
+        assert!(!extra.terminal.warn_on_multiline_paste);
+        assert!(!extra.terminal.trim_whitespace_on_paste);
+        assert!(!extra.terminal.bracketed_paste);
         assert!(!extra.terminal.scroll_on_input);
         assert!(!extra.terminal.scroll_on_output);
 
@@ -90,6 +99,9 @@ terminal:
         yaml = patch_terminal_copy_on_select(&yaml, true);
         yaml = patch_terminal_right_click(&yaml, RightClickMode::Clipboard);
         yaml = patch_terminal_paste_on_middle_click(&yaml, true);
+        yaml = patch_terminal_warn_on_multiline_paste(&yaml, false);
+        yaml = patch_terminal_trim_whitespace_on_paste(&yaml, false);
+        yaml = patch_terminal_bracketed_paste(&yaml, false);
         yaml = patch_terminal_scroll_on_input(&yaml, false);
         yaml = patch_terminal_scroll_on_output(&yaml, false);
         let parsed: Value = serde_yaml::from_str(&yaml).unwrap();
@@ -109,6 +121,9 @@ terminal:
         assert_eq!(parsed["terminal"]["copy_on_select"].as_bool(), Some(true));
         assert_eq!(parsed["terminal"]["right_click"].as_str(), Some("clipboard"));
         assert_eq!(parsed["terminal"]["paste_on_middle_click"].as_bool(), Some(true));
+        assert_eq!(parsed["terminal"]["warn_on_multiline_paste"].as_bool(), Some(false));
+        assert_eq!(parsed["terminal"]["trim_whitespace_on_paste"].as_bool(), Some(false));
+        assert_eq!(parsed["terminal"]["bracketed_paste"].as_bool(), Some(false));
         assert_eq!(parsed["terminal"]["scroll_on_input"].as_bool(), Some(false));
         assert_eq!(parsed["terminal"]["scroll_on_output"].as_bool(), Some(false));
         assert_eq!(parse_extra_settings(&yaml).theme_mode, ThemeModePref::Auto);

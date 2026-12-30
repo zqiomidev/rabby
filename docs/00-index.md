@@ -22,21 +22,22 @@ Rabby 是一个轻量、开源、以配置文件为控制面的本地终端工�
 
 | 编号 | 文档 | 摘要 | 状态 | 更新 |
 | --- | --- | --- | --- | --- |
-| 01 | [产品原则与范围](01-product-principles.md) | Rabby 定位、核心原则、范围边界与明确不做项 | 当前 | 2026-12-29 |
-| 02 | [架构与核心契约](02-architecture.md) | Core/GUI/CLI/MCP 进程边界、会话模型、IPC、性能与安全边界 | 当前 | 2026-12-29 |
-| 03 | [Profile / 配置规范](03-profile-spec.md) | YAML 配置结构、全局/终端/主题/同步/插件字段、继承、秘密引用与校验 | 当前 | 2026-12-29 |
+| 01 | [产品原则与范围](01-product-principles.md) | Rabby 定位、核心原则、范围边界与明确不做项 | 当前 | 2026-12-30 |
+| 02 | [架构与核心契约](02-architecture.md) | Core/GUI/CLI/MCP 进程边界、会话模型、IPC、性能与安全边界 | 当前 | 2026-12-30 |
+| 03 | [Profile / 配置规范](03-profile-spec.md) | YAML 配置结构、全局/终端/主题/同步/插件字段、继承、秘密引用与校验 | 当前 | 2026-12-30 |
 | 04 | [配置系统](04-config-system.md) | YAML 加载、合并、校验、热更新、保存、乐观锁与配置同步 | 当前 | 2026-12-29 |
-| 05 | [终端适配层](05-terminal-adapters.md) | Local PTY、SSH、WSL、Serial、Telnet 适配器契约与测试边界 | 当前 | 2026-12-29 |
+| 05 | [终端适配层](05-terminal-adapters.md) | Local PTY、SSH、WSL、Serial、Telnet 适配器契约与测试边界 | 当前 | 2026-12-30 |
 | 06 | [MCP Server](06-mcp-server.md) | 对外 MCP Server 的 28 个工具、stdio 与内嵌 HTTP、安全配置与权限审计 | 当前 | 2026-12-29 |
-| 07 | [主题与设计令牌](07-theme-design.md) | 主题 Profile、语义 Token、图标与 ANSI 调色板、metrics 尺寸令牌、密度与可访问性 | 当前 | 2026-12-29 |
-| 08 | [日志记录与高亮](08-logging.md) | 调试/会话日志格式、轮转保留、正则高亮与原生 logging 架构 | 当前 | 2026-12-29 |
-| 09 | [命名与安装布局](09-naming-and-packaging.md) | Rabby 命名规范、安装布局、统一数据目录与打包分发 | 当前 | 2026-12-29 |
-| 10 | [SDK、插件与 Hook](10-plugin-sdk.md) | 外部 SDK 覆盖、外部进程与 Core 内嵌 WASM 插件、权限审计与 Hook | 当前 | 2026-12-29 |
-| 11 | [国际化（i18n）](11-i18n.md) | 语言资源、locale 解析优先级、热切换与测试约束 | 当前 | 2026-12-26 |
-| 12 | [UI 设计规范](12-ui-design.md) | 居中分组卡片、图标按角色分档（主图标 24 / 侧栏导航项 20 / 内联 16）、即时生效无冗余保存按钮、全令牌化零硬编码、表单行/控件/分页/信息密度与控件有效性规范 | 当前 | 2026-12-29 |
-| 13 | [Rabby 优化账本（Optimization Ledger）](13-optimization-ledger.md) | 跨任务工程、流程、文档、Skill 与架构优化项的持续记录与决策清单 | 当前 | 2026-12-29 |
+| 07 | [主题与设计令牌](07-theme-design.md) | 主题 Profile、语义 Token、图标与 ANSI 调色板、metrics 尺寸令牌、密度与可访问性 | 当前 | 2026-12-30 |
+| 08 | [日志记录与高亮](08-logging.md) | 调试/会话日志格式、轮转保留、正则高亮与原生 logging 架构 | 当前 | 2026-12-30 |
+| 09 | [命名与安装布局](09-naming-and-packaging.md) | Rabby 命名规范、安装布局、统一数据目录与打包分发 | 当前 | 2026-12-30 |
+| 10 | [SDK、插件与 Hook](10-plugin-sdk.md) | 外部 SDK 覆盖、外部进程与 Core 内嵌 WASM 插件、权限审计与 Hook | 当前 | 2026-12-30 |
+| 11 | [国际化（i18n）](11-i18n.md) | 语言资源、locale 解析优先级、热切换与测试约束 | 当前 | 2026-12-30 |
+| 12 | [UI 设计规范](12-ui-design.md) | 居中分组卡片、图标按角色分档（主图标 24 / 侧栏导航项 20 / 内联 16）、即时生效无冗余保存按钮、全令牌化零硬编码、表单行/控件/分页/信息密度与控件有效性规范 | 当前 | 2026-12-30 |
+| 13 | [Rabby 优化账本（Optimization Ledger）](13-optimization-ledger.md) | 跨任务工程、流程、文档、Skill 与架构优化项的持续记录与决策清单 | 当前 | 2026-12-30 |
 | 14 | [配置同步（文件夹与 WebDAV）](14-config-sync.md) | 用户 Profile YAML 的文件夹/WebDAV 双向同步：global.sync 配置、三方清单、冲突、密钥与 Core/GUI 契约 | 当前 | 2026-12-29 |
-| 15 | [SFTP 文件侧边栏与 SCP 文件复制](15-sftp.md) | 仅 SSH 会话的 Core SFTP v3 与 SCP v1 后端、RPC/事件/错误码、安全与传输边界，以及 GUI 侧边栏、CLI/MCP 命令 | 当前 | 2026-12-29 |
+| 15 | [SFTP 文件侧边栏与 SCP 文件复制](15-sftp.md) | 仅 SSH 会话的 Core SFTP v3 与 SCP v1 后端、RPC/事件/错误码、安全与传输边界，以及 GUI 侧边栏、CLI/MCP 命令 | 当前 | 2026-12-30 |
+| 16 | [仓库守护校验（Repo Guard）](16-repo-guard.md) | rabby-guard 仓库级守护：源码行数 ratchet、GUI 样式红线、主题令牌消费、操作目录/CLI/MCP/文档一致性及 pre-commit/CI 接入 | 当前 | 2026-12-30 |
 | — | [开发进度](PROGRESS.md) | 当前开发快照、已完成模块、待办与验证命令（唯一进度真相源） | 当前 | 2026-12-29 |
 
 <!-- DOC_INDEX:END -->
@@ -50,7 +51,7 @@ Rabby 是一个轻量、开源、以配置文件为控制面的本地终端工�
 - **正文格式**：H1 必须与 front matter `title` 完全一致；H1 后直接进入 `## 1. ...`（中间不得插入说明块/状态块）；所有 H2 必须按 `## 1.`、`## 2.`… 连续编号，不得跳号/乱序。
 - **两个索引文档**：`docs/00-index.md` 与 `docs/adr/00-index.md` 格式一致——固定 `id`（`docs-index` / `adr-index`）、`type: index`、不设 `order`、不列入内容索引表；各自的表格位于标记区块内且列格式相同（`编号 | 文档 | 摘要 | 状态 | 更新`），只能由 `cargo run -p rabby-docs -- --write` 生成。
 - **ADR 结构**：正文固定四个二级章节，顺序为 `## 1. 背景`、`## 2. 决策`、`## 3. 后果`、`## 4. 验证`（由 `rabby-docs` 强校验，不得增删/改名）。
-- **校验**：`cargo run -p rabby-docs -- --check` 校验命名、front matter、章节结构、`related` 引用、索引新鲜度与 Markdown 本地链接；失败非 0 退出（CI `workspace` job 已接入）。
+- **校验**：`cargo run -p rabby-docs -- --check` 校验命名、front matter、章节结构、`related` 引用、索引新鲜度、Markdown 本地链接，以及 `docs/07` 主题 token/图标/metrics 表与内置主题 YAML 区块一致性；失败非 0 退出（pre-commit、PR 轻量校验与 CI 已接入）。仓库级源码/样式/操作目录/i18n 守护见 [16-repo-guard.md](16-repo-guard.md)（`cargo run -p rabby-guard -- --check`）。
 - **摘要**：`summary` 写一句话有效信息（建议 20–80 字、不超过 160 字），索引直接展示；禁止空值/换行。
 
 Front matter 字段（`tools/docs` 读取并校验）：

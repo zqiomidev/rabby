@@ -2611,7 +2611,7 @@ async fn spawn_dedicated_core(
     fs::create_dir_all(&data)?;
     fs::write(profiles.join("global.yaml"), global_yaml)?;
     let socket = unique_socket("embedded-dedicated");
-    let log_path = tmp.path().join("core.log");
+    let log_path = tmp.path().join("rabby-daemon.log");
     let log_out = fs::File::create(&log_path)?;
     let log_err = log_out.try_clone()?;
     let mut cmd = tokio::process::Command::new(&core_bin);

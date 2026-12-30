@@ -92,7 +92,7 @@ fail() {
   echo "  --- plugin SDK stderr ---" >&2
   cat "$TMP/plugin.err" 2>/dev/null >&2
   echo "  --- core log tail ---" >&2
-  tail -n 60 "$TMP/core.log" 2>/dev/null >&2
+  tail -n 60 "$TMP/rabby-daemon.log" 2>/dev/null >&2
   exit 1
 }
 expect_out() { case "$SDK_OUT" in *"$1"*) pass "$2" ;; *) fail "$2 (missing '$1')" ;; esac; }
@@ -168,7 +168,7 @@ cd "$TMP" || exit 2
 HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_SOCKET="$SOCKET" "$CORE" \
   --socket "$SOCKET" --profile-dir "$PROFILE_DIR_NATIVE" \
   --plugin-dir "$PLUGINS_NATIVE" --log-level info \
-  >"$TMP/core.out" 2>"$TMP/core.log" &
+  >"$TMP/core.out" 2>"$TMP/rabby-daemon.log" &
 CORE_PID=$!
 
 echo "[1] wait for Core and run no-arg quickstart"
@@ -214,12 +214,12 @@ expect_out "slice: start_row=" "session.snapshotSlice operation works"
 expect_out "closed session s-" "session closed via SDK"
 
 echo "[3] Core log records SDK negotiation/source"
-if grep -q "system.negotiate" "$TMP/core.log"; then
+if grep -q "system.negotiate" "$TMP/rabby-daemon.log"; then
   pass "Core logged system.negotiate"
 else
   fail "Core log missing system.negotiate"
 fi
-if grep -q "Sdk" "$TMP/core.log"; then
+if grep -q "Sdk" "$TMP/rabby-daemon.log"; then
   pass "Core audit log records Sdk source"
 else
   fail "Core log missing Sdk source"

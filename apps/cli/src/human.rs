@@ -341,9 +341,16 @@ pub fn render_profile_import(v: &Value) -> String {
 
 pub fn render_session_open(v: &Value) -> String {
     let s = data_of(v);
+    let display_name = str_of(s, "display_name");
+    let name_part = if display_name.is_empty() {
+        String::new()
+    } else {
+        format!(" '{display_name}'")
+    };
     format!(
-        "Opened session {} (profile {}, state {}, connection {})",
+        "Opened session {}{} (profile {}, state {}, connection {})",
         str_of(s, "session_id"),
+        name_part,
         str_of(s, "profile_id"),
         str_of(s, "state"),
         str_of(s, "connection_type")
@@ -374,6 +381,7 @@ pub fn render_sessions(v: &Value) -> String {
             };
             vec![
                 marker,
+                str_of(s, "display_name").to_string(),
                 str_of(s, "profile_id").to_string(),
                 str_of(s, "state").to_string(),
                 str_of(s, "connection_type").to_string(),
@@ -381,7 +389,10 @@ pub fn render_sessions(v: &Value) -> String {
             ]
         })
         .collect();
-    let mut out = table(&["SESSION", "PROFILE", "STATE", "CONNECTION", "RECORDING"], &rows);
+    let mut out = table(
+        &["SESSION", "NAME", "PROFILE", "STATE", "CONNECTION", "RECORDING"],
+        &rows,
+    );
     if !focused.is_empty() {
         out.push_str(&format!("\nfocused session: {focused}"));
     }
@@ -399,11 +410,19 @@ pub fn render_session_focus(v: &Value) -> String {
     }
     let session_id = str_of(data, "session_id");
     match data.get("session") {
-        Some(session) if session.is_object() => format!(
-            "Focused session: {session_id} (profile {}, state {})",
-            str_of(session, "profile_id"),
-            str_of(session, "state")
-        ),
+        Some(session) if session.is_object() => {
+            let display_name = str_of(session, "display_name");
+            let name_part = if display_name.is_empty() {
+                String::new()
+            } else {
+                format!(" '{display_name}'")
+            };
+            format!(
+                "Focused session: {session_id}{name_part} (profile {}, state {})",
+                str_of(session, "profile_id"),
+                str_of(session, "state")
+            )
+        }
         _ => format!("Focused session: {session_id}"),
     }
 }
@@ -411,9 +430,16 @@ pub fn render_session_focus(v: &Value) -> String {
 pub fn render_session_reconnect(v: &Value) -> String {
     let data = data_of(v);
     let session = data.get("session").unwrap_or(&Value::Null);
+    let display_name = str_of(session, "display_name");
+    let name_part = if display_name.is_empty() {
+        String::new()
+    } else {
+        format!(" '{display_name}'")
+    };
     format!(
-        "Reconnect accepted for session {} (state {})",
+        "Reconnect accepted for session {}{} (state {})",
         str_of(session, "id"),
+        name_part,
         str_of(session, "state")
     )
 }
@@ -708,7 +734,7 @@ mod tests {
     fn daemon_status_renders_human_fields_without_json_braces() {
         let value = json!({
             "result": "coreStatus",
-            "protocol_version": 1,
+            "protocol_version": 2,
             "capabilities": ["profile.list", "session.input"],
             "version": "0.1.0",
             "uptime_seconds": 3661,
@@ -727,7 +753,7 @@ mod tests {
         });
         let text = render_daemon_status(&value);
         assert!(text.contains("Rabby daemon 0.1.0"));
-        assert!(text.contains("protocol 1"));
+        assert!(text.contains("protocol 2"));
         assert!(text.contains("uptime: 1h 1m 1s"));
         assert!(text.contains("sessions: 2"));
         assert!(text.contains("profile.list, session.input"));
@@ -757,13 +783,18 @@ mod tests {
             "result": "sessions",
             "data": [
                 {"id": "s-1", "profile_id": "local-e2e", "state": "Connected",
-                 "connection_type": "local", "profile_revision": 1, "recording": false},
+                 "connection_type": "local", "profile_revision": 1, "recording": false,
+                 "display_name": "E2E Local A"},
                 {"id": "s-2", "profile_id": "local-e2e", "state": "Disconnected",
-                 "connection_type": "local", "profile_revision": 1, "recording": true}
+                 "connection_type": "local", "profile_revision": 1, "recording": true,
+                 "display_name": "E2E Local B"}
             ],
             "focused_session_id": "s-2"
         });
         let text = render_sessions(&sessions);
+        assert!(text.contains("NAME"));
+        assert!(text.contains("E2E Local A"));
+        assert!(text.contains("E2E Local B"));
         assert!(text.contains("* s-2"));
         assert!(text.contains("Disconnected"));
         assert!(text.contains("focused session: s-2"));

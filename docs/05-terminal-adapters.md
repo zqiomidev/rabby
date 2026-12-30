@@ -5,7 +5,7 @@ summary: "Local PTY、SSH、WSL、Serial、Telnet 适配器契约与测试边界
 type: spec
 status: current
 order: 5
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # 终端适配层
@@ -72,6 +72,10 @@ Adapter 不负责 UI，也不负责 ANSI 解析。ANSI/VT 解析由 Terminal Act
 - SSH 握手。
 
 - Shell 启动。
+
+### 2.4 协议模式跟踪
+
+`terminal-model` 从 `alacritty_terminal` 的 `TermMode` 读取实际终端模式（DECSET 2004 括号粘贴、DECCKM 应用光标键），写入 `TerminalDelta` / `TerminalSnapshot` / `TerminalSnapshotSlice` 的 `modes: TerminalModes` 字段；仅有模式变化（无网格脏行）时也发送空行 delta。GUI 镜像到 `TerminalGrid.modes()`：按键编码使用实际 `application_cursor_keys`，粘贴仅在用户配置 `terminal.bracketed_paste` 与实际 `bracketed_paste` 同时为 true 时用 `ESC[200~`/`ESC[201~` 包裹（不支持的终端不注入转义序列）。协议版本随该breaking变更升级为 2。
 
 ## 3. GUI 终端渲染
 
@@ -336,7 +340,7 @@ Windows 上通过：
 
 - 本地回显默认关闭。
 
-- 二进制数据不能强制按 UTF-8 解析：`alacritty_terminal` 是字符网格模型，无法直接展示 HEX 视图。**阶段 2 串口 MVP 只支持可打印文本模式**，对非 UTF-8 字节采用可配置替换策略（如 `lossy`）并标注；独立 HEX/二进制视图列为后续增强，需要单独的视图组件，不复用终端网格。
+- 串口适配器字节透明（`0xFF` 等任意字节不被 UTF-8 lossy 替换、不做 adapter 级换行改写）：`read_bytes` 原始转发，`write_bytes` 原样写入；文本模式 `encoding` 仅接受 `utf-8` 校验，终端模型负责显示解码。`output_mode: hex` 由会话流处理中间件按原始字节生成 hexdump，`input_mode: readline-hex` 解码出的任意字节（含 `0xFF`）原样送达设备；独立 HEX 网格视图仍不作为终端模型的一部分。
 
 - 同一串口不能被多个 Session 同时打开。
 
@@ -344,7 +348,7 @@ Windows 上通过：
 
 - 重连 factory 每次重连都重新解析最新 Profile 的串口参数（baud、帧格式、`slow_send` 等）；若串口传输参数在 Active 会话期间被修改，GUI 在「重新连接」时关闭旧会话并在同标签重开（见 docs/03 §6.8），未变化时保持原地重连与历史。
 
-- 默认串口 Profile（自动检测、新建模板、快速连接）使用 `line_ending: auto`，终端 Enter 的单个 CR 原样写入设备，不做 CRLF 二次转换；用户仍可在 Profile 中显式配置 `line_ending` 覆盖。
+- 换行转换统一由会话流处理中间件执行一次：`connection.input_newlines`（终端→设备）与 `connection.output_newlines`（设备→显示），默认均为 `keep`（字节流原样）；串口适配器不再做第二次转换。`connection.line_ending` 与 `terminal.line_ending` 已删除，不做旧字段兼容；`terminal.local_echo` 已删除，本地回显统一通过 `connection.input_mode: local-echo` 配置。
 
 - Windows COM 端口名称与 USB VID/PID 需要展示。
 
@@ -392,6 +396,8 @@ Windows 上通过：
 
 - 已用真实 `inetutils-telnetd` 验证登录与交互；老旧交换机等设备兼容矩阵继续按阶段验证。
 
+- NVT 严格行结束：出站非二进制模式下裸 `CR` 与裸 `LF` 均转为 `CRLF`，已有 `CRLF` 不重复；入站 `CR NUL` 转为字面 `CR`、`CR LF` 保留、裸 `LF` 原样透传以兼容非规范服务端；`0xFF` 转义为 `IAC IAC`，其余字节不做 UTF-8 lossy 替换。服务端协商 BINARY（`DO BINARY` / `WILL BINARY`）后对应方向关闭 NVT 转换并仅做 `0xFF` 转义。Profile 不暴露 `negotiation` 字段（docs/03 §6.5），NAWS/TTYPE 由适配器默认执行。
+
 ## 9. 输入编码
 
 终端输入编码是应用胶水，不是 VT 解析。需要支持：
@@ -406,7 +412,7 @@ Windows 上通过：
 
 - Alt 组合。
 
-- 括号粘贴。
+- 括号粘贴（`ESC[200~`/`ESC[201~`，仅在实际 DECSET 2004 开启且 `terminal.bracketed_paste` 启用时包裹，并中和内容中的 `ESC[201~`）。
 
 - 鼠标上报。
 

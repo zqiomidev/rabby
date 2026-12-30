@@ -109,6 +109,7 @@ pub(super) enum Pending {
     SessionResize { session_id: String },
     SessionReconnect { session_id: String },
     SessionLogging { session_id: String },
+    SessionRename { session_id: String },
     SessionStats { session_id: String },
     SessionInput { session_id: String },
     CommandRun,
@@ -251,6 +252,10 @@ pub(super) struct SessionView {
     /// Per-session bottom command dock visibility (default hidden; follows the
     /// session when switching tabs).
     pub bottom_bar_visible: bool,
+    /// True after Core reported `sftp_unsupported` for this session: the
+    /// status-bar file segment is disabled with an explanatory tooltip until
+    /// the session reconnects (Core clears its negative cache on reconnect).
+    pub sftp_unsupported: bool,
     /// One-shot flags derived from the profile's behavior settings.
     pub cleared_on_connect: bool,
     pub session_end_handled: bool,
@@ -355,6 +360,24 @@ pub(super) struct QuickCommandDialog {
     pub edit_id: Option<String>,
     pub name: String,
     pub command: String,
+    /// Automatic trigger pattern (empty = manual only). Only editable from the
+    /// Settings -> Quick commands dialog; serialized into `triggers[0].pattern`.
+    pub trigger_pattern: String,
+    pub trigger_regex: bool,
+    pub raw: bool,
+    pub error: Option<String>,
+    pub busy: bool,
+}
+
+mod paste_confirm;
+pub(crate) use paste_confirm::PasteConfirm;
+/// Shared rename dialog for a terminal tab (session alias; empty clears it).
+#[derive(Clone)]
+pub(super) struct TabRenameDialog {
+    pub session_id: String,
+    /// Current resolved display name shown as a hint when the alias is empty.
+    pub current_name: String,
+    pub value: String,
     pub error: Option<String>,
     pub busy: bool,
 }
@@ -538,6 +561,12 @@ pub struct GuiApp {
     pub(super) quick_dialog: Option<QuickCommandDialog>,
     pub(super) quick_name_input: Option<Entity<InputState>>,
     pub(super) quick_command_input: Option<Entity<TextareaState>>,
+    pub(super) quick_trigger_input: Option<Entity<InputState>>,
+    /// Multiline clipboard paste confirmation dialog (shared `Dialog`).
+    pub(super) paste_confirm: Option<PasteConfirm>,
+    /// Tab rename dialog state + single-line input entity (shared `Dialog`).
+    pub(super) tab_rename: Option<TabRenameDialog>,
+    pub(super) tab_rename_input: Option<Entity<InputState>>,
 
     // Terminal interaction
     pub(super) term_search: rabby_terminal_render::SearchState,
@@ -572,13 +601,16 @@ pub struct GuiApp {
     pub(super) sftp_input: Option<Entity<InputState>>,
 }
 
-/// Whether `id` is the platform-duplicate Bash built-in hidden from
-/// user-facing shell lists: Windows exposes `git-bash`, while POSIX exposes
-/// `local-bash` (both map to the same shell on their native platform).
+/// Whether `id` is a platform-duplicate/hidden built-in shell in user-facing
+/// shell lists: Windows exposes `git-bash` (POSIX exposes `local-bash`), and
+/// PowerShell 7 is shown only through the auto-detected `auto-shell-pwsh`
+/// entry when `pwsh.exe` actually exists (the static `windows-pwsh` built-in
+/// remains resolvable by id for defaults/legacy configs but is not listed).
 pub(super) fn is_platform_duplicate_bash(id: &str) -> bool {
     match id.trim() {
         "local-bash" => cfg!(windows),
         "git-bash" => !cfg!(windows),
+        "windows-pwsh" => cfg!(windows),
         _ => false,
     }
 }
@@ -684,6 +716,10 @@ impl GuiApp {
             quick_dialog: None,
             quick_name_input: None,
             quick_command_input: None,
+            quick_trigger_input: None,
+            paste_confirm: None,
+            tab_rename: None,
+            tab_rename_input: None,
             term_search: rabby_terminal_render::SearchState::default(),
             term_search_entity: None,
             term_geometry: TermGeometry::default(),
@@ -791,15 +827,10 @@ impl GuiApp {
         });
         let term_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("search.placeholder")));
-        let quick_name_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t("bottom.name_placeholder")));
-        let quick_command_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(3, 8)
-                .placeholder(t("bottom.command_placeholder"))
-        });
         let sftp_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("sftp.path_placeholder")));
+        let tab_rename_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("topbar.rename_tab_placeholder")));
 
         app.subscriptions.push(cx.subscribe_in(
             &command_input,
@@ -823,18 +854,7 @@ impl GuiApp {
             window,
             |this, input, event, window, cx| this.on_term_search_event(input, event, window, cx),
         ));
-        app.subscriptions.push(cx.subscribe_in(
-            &quick_name_input,
-            window,
-            |this, input, event, window, cx| this.on_quick_name_event(input, event, window, cx),
-        ));
-        app.subscriptions.push(cx.subscribe_in(
-            &quick_command_input,
-            window,
-            |this, input, event, window, cx| {
-                this.on_quick_command_event(input, event, window, cx)
-            },
-        ));
+        app.init_quick_dialog_inputs(window, cx);
         app.subscriptions.push(cx.subscribe_in(
             &sftp_input,
             window,
@@ -842,14 +862,20 @@ impl GuiApp {
                 this.on_sftp_input_event(input, event, window, cx)
             },
         ));
+        app.subscriptions.push(cx.subscribe_in(
+            &tab_rename_input,
+            window,
+            |this, input, event, window, cx| {
+                this.on_tab_rename_event(input, event, window, cx)
+            },
+        ));
 
         app.command_input = Some(command_input);
         app.picker_input = Some(picker_input);
         app.password_input = Some(password_input);
         app.term_search_entity = Some(term_search_input);
-        app.quick_name_input = Some(quick_name_input);
-        app.quick_command_input = Some(quick_command_input);
         app.sftp_input = Some(sftp_input);
+        app.tab_rename_input = Some(tab_rename_input);
         app.pending_focus = Some(FocusTarget::Terminal);
         app.system_dark = matches!(
             window.appearance(),
@@ -1073,7 +1099,6 @@ impl Default for GuiApp {
 }
 
 pub fn run() {
-    crate::i18n::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let open_dir = crate::shell_integration::parse_open_directory(args);
     if let Some(dir) = &open_dir {
@@ -1081,13 +1106,15 @@ pub fn run() {
             return;
         }
     }
+    let logging = crate::process_log::init_gui();
     let socket = rabby_core_client::resolve_endpoint(None).socket;
     if let Err(err) = crate::core_launch::ensure_core_ready(&socket) {
+        tracing::error!(error = %err, "core startup failed");
         crate::core_launch::fatal_error_dialog(
             &t("notices.startup_failed_title"),
             &t_args("notices.startup_failed_body", &[("error", err)]),
         );
-        std::process::exit(1);
+        logging.exit(1);
     }
     let (handoff_tx, handoff_rx) = crate::shell_integration::new_handoff_channel();
     let listener_started = crate::shell_integration::start_gui_listener(handoff_tx);
@@ -1147,53 +1174,4 @@ pub fn run() {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn platform_duplicate_bash_hides_duplicate_shell() {
-        if cfg!(windows) {
-            assert!(!is_platform_duplicate_bash("git-bash"));
-            assert!(is_platform_duplicate_bash("local-bash"));
-        } else {
-            assert!(is_platform_duplicate_bash("git-bash"));
-            assert!(!is_platform_duplicate_bash("local-bash"));
-        }
-        assert!(!is_platform_duplicate_bash("auto-shell-powershell"));
-        assert!(!is_platform_duplicate_bash("windows-pwsh"));
-        assert!(!is_platform_duplicate_bash("my-profile"));
-    }
-
-    #[test]
-    fn ui_scale_defaults_to_100_and_is_decoupled_from_ui_font_size() {
-        let mut app = GuiApp::new();
-        // Default zoom 100%, default UI font size 13px.
-        assert!((app.ui_scale - 1.0).abs() < 1e-6);
-        assert_eq!(app.settings.ui_size, 13.0);
-        assert!((app.ui_scale_factor() - 1.0).abs() < 1e-6);
-        assert!((app.ui_text_scale() - 1.0).abs() < 1e-6);
-        // Text helper = base px * ui_size/13 * ui_scale.
-        let base_text = f32::from(app.palette().text(13.0));
-        assert!((base_text - 13.0).abs() < 1e-3, "{base_text}");
-
-        // Changing the UI font size changes text only; the layout factor stays
-        // pinned to `app.ui_scale` (no bubble zoom / double scaling).
-        app.settings.ui_size = 18.0;
-        assert!((app.ui_scale_factor() - 1.0).abs() < 1e-6);
-        assert!((app.ui_text_scale() - (18.0 / 13.0)).abs() < 1e-4);
-        let larger_text = f32::from(app.palette().text(13.0));
-        assert!((larger_text - 18.0).abs() < 1e-3, "{larger_text}");
-        let larger_line = f32::from(app.palette().text(20.0));
-        assert!((larger_line - 20.0 * (18.0 / 13.0)).abs() < 1e-3);
-
-        // Changing zoom scales both layout and text; values clamp to 1.0..=1.5.
-        app.settings.ui_size = 13.0;
-        app.ui_scale = 1.5;
-        assert!((app.ui_scale_factor() - 1.5).abs() < 1e-6);
-        assert!((f32::from(app.palette().text(13.0)) - 19.5).abs() < 1e-3);
-        app.ui_scale = 9.0;
-        assert!((app.ui_scale_factor() - 1.5).abs() < 1e-6);
-        app.ui_scale = 0.2;
-        assert!((app.ui_scale_factor() - 1.0).abs() < 1e-6);
-    }
-}
+mod tests;

@@ -121,6 +121,7 @@ impl GuiApp {
                                 .min_w(rp(0.0))
                                 .truncate()
                                 .text_size(p.text_metric(MetricsKey::TextDesc))
+                                .line_height(p.text_metric(MetricsKey::LineHeightDesc))
                                 .text_color(p.text_primary)
                                 .child(SharedString::from(client)),
                         )
@@ -131,6 +132,7 @@ impl GuiApp {
                                 .truncate()
                                 .font_family(mono_font())
                                 .text_size(p.text_metric(MetricsKey::TextDesc))
+                                .line_height(p.text_metric(MetricsKey::LineHeightDesc))
                                 .text_color(p.text_secondary)
                                 .child(SharedString::from(conn.remote_addr)),
                         )

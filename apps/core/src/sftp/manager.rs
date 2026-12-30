@@ -2,7 +2,7 @@
 //! active SSH session, bounded concurrent transfers, cancellation and cleanup.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -31,6 +31,10 @@ const MAX_PENDING_TRANSFERS: usize = 8;
 /// Manages SFTP sessions and transfers for Core (docs/15 §3).
 pub struct SftpManager {
     sessions: RwLock<HashMap<String, Arc<SftpSession>>>,
+    /// Sessions whose SSH server explicitly rejected the `sftp` subsystem.
+    /// Negative-cached until the session closes/reconnects so retries return
+    /// the stable `sftp_unsupported` error immediately instead of reconnecting.
+    unsupported: RwLock<HashMap<String, String>>,
     transfers: Arc<Mutex<HashMap<String, Arc<TransferControl>>>>,
     active_infos: Arc<Mutex<HashMap<String, SftpTransferInfo>>>,
     events: broadcast::Sender<Event>,
@@ -48,6 +52,7 @@ impl SftpManager {
     pub fn with_staging_root(events: broadcast::Sender<Event>, staging_root: PathBuf) -> Self {
         Self {
             sessions: RwLock::new(HashMap::new()),
+            unsupported: RwLock::new(HashMap::new()),
             transfers: Arc::new(Mutex::new(HashMap::new())),
             active_infos: Arc::new(Mutex::new(HashMap::new())),
             events,
@@ -58,7 +63,19 @@ impl SftpManager {
         }
     }
 
+    fn unsupported_error(&self, session_id: &str) -> Option<SftpRpcError> {
+        self.unsupported
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(session_id)
+            .cloned()
+            .map(|message| SftpRpcError::new("sftp_unsupported", message))
+    }
+
     fn session(&self, session_id: &str) -> Result<Arc<SftpSession>, SftpRpcError> {
+        if let Some(err) = self.unsupported_error(session_id) {
+            return Err(err);
+        }
         self.sessions
             .read()
             .unwrap_or_else(|p| p.into_inner())
@@ -80,6 +97,9 @@ impl SftpManager {
         spec: &SshSpawnSpec,
         resolver: &SecretResolver,
     ) -> Result<(String, Vec<SftpFileEntry>), SftpRpcError> {
+        if let Some(err) = self.unsupported_error(session_id) {
+            return Err(err);
+        }
         let existing = self
             .sessions
             .read()
@@ -89,12 +109,20 @@ impl SftpManager {
         let session = match existing {
             Some(s) => s,
             None => {
-                let s = Arc::new(SftpSession::connect(spec, resolver).await.map_err(|e| {
-                    SftpRpcError {
-                        code: e.code(),
-                        message: e.to_string(),
+                let s = match SftpSession::connect(spec, resolver).await {
+                    Ok(session) => Arc::new(session),
+                    Err(e) => {
+                        let code = e.code();
+                        let message = e.to_string();
+                        if code == "sftp_unsupported" {
+                            self.unsupported
+                                .write()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .insert(session_id.to_string(), message.clone());
+                        }
+                        return Err(SftpRpcError { code, message });
                     }
-                })?);
+                };
                 self.sessions
                     .write()
                     .unwrap_or_else(|p| p.into_inner())
@@ -443,8 +471,13 @@ impl SftpManager {
     }
 
     /// Close one session's SFTP connection, cancel its transfers and remove
-    /// its staging directory. Idempotent.
+    /// its staging directory. Idempotent. Also clears any negative
+    /// `sftp_unsupported` cache for the session (e.g. before/after reconnect).
     pub async fn close_session(&self, session_id: &str) {
+        self.unsupported
+            .write()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(session_id);
         let prefix = format!("{session_id}:");
         {
             let mut active = self.active_infos.lock().unwrap_or_else(|p| p.into_inner());
@@ -478,16 +511,32 @@ impl SftpManager {
 
     /// Close all SFTP sessions (called on Core graceful shutdown).
     pub async fn close_all(&self) {
-        let ids: Vec<String> = self
+        let mut ids: HashSet<String> = self
             .sessions
             .read()
             .unwrap_or_else(|p| p.into_inner())
             .keys()
             .cloned()
             .collect();
+        ids.extend(
+            self.unsupported
+                .read()
+                .unwrap_or_else(|p| p.into_inner())
+                .keys()
+                .cloned(),
+        );
         for id in ids {
             self.close_session(&id).await;
         }
+    }
+
+    /// Test helper: pre-populate the negative unsupported cache.
+    #[cfg(test)]
+    pub(crate) fn mark_unsupported_for_test(&self, session_id: &str, message: &str) {
+        self.unsupported
+            .write()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(session_id.to_string(), message.to_string());
     }
 }
 

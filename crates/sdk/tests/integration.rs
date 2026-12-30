@@ -34,7 +34,7 @@ async fn handshake_and_all_documented_operations_use_shared_semantics() {
     let core = spawn_fake_core(FakeConfig::default()).await;
     let client = Client::connect(socket_options(&core)).await.unwrap();
 
-    assert_eq!(client.handshake().protocol_version, 1);
+    assert_eq!(client.handshake().protocol_version, PROTOCOL_VERSION);
     assert_eq!(client.handshake().core_version, "0.1.0-fake");
     assert_eq!(client.handshake().client_version, SDK_VERSION);
     assert_eq!(client.source(), "sdk");
@@ -139,8 +139,8 @@ async fn handshake_and_all_documented_operations_use_shared_semantics() {
     // Handshake used the SDK source and single strict protocol version.
     assert!(requests.iter().any(|request| matches!(
         request,
-        Request::SystemHello { client_name, client_source: ClientSource::Sdk, protocol_version: 1 }
-            if client_name == "rabby-sdk"
+        Request::SystemHello { client_name, client_source: ClientSource::Sdk, protocol_version }
+            if *protocol_version == PROTOCOL_VERSION && client_name == "rabby-sdk"
     )));
     assert!(requests.iter().any(|request| matches!(
         request,
@@ -179,7 +179,7 @@ async fn handshake_and_all_documented_operations_use_shared_semantics() {
 #[tokio::test]
 async fn protocol_version_mismatch_is_a_structured_error() {
     let mut config = FakeConfig::default();
-    config.protocol_version = 2;
+    config.protocol_version = PROTOCOL_VERSION + 1;
     let core = spawn_fake_core(config).await;
     let err = Client::connect(socket_options(&core)).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::UnsupportedProtocolVersion);
@@ -201,7 +201,7 @@ async fn event_filter_restricts_names_and_terminal_output() {
             revision: 1,
             lines: vec![],
             cursor_row: 0,
-            cursor_column: 0,
+            cursor_column: 0, modes: Default::default(),
             styles: Default::default(),
         })),
     ];
@@ -283,7 +283,7 @@ async fn session_subscribe_returns_initial_snapshot_and_replayed_live_events() {
                 }],
             }],
             cursor_row: 0,
-            cursor_column: 8,
+            cursor_column: 8, modes: Default::default(),
             styles: Default::default(),
         },
     ))];
@@ -394,7 +394,7 @@ async fn secrets_and_terminal_contents_are_redacted_in_debug_output() {
                 }],
             }],
             cursor_row: 0,
-            cursor_column: SECRET.len() as u16,
+            cursor_column: SECRET.len() as u16, modes: Default::default(),
             styles: Default::default(),
         },
     ))];
@@ -661,7 +661,7 @@ async fn data_plane_session_reads_shm_deltas_and_falls_back_to_json_and_resync()
                 }],
             }],
             cursor_row: 0,
-            cursor_column: 0,
+            cursor_column: 0, modes: Default::default(),
             styles: Default::default(),
         }
     }

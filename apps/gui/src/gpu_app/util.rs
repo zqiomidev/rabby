@@ -9,6 +9,19 @@ use rabby_theme::{Color, MetricsKey, ResolvedTheme, TokenKey};
 /// Base design px per rem (matches `window.set_rem_size(13 * app.ui_scale)`).
 pub(super) const REM_BASE_PX: f32 = 13.0;
 
+/// Compact, non-authoritative session id suffix for tooltips (full ids are
+/// generated with a startup namespace so the last 8 chars disambiguate).
+pub(super) fn short_session_id(id: &str) -> String {
+    let trimmed = id.trim();
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.len() <= 12 {
+        trimmed.to_string()
+    } else {
+        let tail: String = chars[chars.len() - 8..].iter().collect();
+        format!("…{tail}")
+    }
+}
+
 /// Convert a base design px (13px rem baseline) to rem so layout/chrome sizes
 /// scale with the global UI zoom (`window.set_rem_size(13 * app.ui_scale)`)
 /// and stay independent of the UI font size (`app.font.ui_size`).

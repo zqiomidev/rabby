@@ -12,8 +12,7 @@ pub fn build_profile_yaml(quick: &QuickConnect, id: &str) -> String {
             let name = quick.display_name();
             let secret = format!("secret://ssh/{id}/password");
             format!(
-                "# Rabby 快速连接配置（SSH）\n\
-schema_version: 1\n\
+                "schema_version: 1\n\
 id: {id_yaml}\n\
 kind: terminal\n\
 name: {name_yaml}\n\
@@ -40,8 +39,7 @@ connection:\n\
             let port = quick.port.unwrap_or(DEFAULT_TELNET_PORT);
             let name = quick.display_name();
             format!(
-                "# Rabby 快速连接配置（Telnet）\n\
-schema_version: 1\n\
+                "schema_version: 1\n\
 id: {id_yaml}\n\
 kind: terminal\n\
 name: {name_yaml}\n\
@@ -49,7 +47,9 @@ icon: \"telnet\"\n\
 connection:\n\
 \x20 type: telnet\n\
 \x20 host: {host_yaml}\n\
-\x20 port: {port}\n",
+\x20 port: {port}\n\
+\x20 input_mode: readline\n\
+\x20 output_newlines: crlf\n",
                 id_yaml = yaml_quote(id),
                 name_yaml = yaml_quote(&name),
                 host_yaml = yaml_quote(host),
@@ -60,8 +60,7 @@ connection:\n\
             let baud_rate = quick.baud_rate.unwrap_or(DEFAULT_BAUD_RATE);
             let name = quick.display_name();
             format!(
-                "# Rabby 快速连接配置（串口）\n\
-schema_version: 1\n\
+                "schema_version: 1\n\
 id: {id_yaml}\n\
 kind: terminal\n\
 name: {name_yaml}\n\
@@ -74,8 +73,7 @@ connection:\n\
 \x20 parity: none\n\
 \x20 stop_bits: one\n\
 \x20 flow_control: none\n\
-\x20 encoding: utf-8\n\
-\x20 line_ending: auto\n",
+\x20 encoding: utf-8\n",
                 id_yaml = yaml_quote(id),
                 name_yaml = yaml_quote(&name),
                 device_yaml = yaml_quote(device),

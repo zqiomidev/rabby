@@ -21,31 +21,22 @@
 - **不做二进制 IPC 协议**：所有控制面/非终端交互走现有长度前缀 JSON IPC。终端高吞吐输出先做 P0 优化（可见会话订阅过滤、脏行、按帧合并、有界最新态队列 + snapshot 重同步、GUI 后台解码）；共享内存数据面是 benchmark 门槛后的可选加速（`docs/02` §5.6），默认不启用。
 - **配置同步由 Core 独占执行**：用户 Profile 目录直属 YAML 的文件夹 / WebDAV 双向同步由 `crates/config-sync` + `apps/core/src/sync.rs` 完成，配置位于 `global.yaml` 的 `sync` 段；GUI/CLI/MCP 只经 IPC（`sync.status` / `sync.run` / `sync.setPassword`）操作，不直接读写同步目录/WebDAV/密码。WebDAV 密码只存 OS 钥匙串，明文秘密阻止同步，冲突不覆盖任一方；详见 [docs/14-config-sync.md](docs/14-config-sync.md)。
 
-## 3. GUI 硬性原则（用户明确要求）
+## 3. GUI 核心原则（摘要与规范入口）
 
-违反即验收不通过：完整规范见 [docs/12-ui-design.md](docs/12-ui-design.md) 与项目 Skill `.agents/skills/ui-design/SKILL.md`（`.qoder/skills/ui-design`、`.workbuddy/skills/ui-design` 为软链；任何 GUI/控件/设置页/弹窗改动必须先遵循；除非用户明确要求，不要先生成 UI 示意图/截图供确认，直接实现并验证）。
+任何 GUI / 控件 / 设置页 / 弹窗 / 图标 / 令牌改动，动手前必须先读并遵循完整规范 [docs/12-ui-design.md](docs/12-ui-design.md)（主题令牌见 [docs/07-theme-design.md](docs/07-theme-design.md)）与项目 Skill [.agents/skills/ui-design/SKILL.md](.agents/skills/ui-design/SKILL.md)（执行流程、检查清单与强制 Review 见 Skill 及其 `references/`；`.qoder/skills`、`.workbuddy/skills` 为软链，修改只改 `.agents` 源）。违反即验收不通过。除非用户明确要求先看示意图/截图，不先生成 mockup 等待确认，直接实现并验证。
 
-- **直接参照 Tabby 实现**：设置 UI、配置和连接页、连接选择器/快速连接/密码与波特率浮层以 Tabby 截图与源码为准（参考资料在 `D:\Workplace\Codes\tabby-ui-preview\preview\`）；图标可沿用同款。
-- **简洁、可读**：默认 UI 文本 ≥13px（12px 仅必要性例外，如紧凑 badge/key_badge）；不要装饰性小字堆叠；图标 + 正常字号文字交互，图标带 tooltip/可访问名称；无重复信息/重复入口；非必要信息（路径/ID/技术字段）默认隐藏或放 tooltip/展开；**禁止说明文字墙**，说明只保留必要 1–2 行，长页面按语义分 Tab。
-- **图标按角色分档**：只调整已有图标、不为表单行/分区标题新增图标；主导航/一级/独立主图标用 `metrics.icon.size.nav`（24，下限 24）；设置侧栏导航项用 `metrics.icon.size.nav_item`（20，线性描边 SVG，统一 `ui_icon_nav_item`）；按钮内/行内操作/输入框 affix/下拉 chevron/弹窗关闭用 `metrics.icon.size.inline`（16，下限 16，可点击命中区 ≥32、affix 区 36 高）；禁止 `<16` 图标、禁止 16 档用于导航或 24 档用于输入框内嵌、禁止 Unicode/Emoji 当图标；统一使用 `ui_icon_nav`/`ui_icon_nav_item`/`ui_icon_inline`/`ui_icon`/`ui_custom_svg`（Shell 徽标盒 `badge.height`、字形 `icon.size.inline`、自定义 SVG `ui_custom_svg` 24）。
-- **方案 A + 全复用控件**：设置内容列水平居中（最大宽走 `metrics.content.max_width`），同语义分块进带 `bg.card` 底色、`border.subtle` 边框、圆角与行间分割线的 `section_card`；导航选中用柔和 `bg.active` + `text.primary`；所有表单/控件/弹窗复用 `apps/gui/src/gpu_app/widgets/` 共享组件（`PageShell`、`section_card`、`FormRow`、`TabStrip`、`SelectDropdown`/`anchored_select`、`Toggle`、`Input`、`button`/`icon_button`、统一 `Dialog` 等），禁止页面私拼原生控件/弹窗或新增页面专属控件接口，禁止复制粘贴同类控件实现；所有颜色/尺寸/字号/圆角走 `tokens:`/`icons:`/`metrics:` 令牌，禁止裸色值/裸尺寸/斜体（高亮规则数据中的 italic 样式开关不属于 UI 文案）。详细规范见 [docs/07-theme-design.md](docs/07-theme-design.md)、[docs/12-ui-design.md](docs/12-ui-design.md) 与 UI Skill。
-- **UI 模块结构与文件规模**：`apps/gui/src/gpu_app/` 按职责目录化（`widgets/`、`controller/`、`chrome/`、`connections/`、`settings/`、`settings_view/`、`config_panels/`、`quick_connect/`、`connections_ui_tests/` 等），`settings_config/`、`config_file_edit/`、`source_tests/` 同样目录化；单文件 ≤1200 行（由源码守护测试约束），不得恢复 `settings_widgets.rs`、`connections_ui.rs` 等旧单文件；`main.rs` 仅保留入口与测试模块声明。详见 [docs/12-ui-design.md](docs/12-ui-design.md) §9。
-- **统一表单/控件**：Tabby 表单行「左侧标题 + 简短说明（下方）、右侧固定宽度控件」；所有页面共用 FormRow/TabStrip/SelectDropdown/Toggle 等组件并严格对齐；下拉必须是贴控件下方的 anchored dropdown，禁止菜单式伪下拉；**有限枚举项优先用下拉/分段/开关，不让用户手输**（路径/自由文本/列表才用输入框）。
-- **控件必须有效**：每个可见控件必须落到真实 Core 配置字段或真实行为并逐项实测（操作→UI 变化→Core 落盘/热更新→重载保持）；无效果/不支持的控件与占位页直接删除。
-- **设置界面（Tabby 风格）**：顶栏「设置」胶囊打开内置设置页，设置为**主内容区视图状态**（`MainView::Terminal | Settings`），**不占用标签位**（标签栏不出现「设置」标签，不参与标签溢出/切换/持久化/恢复）；`Esc`/`Ctrl+W`/点击终端标签返回原终端画面（会话不重连，布局/滚动/输入焦点保持；`Ctrl+W` 在设置页只返回、不关闭终端标签）。使用左侧圆角面板导航（宽 `metrics.nav.width=200`，与标签宽度解耦）+ 右侧居中内容列，导航 12 项（顺序固定）：常规、外观、配置和连接、终端、配置同步、快捷键、插件、配置文件、会话日志、高亮、快速命令、MCP（保留配置同步页与配置文件 YAML 编辑页；删除保险库/Shell/SSH/关于与帮助独立导航；侧边栏不显示「返回工作区」、底部无用户/头像/账户卡片、无内部滚动条）；「关于与帮助」并入「常规」页作为第二个 Tab（`基础` / `关于与帮助`）；配置全部经 Core 读写 `global.yaml` 并保留用户已有 YAML 注释（内置/生成的最小 Profile 与 `global.yaml` 模板不带注释）。顶栏不再提供 `?` 帮助浮层；版本/GitHub/报告问题/配置文件夹入口集中在「常规 → 关于与帮助」Tab；外部编辑器配置项已彻底移除。顶栏右侧为「选择配置」「设置」胶囊按钮与 Windows 窗口控制按钮，左侧为标签 + 溢出 + `+`。
-- **MCP/连接弹窗分页**：MCP 页使用顶部 Tab（3 个：基本 / 访问控制 / 会话绑定）；「基本」含 MCP 服务（启用开关 + HTTP 服务状态/启停/当前连接）、监听与认证（防抖校验即时生效，无保存按钮）、客户端接入（HTTP/stdio 分段预览与复制配置）；配置和连接弹窗按 Tabby `editProfileModal` 分 Tab，只展示 Rabby 支持的字段。
-- **配置同步页（文件夹 / WebDAV）**：设置 → 配置同步页全部为真实控件（无占位信息卡）：启用开关（`sync.enabled`）、同步方式下拉（同步文件夹 / WebDAV → `sync.mode`）、自动同步开关（`sync.auto_sync`）、文件夹路径选择控件（`sync.folder`）、WebDAV URL/用户名/远端路径输入框（防抖校验精确 patch）、掩码只写密码输入 +「保存密码」（只能经 `sync.setPassword` 写入系统钥匙串，不进入 `global.yaml`/界面/日志/提示）、「立即同步」（`sync.run`）、状态/上次时间/统计/错误与冲突文件展示（冲突提示手动使两侧一致后重新同步，附打开配置文件夹入口）；全部即时生效、无保存配置按钮。详见 [docs/14-config-sync.md](docs/14-config-sync.md)。
-- **连接交互**：候选 Profile 通过顶部居中的「选择配置或输入地址」选择器打开（Tabby 浮层风格：无全屏暗色遮罩、选中行高亮 + `BACKSPACE` / `ENTER →` 徽标；允许该徽标与设置→快捷键页展示键位）；连接选择器**不提供右键菜单**；支持 `ssh user@host[:port]` 等快速连接；SSH 缺密码时弹出顶部浮层密码框（可记住密码，写系统 keychain）；选择无波特率串口时弹出顶部浮层波特率选择（110–1500000，默认选中 115200）。「设为默认终端」入口在设置→配置和连接维护。
-- **状态栏与底部 dock**：右侧操作段从左到右为「插件更多（如有）→ SFTP 文件（仅 SSH 会话，`status-sftp`）→ 命令栏显隐 → 日志录制 → 重新连接（最右）」；底栏显隐按钮不再放顶栏。底部命令 dock 默认隐藏、显隐状态跟随当前会话（每会话独立记住），可拖拽高度并持久化 `global.yaml workspace.bottom_bar_height`。SSH 会话右侧提供 dock 式 SFTP 文件侧边栏（`sftp-sidebar`，docs/15），Core 以独立 SFTP SSH 连接与 `sftp.*` RPC/事件承载，GUI 不持有连接或秘密，拖入上传与 staging 拖出下载/按钮下载均经 Core；CLI（`rabby sftp` / `rabby scp`）与 MCP（`sftp_*` / `scp_*` 工具）均支持文件传输；SCP v1 仅 CLI/MCP、无 GUI；插件对 `sftp.*` / `scp.*` 一律拒绝。
-- **原生日志与命令栏**：日志录制是 Core 原生功能（`rabby_logging::SessionLogSink` + `session.logging` RPC + CLI `logs` 原生命令），底部快速命令/输入栏是 GUI 原生功能（快捷命令数据存于 Core 管理的 `kind: quick-commands` Profile，内置 `id: quick-commands`，经 Core `profile.*` RPC 读写 `profiles/` YAML）；二者不再作为插件，不受 `plugins.entries` 控制；按 §1 禁止兼容总则，不保留旧内置插件 ID/旧插件数据的迁移兼容。插件体系仅保留 `kind: external`（独立进程）与 `kind: wasm`（Core 内嵌 Wasmtime 沙箱，无 UI 贡献）。
-- **保留能力**：顶部标签栏、Profile/配置选择器（快捷键 `Ctrl+Shift+P`）、连接自动检测（本机 Shell / `~/.ssh/config` / WSL / 串口）、统一打开文件夹路径控件（只读路径 + tooltip + 图标按钮）、终端交互/主题/搜索/选区复制粘贴/IME/高DPI/性能、紧凑自动消失 toast、MCP 安全配置表单、SSH 会话的 SFTP 文件侧边栏（docs/15）。**不再支持外部编辑器配置与右键编辑 Profile/外部编辑配置文件入口**；**分屏暂缓**。
+- **设计语言硬红线**：方案 A 居中分组卡片 + 侧栏内嵌圆角面板；图标按角色分档（主图标 24 / 侧栏导航项 20 / 内联 16，禁止 `<16`、档位误用、Unicode/Emoji 图标、为表单行/分区标题新增图标）；所有表单/控件/弹窗复用 `apps/gui/src/gpu_app/widgets/`（及 `crates/ui-kit`）共享组件与统一 `Dialog`，禁止页面私拼原生控件/弹窗或新增页面专属接口、禁止复制同类控件实现；所有颜色/尺寸/字号/圆角走 `tokens:`/`icons:`/`metrics:` 令牌，禁止裸色值/裸尺寸/斜体（高亮规则数据中的 italic 样式开关不属于 UI 文案）；设置项即时生效，不渲染常驻「应用/保存」按钮与「已保存」静态提示；每个可见控件必须落到真实 Core 字段或真实行为并逐项实测，无效果/不支持控件与占位页直接删除。
+- **交互与信息密度**：默认 UI 文本 ≥13px（12px 仅紧凑 badge/key_badge 例外），禁止说明文字墙与重复信息/入口，非必要信息收进 tooltip/展开/配置文件；Tabby 表单行、anchored dropdown（禁止菜单式伪下拉）、有限枚举优先下拉/分段/开关、长页面按语义分 Tab；弹窗统一共享 `Dialog`、固定头尾且内容可滚动；图标 + 正常字号文字交互，纯图标控件带 tooltip/可访问名称；Tabby 控件形态与页面映射见 docs/12 §1 与 Skill `references/tabby-reference.md`。
+- **页面与能力规范**（细节见 docs/12 §4 与对应文档，本文件不再重复）：设置为主内容区视图（`MainView::Terminal | Settings`，不占标签位，`Esc`/`Ctrl+W`/点击终端标签返回并保持会话/布局/滚动/焦点）；左侧 12 项固定导航（关于与帮助并入常规 Tab）、各页控件与分页（含 MCP 3 Tab、配置同步页、配置文件页）、连接选择器/快速连接/密码与波特率浮层、状态栏右侧操作段固定顺序、底部命令 dock、SSH SFTP 文件侧边栏（docs/15）、原生会话日志/快速命令/插件边界（docs/08、docs/10、docs/14）。
+- **UI 模块结构与文件规模**：`apps/gui/src/gpu_app/` 按职责目录化，单文件 ≤1200 行（源码守护测试约束），不得恢复 `settings_widgets.rs`、`connections_ui.rs` 等旧单文件，`main.rs` 仅保留入口与测试模块声明。详见 docs/12 §9。
+- **保留能力与明确不做**：保留顶部标签栏、配置选择器（`Ctrl+Shift+P`）、连接自动检测（本机 Shell / `~/.ssh/config` / WSL / 串口）、统一打开文件夹路径控件、终端交互/主题/搜索/选区复制粘贴/IME/高 DPI/性能、紧凑短时 toast、MCP 安全配置表单、SSH SFTP 侧边栏；不再支持外部编辑器配置与右键编辑 Profile/外部编辑配置文件入口；分屏暂缓。详见 docs/12 §10。
 
 ## 4. 文档与进度
 
 - 进度/待办唯一入口：[docs/PROGRESS.md](docs/PROGRESS.md)。完成一项请把 `- [ ]` 改为 `- [x]`。
 - 历史变更唯一入口：[CHANGELOG.md](CHANGELOG.md)。每轮开发/合并结束后由主智能体补充；不要在功能分支里改 `docs/PROGRESS.md` 或 `CHANGELOG.md`。CHANGELOG 顶层按日期倒序使用 `### YYYY-MM-DD（中文摘要）`，自 2026-12-29 起顶层条目使用 `- **中文主题**：内容` 或 `- **中文主题**（补充）：内容`，摘要与正文统一中文；完整规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 - 变更需求先改文档再写代码；文档有矛盾时以用户最新拍板为准并同步修正所有文档。
-- 文档规范与自动索引见 [docs/00-index.md](docs/00-index.md)：现行文档与 ADR 均用 `NN-kebab-case.md`（2 位编号；ADR 编号只增不改/不重排）；每篇文档顶部必须有 YAML front matter，H1 必须等于 `title`、H1 后直接进入 `## 1.`、H2 连续编号，ADR 正文固定 `## 1. 背景` / `## 2. 决策` / `## 3. 后果` / `## 4. 验证`；索引表位于标记区块内只能由脚本生成。更新文档元信息后运行 `cargo run -p rabby-docs -- --write`，提交前运行 `cargo run -p rabby-docs -- --check`。
+- 文档规范与自动索引见 [docs/00-index.md](docs/00-index.md)：现行文档与 ADR 均用 `NN-kebab-case.md`（2 位编号；ADR 编号只增不改/不重排）；每篇文档顶部必须有 YAML front matter，H1 必须等于 `title`、H1 后直接进入 `## 1.`、H2 连续编号，ADR 正文固定 `## 1. 背景` / `## 2. 决策` / `## 3. 后果` / `## 4. 验证`；索引表位于标记区块内只能由脚本生成。更新文档元信息后运行 `cargo run -p rabby-docs -- --write`，提交前运行 `cargo run -p rabby-docs -- --check`。可运行 `bash scripts/dev/install-git-hooks.sh` 启用仓库 Git 钩子（docs 改动自动 `--write`/`--check`；每次提交运行 `rabby-docs --check`、`rabby-i18n --check` 与 `rabby-guard --check` 校验文档/主题表、locale 与源码/目录守护；见 `docs/11-i18n.md` §6 与 `docs/16-repo-guard.md`）。钩子工具由 `scripts/dev/repo-tool.sh` 从 `.deps/bin` 预编译缓存执行（源变更自动重建），避免 `cargo run` 争用共享 target 锁；预热：`sh scripts/dev/repo-tool.sh --build-only rabby-docs rabby-i18n rabby-guard`。
 - 关键规范：以 `docs/00-index.md` 的自动索引为准；API/架构/配置/插件相关实现前先查对应现行文档与 `docs/adr/00-index.md`。
 - **项目 Skill**：源目录 `.agents/skills/`（已纳入 git 版本管理；`.qoder/skills`、`.workbuddy/skills` 为软链，修改 Skill 只改 `.agents` 源）；当前包含 `ui-design`（GUI 设计系统、控件核验与 UI 改动强制 Review）与 `self-improvement`（每次任务后的复盘、优化账本登记与流程/Skill 提炼）。开始对应任务前必须先读相应 Skill。
 - **优化账本与自我复盘**：见 [docs/13-optimization-ledger.md](docs/13-optimization-ledger.md)。每次任务（开发、重构、修复、审查、合并、编排、排障）结束后按 `.agents/skills/self-improvement/SKILL.md` 复盘：检查文档冲突/Skill 缺口/架构与共享组件优化/提示词与流程问题，新增或更新账本条目，并把重复 ≥2 次的可复用流程沉淀为项目 Skill。账本中的 `needs-decision` 项在报告中提交用户拍板。
@@ -59,13 +50,16 @@
 - **分支命名固定格式（强制）**：`<type>/<kebab-case>`；`type` 仅允许 `feat` / `fix` / `docs` / `refactor` / `test` / `chore` / `perf`，描述为小写英文/数字/连字符。
 - 禁止：直接改主 worktree、并行功能分支执行 `git push`（统一由主智能体推送）、直接向 `master` push、删除/合并别人的 worktree 或分支、破坏性 git 操作（reset --hard 等）、在日志/输出中泄露秘密。
 - 禁止在功能分支修改 `docs/PROGRESS.md` 或 `CHANGELOG.md`，统一由主智能体合并后更新。
-- 提交前必须自测并贴出真实结果；不要伪造测试或 UI 验证。提交信息简洁说明 why（可用 `feat(scope): ...` / `fix(scope): ...`）。
+- **测试策略（强制，用户要求）**：功能分支开发期间**只做与改动直接相关的定向单元测试/最小编译检查**（如修改某个 crate 就跑该 crate 的定向单测或过滤测试，最多一次 `cargo check -p <受影响包>`）；**不要每次修改都反复运行全量 `cargo test --workspace`、全量 GUI 测试、全部 crate 测试或 e2e/真机 GUI e2e**。改动验证通过后即提交收尾。**所有分支合并后的统一集成阶段**再由主智能体统一运行全量构建/测试与必要的集成/e2e 验证（串行执行，禁止并行分支抢占 e2e 锁）。`rabby-docs`/`rabby-i18n`/`rabby-guard` 等轻量钩子检查仍按 pre-commit 自动执行，不属于“大量测试”。报告必须如实写明已跑与未跑项，不得伪造测试或 UI 验证。
+- 提交前必须自测并贴出真实结果；提交信息简洁说明 why（可用 `feat(scope): ...` / `fix(scope): ...`）。
 - **提交信息固定格式（强制）**：`<type>(<scope>): <中文摘要>`；`type` 使用 `feat` / `fix` / `docs` / `refactor` / `test` / `chore` / `perf` / `merge`，`scope` 为小写英文模块名（可省略），摘要与正文统一使用中文；禁止整条英文与中英文混用（代码标识符与标准缩写如 GUI/MCP/IPC/SSH 可保留）。同一仓库/作者不得混用提交语言。
 - 合并由主智能体负责；**短命分支合并到主分支采用线性合并（PR Rebase/Squash，保持无 merge commit 的线性历史）**；遇到 `Cargo.lock`/共享文件冲突手工保留双方有效改动并重新生成锁文件。
 - 本地规范自检：`node scripts/dev/check-conventions.mjs --local`；PR 描述必须填写 `.github/pull_request_template.md` 的全部章节与检查项。
 - 完成后报告：改动文件、验证命令与结果、已知限制/未完成项、提交哈希（与 PR 模板章节一致）。
 
 ## 6. 构建与测试命令（Windows 11 + Git Bash）
+
+> **不要每次修改都跑下面全部命令**：开发/功能分支阶段只运行与改动相关的**定向单元测试**和最小编译检查（见 §5 测试策略）；全量测试、集成验证与 e2e 留到所有分支合并后的统一集成阶段由主智能体串行执行。
 
 ```bash
 # 非 GUI 全量
@@ -80,6 +74,12 @@ cargo build -p rabby-gui
 
 # 并行槽位推荐（共享构建锁 + 刷新当前 worktree 源时间戳，避免共享 target 产物串用）
 bash scripts/dev/cargo-parallel.sh test -p rabby-gui --no-default-features
+
+# 开发钩子与仓库校验
+bash scripts/dev/install-git-hooks.sh   # 启用 scripts/git-hooks/pre-commit
+cargo run -p rabby-docs -- --check      # 文档元信息/索引/链接 + docs/07 主题表与内置主题
+cargo run -p rabby-i18n -- --check      # locale YAML/缺失翻译/未使用 key/SUPPORTED_LOCALES/硬编码文案
+cargo run -p rabby-guard -- --check     # 全仓行数 ratchet/GUI 样式红线/主题令牌消费/操作目录对齐
 
 # 端到端（先构建二进制）
 cargo build -p rabby-core -p rabby-cli
@@ -115,7 +115,7 @@ bash scripts/perf/run-perf.sh
 - 错误：库用 `thiserror`，应用用 `anyhow`；面向 CLI/MCP 的错误统一 `{code, message}`，错误码稳定可测。
 - 秘密用 `secrecy`/`SecretString`，`Debug`/日志必须脱敏；不记录完整环境变量/敏感参数。
 - 新增外部依赖前确认必要性；能用成熟库不重造（`alacritty_terminal`+`vte`、`russh`、`portable-pty`、`tokio-serial`、`rmcp`、`gpui-pre 0.3.12` 等已钉版本，勿随意升级）。
-- 测试优先纯逻辑单测 + 真实 Core/CLI e2e；修改行为必须补/改测试。
+- 测试优先纯逻辑单测；修改行为必须补/改对应单元测试；真实 Core/CLI e2e 与全量测试在最终统一集成阶段按需串行执行（见 §5 测试策略）。
 
 ## 8. 当前已知约束 / 待办
 

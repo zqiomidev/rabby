@@ -51,7 +51,11 @@ impl GuiApp {
         let valid = active
             .as_deref()
             .and_then(|id| self.sessions.get(id))
-            .map(|s| s.info.connection_type == ConnectionType::Ssh && !s.pending_open)
+            .map(|s| {
+                s.info.connection_type == ConnectionType::Ssh
+                    && !s.pending_open
+                    && !s.sftp_unsupported
+            })
             .unwrap_or(false);
         if !valid || active.as_deref() != self.sftp.session_id.as_deref() {
             let old = self.sftp.session_id.take();
@@ -75,9 +79,16 @@ impl GuiApp {
         }
     }
 
+    /// Whether `sftp_unsupported` was recorded for the active session.
+    pub(in crate::gpu_app) fn sftp_active_unsupported(&self) -> bool {
+        self.active_session_id()
+            .and_then(|id| self.sessions.get(&id))
+            .is_some_and(|s| s.sftp_unsupported)
+    }
+
     /// Status bar SFTP button handler: open/close sidebar for active SSH session.
     pub(in crate::gpu_app) fn sftp_toggle(&mut self, cx: &mut Context<Self>) {
-        if !self.sftp_is_available() {
+        if !self.sftp_is_available() || self.sftp_active_unsupported() {
             return;
         }
         let Some(session_id) = self.active_session_id() else {
@@ -701,6 +712,22 @@ impl GuiApp {
     ) -> bool {
         let conflict_op = self.sftp_conflict_operation(&pending);
         self.sftp.loading = false;
+        if code == "sftp_unsupported" {
+            let session_id = match &pending {
+                Pending::SftpOpen { session_id } => Some(session_id.clone()),
+                _ => self.sftp.session_id.clone(),
+            };
+            if let Some(session_id) = session_id {
+                if let Some(session) = self.sessions.get_mut(&session_id) {
+                    session.sftp_unsupported = true;
+                }
+            }
+            // Localized hint (never the raw server error) plus the disabled
+            // `status-sftp` segment until the next reconnect.
+            self.sftp.error = Some(t("sftp.unsupported"));
+            cx.notify();
+            return true;
+        }
         if code == "sftp_conflict" {
             if let Some(operation) = conflict_op {
                 self.sftp.dialog = Some(SftpDialog::Overwrite {

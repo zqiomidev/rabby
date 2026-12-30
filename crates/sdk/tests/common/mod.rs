@@ -336,6 +336,8 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                     connection_type: ConnectionType::Local,
                     profile_revision: 1,
                     recording: false,
+                    display_name: format!("Session {n}"),
+                    alias: None,
                 };
                 state.sessions.lock().unwrap().push(info.clone());
                 Response::Session(info)
@@ -461,6 +463,7 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                     lines: snapshot.lines,
                     cursor_row: snapshot.cursor_row,
                     cursor_column: snapshot.cursor_column,
+                    modes: Default::default(),
                     styles: snapshot.styles,
                     done: true,
                 })
@@ -704,6 +707,7 @@ fn snapshot_for(session_id: &str, text: &str) -> TerminalSnapshot {
         }],
         cursor_row: 0,
         cursor_column: text.len().min(u16::MAX as usize) as u16,
+        modes: Default::default(),
         styles: StyleTableUpdate::default(),
     }
 }

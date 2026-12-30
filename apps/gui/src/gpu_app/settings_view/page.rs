@@ -28,7 +28,7 @@ impl GuiApp {
         } else {
             let content = match page {
                 SettingsPage::General => self.render_settings_general(&p, cx),
-                SettingsPage::Appearance => self.render_settings_appearance(&p, cx),
+                SettingsPage::Appearance => self.render_settings_appearance(window, &p, cx),
                 SettingsPage::Connections => unreachable!("handled above"),
                 SettingsPage::Terminal => self.render_settings_terminal(&p, cx),
                 SettingsPage::ConfigSync => self.render_settings_config_sync(&p, cx),

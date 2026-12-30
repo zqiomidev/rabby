@@ -5,7 +5,7 @@ summary: "外部 SDK 覆盖、外部进程与 Core 内嵌 WASM 插件、权限�
 type: spec
 status: current
 order: 10
-updated: 2026-12-29
+updated: 2026-12-30
 related: [02-architecture, 01-product-principles, 03-profile-spec, 06-mcp-server, 08-logging]
 ---
 
@@ -66,7 +66,7 @@ External program / Script / MCP Host / GUI
 | 层面 | 标识 | 当前契约 |
 | --- | --- | --- |
 | SDK 公共 API | `rabby-sdk` SemVer（当前 `0.x`） | `<1.0.0` 前允许直接破坏性变更；不承诺跨版本编译/行为兼容 |
-| Wire Protocol | `protocol_version`（当前 `1`）+ `capabilities: Vec<String>` | 单一协议版本；`system.hello` 校验 `protocol_version`，不匹配直接拒绝；无兼容增量矩阵 |
+| Wire Protocol | `protocol_version`（当前 `2`）+ `capabilities: Vec<String>` | 单一协议版本；`system.hello` 校验 `protocol_version`，不匹配直接拒绝；无兼容增量矩阵 |
 | 插件 Manifest | `schema_version`（当前 `1`）+ `api_version`（当前字符串 `"1"`） | `schema_version`、`api_version`、`kind`、`targets` 必填；`api_version` 仅接受字符串且主版本必须匹配；贡献键仅接受 canonical 名称 |
 
 - **唯一握手**：客户端发送 `system.hello { client_name, client_source, protocol_version }`；Core 校验版本（不匹配返回结构化错误 `unsupported_protocol_version`）并返回 `Hello { protocol_version, capabilities }`。不存在独立的 `system.negotiate` 握手或旧 `system.hello` 线格式路径。
@@ -226,7 +226,8 @@ async fn main() -> Result<(), rabby_sdk::SdkError> {
 | 协议事件 | SDK `Event` 变体 / 入口 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | `profileChanged` / `profileDiagnostics` | `Event::{ProfileChanged, ProfileDiagnostics}` | 已支持 | `events().subscribe*` 或 `profiles().watch()` |
-| `sessionCreated` / `sessionStateChanged` | `Event::{SessionCreated, SessionStateChanged}` | 已支持 | `session_id()`/`profile_id()` 可查询 |
+| `sessionCreated` / `sessionStateChanged` | `Event::{SessionCreated, SessionStateChanged}` | 已支持 | `session_id()`/`profile_id()` 可查询；`SessionInfo` 含 `display_name`/`alias`/`recording` |
+| `sessionRenamed` | `Event::SessionRenamed { session_id, display_name, alias }` | 已支持 | 显示名变化（别名/OSC 标题/Profile 改名）；`session_id()` 可查询，定位仍用 `session_id` |
 | `terminalDelta` | `Event::TerminalDelta(TerminalDelta)` | 已支持 | 高频；默认被 `EventFilter` 过滤；`Debug` 脱敏 |
 | `terminalResync` | `Event::TerminalResync { session_id, latest_seq }` | 已支持 | 溢出/重同步通知；`DataPlaneSession::next_delta` 转为结构化 `data_plane_error` |
 | `terminalTitleChanged` / `terminalBell` | `Event::{TerminalTitleChanged, TerminalBell}` | 已支持 | 标题 `Debug` 只显示长度 |

@@ -505,7 +505,7 @@ impl GuiApp {
             .child(icon_button(
                 p,
                 "ui-local-cwd-browse",
-                "folder-open",
+                super::super::icons::FOLDER_CHOOSE_ICON,
                 IconButtonOptions {
                     outlined: true,
                     tooltip: Some(t("connections_ui.local.browse")),

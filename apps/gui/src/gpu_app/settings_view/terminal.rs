@@ -89,6 +89,42 @@ impl GuiApp {
             ))
             .render(p);
 
+        let warn_multiline = self.terminal_ui.warn_on_multiline_paste;
+        let warn_multiline_row = FormRow::new(t("settings.terminal.warn_on_multiline_paste"))
+            .description(t("settings.terminal.warn_on_multiline_paste_desc"))
+            .control(toggle_switch(
+                "settings-terminal-warn-multiline-paste",
+                p,
+                warn_multiline,
+                cx,
+                move |this, cx| this.set_terminal_warn_on_multiline_paste(!warn_multiline, cx),
+            ))
+            .render(p);
+
+        let trim_paste = self.terminal_ui.trim_whitespace_on_paste;
+        let trim_paste_row = FormRow::new(t("settings.terminal.trim_whitespace_on_paste"))
+            .description(t("settings.terminal.trim_whitespace_on_paste_desc"))
+            .control(toggle_switch(
+                "settings-terminal-trim-paste-whitespace",
+                p,
+                trim_paste,
+                cx,
+                move |this, cx| this.set_terminal_trim_whitespace_on_paste(!trim_paste, cx),
+            ))
+            .render(p);
+
+        let bracketed_paste = self.terminal_ui.bracketed_paste;
+        let bracketed_paste_row = FormRow::new(t("settings.terminal.bracketed_paste"))
+            .description(t("settings.terminal.bracketed_paste_desc"))
+            .control(toggle_switch(
+                "settings-terminal-bracketed-paste",
+                p,
+                bracketed_paste,
+                cx,
+                move |this, cx| this.set_terminal_bracketed_paste(!bracketed_paste, cx),
+            ))
+            .render(p);
+
         let scrollback_error = self.settings_field_error("scrollback_lines");
         let scrollback_invalid = scrollback_error.is_some();
         let numeric_width = p.metric(MetricsKey::ControlWidthNumeric);
@@ -127,7 +163,7 @@ impl GuiApp {
             .child(section_card(
                 p,
                 Some(&t("settings.terminal.group.clipboard")),
-                vec![cos_row],
+                vec![cos_row, warn_multiline_row, trim_paste_row, bracketed_paste_row],
             ))
             .child(section_card(
                 p,
@@ -143,8 +179,15 @@ impl GuiApp {
 
 }
 impl GuiApp {
-    pub(super) fn render_color_scheme_tab(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_color_scheme_tab(
+        &mut self,
+        window: &mut Window,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let base_id = self.resolve_base_theme_id();
+        let font_spec = self.terminal_font_spec();
+        let font_metrics = crate::terminal_element::TerminalMetrics::measure(window, &font_spec);
         let active_mode_idx = match self.theme_mode {
             ThemeModePref::Auto => 0,
             ThemeModePref::Dark => 1,
@@ -189,7 +232,7 @@ impl GuiApp {
             .theme_registry
             .resolve(&base_id)
             .ok()
-            .map(|resolved| render_theme_preview(&resolved, &self.settings, cursor_shape, p))
+            .map(|resolved| render_theme_preview(&font_metrics, &resolved, cursor_shape, p))
             .unwrap_or_else(|| div().into_any_element());
         let current_body = div()
             .flex()
@@ -261,7 +304,7 @@ impl GuiApp {
             let resolved = self.theme_registry.resolve(&id).ok();
             let preview = resolved
                 .as_ref()
-                .map(|theme| render_theme_preview(theme, &self.settings, cursor_shape, p))
+                .map(|theme| render_theme_preview(&font_metrics, theme, cursor_shape, p))
                 .unwrap_or_else(|| div().into_any_element());
             let swatches = resolved
                 .as_ref()

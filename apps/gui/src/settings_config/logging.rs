@@ -12,7 +12,6 @@ pub struct LoggingForm {
     pub level: String,
     pub timezone: String,
     pub terminal_input: bool,
-    pub environment: bool,
     pub app_enabled: bool,
     /// Feature master switch (`logging.sessions.feature_enabled`, default true).
     pub sessions_feature_enabled: bool,
@@ -22,6 +21,8 @@ pub struct LoggingForm {
     pub sessions_timestamp_template: String,
     pub sessions_scope: String,
     pub sessions_skip_empty_lines: bool,
+    /// Strip ANSI/control sequences in text/jsonl logs (`logging.sessions.strip_ansi`).
+    pub sessions_strip_ansi: bool,
     pub sessions_filename_template: String,
     pub sessions_group_dirs: bool,
     pub sessions_dir: String,
@@ -36,6 +37,9 @@ pub struct LoggingForm {
     /// Default highlight group (`logging.highlight_default_group`): empty or
     /// `"default"` means the implicit default group `logging.highlights`.
     pub highlight_default_group: String,
+    /// Optional display name of the default highlight group
+    /// (`logging.highlight_default_name`); empty falls back to the localized label.
+    pub highlight_default_name: String,
     /// Explicit per-profile-group recording defaults (missing = inherit).
     pub sessions_group_defaults: std::collections::BTreeMap<String, bool>,
     /// Explicit per-profile recording defaults (missing = inherit group/global).
@@ -48,7 +52,6 @@ impl Default for LoggingForm {
             level: "info".into(),
             timezone: "local".into(),
             terminal_input: false,
-            environment: false,
             app_enabled: true,
             sessions_feature_enabled: true,
             sessions_enabled: false,
@@ -57,6 +60,7 @@ impl Default for LoggingForm {
             sessions_timestamp_template: rabby_logging::DEFAULT_TIMESTAMP_TEMPLATE.into(),
             sessions_scope: "output".into(),
             sessions_skip_empty_lines: false,
+            sessions_strip_ansi: true,
             sessions_filename_template: rabby_logging::DEFAULT_FILENAME_TEMPLATE.into(),
             sessions_group_dirs: false,
             sessions_dir: String::new(),
@@ -69,6 +73,7 @@ impl Default for LoggingForm {
             sessions_compress: false,
             highlights_enabled: true,
             highlight_default_group: String::new(),
+            highlight_default_name: String::new(),
             sessions_group_defaults: std::collections::BTreeMap::new(),
             sessions_profile_defaults: std::collections::BTreeMap::new(),
         }
@@ -166,9 +171,9 @@ pub fn parse_logging_form(yaml: &str) -> LoggingForm {
         level: yaml_str(logging, "level").to_string(),
         timezone: yaml_str(logging, "timezone").to_string(),
         terminal_input: yaml_bool(logging, "terminal_input", false),
-        environment: yaml_bool(logging, "environment", false),
         highlights_enabled: yaml_bool(logging, "highlights_enabled", true),
         highlight_default_group: yaml_str(logging, "highlight_default_group").to_string(),
+        highlight_default_name: yaml_str(logging, "highlight_default_name").to_string(),
         ..Default::default()
     };
     if form.level.is_empty() {
@@ -188,6 +193,7 @@ pub fn parse_logging_form(yaml: &str) -> LoggingForm {
         form.sessions_timestamp_template = yaml_str(sessions, "timestamp_template").to_string();
         form.sessions_scope = yaml_str(sessions, "scope").to_string();
         form.sessions_skip_empty_lines = yaml_bool(sessions, "skip_empty_lines", false);
+        form.sessions_strip_ansi = yaml_bool(sessions, "strip_ansi", true);
         form.sessions_filename_template = yaml_str(sessions, "filename_template").to_string();
         form.sessions_group_dirs = yaml_bool(sessions, "group_dirs", false);
         form.sessions_dir = yaml_str(sessions, "dir").to_string();
@@ -284,6 +290,9 @@ pub fn validate_logging_form(form: &LoggingForm) -> Vec<(&'static str, String)> 
     {
         errs.push(("sessions_timestamp_template", msg));
     }
+    if let Err(msg) = rabby_logging::validate_highlight_default_name(&form.highlight_default_name) {
+        errs.push(("highlight_default_name", msg));
+    }
     errs
 }
 
@@ -330,6 +339,18 @@ fn patch_optional_dir(yaml: String, path: &[&str], dir: &str) -> String {
     }
 }
 
+/// Resolve the effective session-log directory for the open-folder action:
+/// configured `logging.sessions.dir` (relative paths anchored under the data
+/// root, `~`/`$VAR` expanded) or the default `<log-root>/sessions`.
+pub fn logging_dir_target(raw: &str) -> std::path::PathBuf {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        rabby_logging::default_log_root().join("sessions")
+    } else {
+        rabby_logging::resolve_dir_path(raw)
+    }
+}
+
 /// Write a [`LoggingForm`] back to `global.yaml` preserving comments.
 pub fn patch_logging_form(yaml: &str, form: &LoggingForm) -> String {
     let mut out = yaml.to_string();
@@ -349,11 +370,6 @@ pub fn patch_logging_form(yaml: &str, form: &LoggingForm) -> String {
     );
     p(
         &mut out,
-        &["logging", "environment"],
-        PatchValue::Bool(form.environment),
-    );
-    p(
-        &mut out,
         &["logging", "highlights_enabled"],
         PatchValue::Bool(form.highlights_enabled),
     );
@@ -363,6 +379,14 @@ pub fn patch_logging_form(yaml: &str, form: &LoggingForm) -> String {
             &mut out,
             &["logging", "highlight_default_group"],
             PatchValue::Str(default_group.to_string()),
+        );
+    }
+    let default_name = form.highlight_default_name.trim();
+    if !default_name.is_empty() {
+        p(
+            &mut out,
+            &["logging", "highlight_default_name"],
+            PatchValue::Str(default_name.to_string()),
         );
     }
     p(
@@ -404,6 +428,11 @@ pub fn patch_logging_form(yaml: &str, form: &LoggingForm) -> String {
         &mut out,
         &["logging", "sessions", "skip_empty_lines"],
         PatchValue::Bool(form.sessions_skip_empty_lines),
+    );
+    p(
+        &mut out,
+        &["logging", "sessions", "strip_ansi"],
+        PatchValue::Bool(form.sessions_strip_ansi),
     );
     p(
         &mut out,

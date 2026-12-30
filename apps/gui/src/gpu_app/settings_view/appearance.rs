@@ -2,10 +2,22 @@
 
 use super::*;
 
+/// Appearance → Terminal renders the preview card pinned below the tab strip
+/// while the three settings cards scroll independently in the remaining area.
+struct TerminalTabParts {
+    preview: AnyElement,
+    controls: AnyElement,
+}
+
 impl GuiApp {
-    pub(super) fn render_settings_appearance(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_settings_appearance(
+        &mut self,
+        window: &mut Window,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let active_tab = self.settings_ui.appearance_tab;
-        let tabs = tab_strip(
+        let tabs = div().mb(p.metric_rem(MetricsKey::SpaceLg)).child(tab_strip(
             p,
             AppearanceTab::ALL
                 .into_iter()
@@ -19,27 +31,32 @@ impl GuiApp {
                 })
                 .collect(),
             cx,
-        );
-        let body = match active_tab {
-            AppearanceTab::Interface => self.render_appearance_interface_tab(p, cx),
-            AppearanceTab::Terminal => self.render_appearance_terminal_tab(p, cx),
-            AppearanceTab::Colors => self.render_color_scheme_tab(p, cx),
-        };
+        ));
         let mut shell = PageShell::new(t("settings.nav.appearance"));
         if active_tab == AppearanceTab::Colors {
             shell = shell.action(secondary_button(
                 p,
                 "settings-theme-import",
                 t("settings.appearance.theme_import.button"),
-                Some("upload"),
+                Some(crate::gpu_app::icons::IMPORT_ICON),
                 cx,
-                |this, _window, cx| this.choose_theme_import_file(cx),
+                |this, window, cx| this.choose_theme_import_file(window, cx),
             ));
         }
-        shell
-            .child(div().mb(p.metric_rem(MetricsKey::SpaceLg)).child(tabs))
-            .child(body)
-            .render(p)
+        if active_tab == AppearanceTab::Terminal {
+            let parts = self.render_appearance_terminal_tab(window, p, cx);
+            return shell
+                .pinned(tabs)
+                .pinned(parts.preview)
+                .child(parts.controls)
+                .render(p);
+        }
+        let body = match active_tab {
+            AppearanceTab::Interface => self.render_appearance_interface_tab(p, cx),
+            AppearanceTab::Terminal => unreachable!("handled above"),
+            AppearanceTab::Colors => self.render_color_scheme_tab(window, p, cx),
+        };
+        shell.child(tabs).child(body).render(p)
     }
 }
 
@@ -130,11 +147,12 @@ impl GuiApp {
     }
 
     /// Appearance → Terminal: terminal font, style, cursor and live preview.
-    pub(super) fn render_appearance_terminal_tab(
+    fn render_appearance_terminal_tab(
         &mut self,
+        window: &mut Window,
         p: &Palette,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> TerminalTabParts {
         let font_error = self.settings_field_error("font_family");
         let size_error = self.settings_field_error("font_size");
         let line_error = self.settings_field_error("line_height");
@@ -257,17 +275,28 @@ impl GuiApp {
             ))
             .render(p);
 
-        let preview = render_font_preview(
-            self.settings.clone(),
-            cursor_shape,
-            cursor_blink,
-            self.cursor_blink_visible,
-            &self.theme,
+        let preview = {
+            let appearance = self.active_appearance();
+            render_font_preview(
+                &self.settings,
+                appearance.as_ref(),
+                cursor_shape,
+                cursor_blink,
+                self.cursor_blink_visible,
+                &self.theme,
+                window,
+                p,
+            )
+        };
+        let preview_card = section_card(
             p,
+            Some(&t("settings.appearance.preview")),
+            vec![preview],
         );
-
-        let mut out = div().flex().flex_col().w_full();
-        out = out
+        let controls = div()
+            .flex()
+            .flex_col()
+            .w_full()
             .child(section_card(
                 p,
                 Some(&t("settings.appearance.section.terminal_font")),
@@ -283,11 +312,7 @@ impl GuiApp {
                 Some(&t("settings.appearance.section.cursor")),
                 vec![cursor_shape_row, cursor_blink_row],
             ))
-            .child(section_card(
-                p,
-                Some(&t("settings.appearance.preview")),
-                vec![preview],
-            ));
-        out.into_any_element()
+            .into_any_element();
+        TerminalTabParts { preview: preview_card, controls }
     }
 }

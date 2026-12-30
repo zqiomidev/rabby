@@ -334,12 +334,8 @@ fn settings_surface_uses_tabby_navigation_and_core_backed_global_saves() {
             "removed app-page locale key still present (en): {removed}"
         );
     }
-    assert!(zh.contains("\nhelp:\n  github:"));
-    assert!(en.contains("\nhelp:\n  github:"));
     assert!(zh.contains("general: \"常规\""));
     assert!(en.contains("general: \"General\""));
-    assert!(zh.contains("help: \"帮助\""));
-    assert!(en.contains("help: \"Help\""));
     assert!(about.contains("render_settings_about"));
     assert!(about.contains("settings-about-github"));
     assert!(about.contains("settings-about-issues"));

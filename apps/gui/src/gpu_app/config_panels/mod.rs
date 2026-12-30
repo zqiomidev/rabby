@@ -47,9 +47,9 @@ use crate::config_file_edit::{profile_origin, ConnectionOrigin};
 use crate::i18n::{t, t_args};
 use crate::quick_commands::{QuickCommandGroup, QuickCommandsProfile, DEFAULT_GROUP_ID};
 use crate::settings_config::{
-    logging_binding_group_default, logging_binding_profile_default, parse_logging_form,
-    patch_logging_form, render_highlight_groups_yaml, render_highlight_rules_yaml,
-    unique_id_from_name, validate_logging_form, LoggingForm,
+    logging_binding_group_default, logging_binding_profile_default, logging_dir_target,
+    parse_logging_form, patch_logging_form, render_highlight_groups_yaml,
+    render_highlight_rules_yaml, unique_id_from_name, validate_logging_form, LoggingForm,
 };
 
 mod commands;

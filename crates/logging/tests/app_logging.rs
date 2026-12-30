@@ -48,7 +48,7 @@ fn init_app_logging_writes_text_file_and_respects_level_filter() {
             filter: "info".into(),
             stderr: false,
             queue_capacity: 256,
-            app_name: "core".into(),
+            app_name: "rabby".into(),
             clock: None,
         },
     )
@@ -59,7 +59,7 @@ fn init_app_logging_writes_text_file_and_respects_level_filter() {
     tracing::warn!("second line");
     assert!(guard.flush(Duration::from_secs(2)));
     assert!(guard.shutdown(Duration::from_secs(2)));
-    let content = fs::read_to_string(dir.join("core.log")).unwrap();
+    let content = fs::read_to_string(dir.join("rabby.log")).unwrap();
     let lines: Vec<&str> = content.lines().collect();
     assert_eq!(lines.len(), 2, "{content:?}");
     // `<timestamp> <LEVEL> <component> <message> [fields...]`

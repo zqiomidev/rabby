@@ -126,6 +126,7 @@ async fn perf_ipc_p0_delta_metrics_and_backpressure() {
             .collect(),
         cursor_row: 23,
         cursor_column: 5,
+        modes: Default::default(),
         styles: StyleTableUpdate::default(),
     };
 
@@ -168,6 +169,7 @@ async fn perf_ipc_p0_delta_metrics_and_backpressure() {
             .collect(),
         cursor_row: 23,
         cursor_column: 0,
+        modes: Default::default(),
         styles: StyleTableUpdate::default(),
     };
     let snapshot_bytes = serde_json::to_vec(&snapshot).unwrap().len();
@@ -185,6 +187,7 @@ async fn perf_ipc_p0_delta_metrics_and_backpressure() {
                 lines: snapshot.lines[start as usize..(start + 8) as usize].to_vec(),
                 cursor_row: snapshot.cursor_row,
                 cursor_column: snapshot.cursor_column,
+                modes: Default::default(),
                 styles: if start == 0 { snapshot.styles.clone() } else { Default::default() },
                 done: start + 8 >= snapshot.rows,
             };

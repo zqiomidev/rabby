@@ -213,6 +213,18 @@ pub fn parse_extra_settings(yaml: &str) -> ExtraSettings {
             .get("paste_on_middle_click")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        extra.terminal.warn_on_multiline_paste = terminal
+            .get("warn_on_multiline_paste")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        extra.terminal.trim_whitespace_on_paste = terminal
+            .get("trim_whitespace_on_paste")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        extra.terminal.bracketed_paste = terminal
+            .get("bracketed_paste")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
         extra.terminal.scroll_on_input = terminal
             .get("scroll_on_input")
             .and_then(Value::as_bool)

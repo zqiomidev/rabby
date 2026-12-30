@@ -1,0 +1,25 @@
+# Legacy hardcoded CJK string literals in production GUI sources (docs/11 §6).
+# Format: <path relative to apps/gui/src>\t<literal with \\n/\\t escapes>.
+# New UI text must move to apps/gui/locales/*.yaml and use t("...");
+# remove entries here once the string is migrated.
+config_file_edit/model.rs	auto pc shell 自动
+config_file_edit/model.rs	auto serial 串口 自动
+config_file_edit/model.rs	auto ssh-config 自动
+config_file_edit/model.rs	auto wsl 自动
+config_file_edit/model.rs	auto 自动
+config_file_edit/model.rs	builtin 内置
+config_file_edit/model.rs	user custom 自定义
+config_file_edit/model.rs	串口
+config_file_edit/model.rs	本地
+gpu_app/connections/page.rs	 raw socket 原始套接字
+gpu_app/plugin_actions.rs	插件动作
+gpu_app/plugin_actions.rs	更多
+gpu_app/settings/control.rs	中文（简体）
+gpu_app/settings/state.rs	secret://mcp/server/token 或自动生成的 Token
+gpu_app/settings_view/general.rs	中文（简体）
+gpu_app/settings_view/preview.rs	中文 符号 → => != ★ 日本語 🚀 🎉
+quick_commands.rs	帮助
+quick_commands.rs	快速命令
+quick_commands.rs	清屏
+quick_commands.rs	输入命令，回车发送，Shift+Enter 换行
+quick_commands.rs	默认

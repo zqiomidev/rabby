@@ -105,7 +105,7 @@ fail() {
   echo "  --- last CLI stderr ---" >&2
   cat "$TMP/cli.err" 2>/dev/null >&2
   echo "  --- core log tail ---" >&2
-  tail -n 40 "$TMP/core.log" 2>/dev/null >&2
+  tail -n 40 "$TMP/rabby-daemon.log" 2>/dev/null >&2
   exit 1
 }
 expect_rc() { if [ "$CLI_RC" = "$1" ]; then pass "$2"; else fail "$2 (expected exit $1, got $CLI_RC)"; fi; }
@@ -230,7 +230,7 @@ EOF
 cd "$TMP" || exit 2
 HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_SOCKET="$SOCKET" "$CORE" \
   --socket "$SOCKET" --profile-dir "$PROFILE_DIR_NATIVE" --log-level info \
-  >"$TMP/core.out" 2>"$TMP/core.log" &
+  >"$TMP/core.out" 2>"$TMP/rabby-daemon.log" &
 CORE_PID=$!
 
 READY=0
@@ -243,7 +243,7 @@ for ((i = 0; i < 100; i++)); do
 done
 if [ "$READY" != "1" ]; then
   echo "Core did not become ready on socket $SOCKET" >&2
-  cat "$TMP/core.log" >&2
+  cat "$TMP/rabby-daemon.log" >&2
   exit 1
 fi
 echo "Core ready on socket $SOCKET (pid $CORE_PID)"
@@ -267,7 +267,7 @@ echo "[1] daemon status"
 run_cli daemon status
 expect_rc 0 "daemon status exits 0"
 expect_out '"result": "coreStatus"' "daemon status returns structured result"
-expect_out '"protocol_version": 1' "daemon status includes handshake protocol_version"
+expect_out '"protocol_version": 2' "daemon status includes handshake protocol_version"
 expect_out '"capabilities"' "daemon status includes handshake capabilities"
 expect_out '"session.subscribe"' "capabilities advertise session.subscribe"
 expect_out '"version"' "daemon status includes real version"
@@ -886,7 +886,7 @@ CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATI
 CLI_RC=$?
 expect_rc 0 "daemon status auto-starts Core when not running"
 expect_out '"result": "coreStatus"' "auto-started Core answers status"
-expect_out '"protocol_version": 1' "auto-started Core handshake works"
+expect_out '"protocol_version": 2' "auto-started Core handshake works"
 
 CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATIVE" RABBY_TEST_ISOLATED=1 "$CLI" --socket "$AUTO_SOCKET" --json daemon status 2>"$TMP/cli.err")"
 CLI_RC=$?

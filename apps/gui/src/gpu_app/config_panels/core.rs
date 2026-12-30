@@ -259,12 +259,25 @@ impl GuiApp {
         }
     }
 
+    /// Display name of the implicit default highlight group: the configured
+    /// `logging.highlight_default_name` when non-empty, otherwise the
+    /// localized "默认组"/"Default group" label.
+    pub(super) fn highlight_default_group_name(&self) -> String {
+        let custom = self.settings.highlight_default_name.trim();
+        if custom.is_empty() {
+            t("settings.highlights.default_group")
+        } else {
+            custom.to_string()
+        }
+    }
+
     /// Persist the default highlight rules + named groups to `global.yaml`.
     pub(super) fn commit_highlights(&mut self, cx: &mut Context<Self>) {
         let default_rules = self.settings.highlights.clone();
         let groups = self.settings.highlight_groups.clone();
         let enabled = self.settings.highlights_enabled;
         let default_group = self.settings.highlight_default_group.clone();
+        let default_name = self.settings.highlight_default_name.trim().to_string();
         let disabled_groups = self.settings.highlight_disabled_groups.clone();
         let disabled_sessions = self.settings.highlight_disabled_sessions.clone();
         let default_yaml = render_highlight_rules_yaml(&default_rules);
@@ -289,6 +302,11 @@ impl GuiApp {
                 &out,
                 &["logging", "highlight_default_group"],
                 crate::settings_config::PatchValue::Str(default_group.clone()),
+            );
+            out = crate::settings_config::patch_yaml_path(
+                &out,
+                &["logging", "highlight_default_name"],
+                crate::settings_config::PatchValue::Str(default_name.clone()),
             );
             out = crate::settings_config::patch_yaml_path(
                 &out,

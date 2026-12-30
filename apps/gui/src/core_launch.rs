@@ -174,10 +174,10 @@ pub fn ensure_core_running(socket: &str, throttle: &mut LaunchThrottle) -> Launc
 /// Human-readable hint appended to the offline status after an attempt.
 pub fn attempt_hint(attempt: &LaunchAttempt) -> Option<String> {
     match attempt {
-        LaunchAttempt::Spawned(_) => Some(crate::i18n::t("notices.core_starting")),
+        LaunchAttempt::Spawned(_) => Some(crate::i18n::t("notices.daemon_starting")),
         LaunchAttempt::Throttled => None,
-        LaunchAttempt::BinaryMissing => Some(crate::i18n::t("notices.core_binary_missing")),
-        LaunchAttempt::Failed(_) => Some(crate::i18n::t("notices.core_start_failed")),
+        LaunchAttempt::BinaryMissing => Some(crate::i18n::t("notices.daemon_binary_missing")),
+        LaunchAttempt::Failed(_) => Some(crate::i18n::t("notices.daemon_start_failed")),
     }
 }
 
@@ -195,13 +195,13 @@ pub fn ensure_core_ready(socket: &str) -> Result<(), String> {
     match ensure_core_running(socket, &mut throttle) {
         LaunchAttempt::BinaryMissing => {
             return Err(crate::i18n::t_args(
-                "notices.core_binary_missing_detail",
+                "notices.daemon_binary_missing_detail",
                 &[("path", core_file_name().to_string())],
             ));
         }
         LaunchAttempt::Failed(err) => {
             return Err(crate::i18n::t_args(
-                "notices.core_start_failed_detail",
+                "notices.daemon_start_failed_detail",
                 &[("error", err)],
             ));
         }
@@ -218,7 +218,7 @@ pub fn ensure_core_ready(socket: &str) -> Result<(), String> {
                 Err(e) => e.to_string(),
             };
             return Err(crate::i18n::t_args(
-                "notices.core_ready_timeout",
+                "notices.daemon_ready_timeout",
                 &[("error", detail)],
             ));
         }

@@ -1,0 +1,64 @@
+#!/usr/bin/env sh
+# Rabby pre-commit hook.
+#
+# - When docs/**/*.md is staged: regenerate generated doc regions
+#   (docs/00-index.md, docs/adr/00-index.md, docs/07 built-in theme YAML).
+# - Always: validate docs/theme tables (`rabby-docs --check`), GUI locale/i18n
+#   resources (`rabby-i18n --check`) and repository guards
+#   (`rabby-guard --check`).
+#
+# Tools run from the prebuilt cache in .deps/bin via scripts/dev/repo-tool.sh
+# (rebuilt only when tool/crate sources change) so hooks never contend for the
+# shared Cargo target dir lock. Priming the cache: `sh scripts/dev/repo-tool.sh
+# --build-only rabby-docs rabby-i18n rabby-guard`.
+#
+# Install with: bash scripts/dev/install-git-hooks.sh
+# Bypass with: git commit --no-verify
+set -eu
+
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+
+run_tool() {
+  if [ -f "$root/scripts/dev/repo-tool.sh" ]; then
+    sh "$root/scripts/dev/repo-tool.sh" "$@"
+  else
+    tool_pkg="$1"
+    shift
+    cargo run --quiet -p "$tool_pkg" -- "$@"
+  fi
+}
+
+staged_docs="$(git diff --cached --name-only --diff-filter=ACMR -- docs | grep -E '\.md$' || true)"
+if [ -n "$staged_docs" ]; then
+  echo "[pre-commit] docs changed: updating generated doc regions..."
+  if ! run_tool rabby-docs --write --root "$root"; then
+    echo "[pre-commit] rabby-docs --write failed; fix docs metadata/theme tables and retry." >&2
+    exit 1
+  fi
+  git add -- docs/00-index.md docs/adr/00-index.md docs/07-theme-design.md
+fi
+
+if [ -f "$root/tools/docs/Cargo.toml" ]; then
+  echo "[pre-commit] checking docs and theme tables..."
+  if ! run_tool rabby-docs --check --root "$root"; then
+    echo "[pre-commit] rabby-docs --check failed; fix docs metadata/theme tables and retry." >&2
+    exit 1
+  fi
+fi
+
+if [ -f "$root/tools/i18n/Cargo.toml" ]; then
+  echo "[pre-commit] checking i18n resources..."
+  if ! run_tool rabby-i18n --check --root "$root"; then
+    echo "[pre-commit] i18n check failed; fix locale YAML / hardcoded text and retry." >&2
+    exit 1
+  fi
+fi
+
+if [ -f "$root/tools/guard/Cargo.toml" ]; then
+  echo "[pre-commit] running repository guard checks..."
+  if ! run_tool rabby-guard --check --root "$root"; then
+    echo "[pre-commit] rabby-guard check failed; fix reported issues and retry." >&2
+    exit 1
+  fi
+fi

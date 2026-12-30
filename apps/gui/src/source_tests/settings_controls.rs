@@ -300,6 +300,7 @@ fn regular_settings_controls_are_wired_and_inert_ones_removed() {
                 "\"theme-import-rename\"",
                 "\"theme-import-cancel\"",
                 "choose_theme_import_file",
+                "crate::file_dialog::pick_theme_file",
                 "ThemeImportFormat::from_path",
                 "MissingExtension",
                 "read_theme_import",
@@ -328,12 +329,18 @@ fn regular_settings_controls_are_wired_and_inert_ones_removed() {
                 "\"settings-terminal-right-click\"",
                 "\"settings-terminal-middle-paste\"",
                 "\"settings-terminal-copy-on-select\"",
+                "\"settings-terminal-warn-multiline-paste\"",
+                "\"settings-terminal-trim-paste-whitespace\"",
+                "\"settings-terminal-bracketed-paste\"",
                 "SettingsDropdownKind::RightClick",
                 "set_terminal_right_click",
                 "set_terminal_scroll_on_input",
                 "set_terminal_scroll_on_output",
                 "set_terminal_paste_on_middle_click",
                 "set_terminal_copy_on_select",
+                "set_terminal_warn_on_multiline_paste",
+                "set_terminal_trim_whitespace_on_paste",
+                "set_terminal_bracketed_paste",
             ],
         ),
         (
@@ -846,4 +853,148 @@ fn about_update_controls_are_wired_and_use_shared_progress_bar() {
             assert!(text.contains(key), "missing update locale key {key}");
         }
     }
+}
+
+#[test]
+fn appearance_terminal_preview_is_pinned_and_reuses_terminal_font_resolution() {
+    let appearance = source("gpu_app/settings_view/appearance.rs");
+    let preview = source("gpu_app/settings_view/preview.rs");
+    let layout = source("gpu_app/widgets/layout.rs");
+    let zh = file("locales/zh-CN.yaml");
+    let en = file("locales/en-US.yaml");
+
+    // PageShell supports pinned children above an independently scrolling body.
+    assert!(layout.contains("pinned: Vec<AnyElement>"));
+    assert!(layout.contains("pub fn pinned("));
+    assert!(layout.contains("min_h(rp(0.0))"));
+    assert!(layout.contains("flex_shrink_0()"));
+    assert!(layout.contains("overflow_y_scroll()"));
+
+    // Appearance → Terminal pins title + tabs + preview card outside the scroll
+    // area while the three settings cards form the scrolling controls child.
+    let shell_start = appearance
+        .find("fn render_settings_appearance")
+        .expect("render_settings_appearance");
+    let shell_end = appearance
+        .find("fn render_appearance_interface_tab")
+        .expect("render_appearance_interface_tab");
+    let shell_fn = &appearance[shell_start..shell_end];
+    assert!(shell_fn.contains("PageShell::new"));
+    assert!(shell_fn.contains(".pinned(tabs)"));
+    assert!(shell_fn.contains(".pinned(parts.preview)"));
+    assert!(shell_fn.contains(".child(parts.controls)"));
+    assert!(!shell_fn.contains("render_font_preview("));
+
+    let tab_start = appearance
+        .find("fn render_appearance_terminal_tab")
+        .expect("render_appearance_terminal_tab");
+    let tab_fn = &appearance[tab_start..];
+    assert!(tab_fn.contains("render_font_preview("));
+    assert!(tab_fn.contains("settings.appearance.preview"));
+    assert!(tab_fn.contains("TerminalTabParts { preview: preview_card, controls }"));
+    for section in [
+        "settings.appearance.section.terminal_font",
+        "settings.appearance.section.style",
+        "settings.appearance.section.cursor",
+    ] {
+        assert!(tab_fn.contains(section), "terminal tab missing {section}");
+    }
+    // The preview card precedes the control cards in source order so it stays
+    // pinned while the controls scroll.
+    assert!(
+        tab_fn.find("preview_card").unwrap() < tab_fn.find("let controls").unwrap(),
+        "preview card must be constructed as the pinned part before controls"
+    );
+
+    // Preview uses the shared terminal font spec + GPUI text metrics instead of
+    // raw family strings or approximate cell widths.
+    assert!(preview.contains("fn preview_font_spec("));
+    assert!(preview.contains("terminal_font_spec(settings, appearance)"));
+    assert!(preview.contains("TerminalMetrics::measure(window, &spec)"));
+    assert!(preview.contains("font_preview_lines("));
+    assert!(preview.contains("FALLBACK_SAMPLE"));
+    assert!(preview.contains("preview_font_weight("));
+    assert!(preview.contains("preview_summary"));
+    assert!(preview.contains("preview_sample_locale"));
+    assert!(!preview.contains("font_size * 0.6"));
+    assert!(!preview.contains("style.font_family"));
+    assert!(!preview.contains("settings.mono_font"));
+
+    // Locale samples + summary strings exist in both locales and differ by language.
+    for text in [zh, en] {
+        for key in ["preview_summary:", "preview_sample_locale:"] {
+            assert!(text.contains(key), "missing preview locale key {key}");
+        }
+    }
+    assert!(zh.contains("快速终端"));
+    assert!(en.contains("The quick brown fox"));
+    for placeholder in ["%{family}", "%{size}", "%{weight}", "%{bold}", "%{line_height}"] {
+        assert!(zh.contains(placeholder) && en.contains(placeholder), "missing {placeholder}");
+    }
+}
+
+#[test]
+fn folder_open_choose_and_import_controls_use_shared_component_and_icons() {
+    let widgets = source("gpu_app/widgets");
+    let path_field = source("gpu_app/widgets/path_field.rs");
+    let logging_panel = source("gpu_app/config_panels/logging.rs");
+    let sync_view = source("gpu_app/settings_view/sync.rs");
+    let appearance = source("gpu_app/settings_view/appearance.rs");
+    let editor_kinds = source("gpu_app/connections/editor_kinds.rs");
+    let file_dialog = source("file_dialog.rs");
+    let theme_import = source("gpu_app/settings/theme_import.rs");
+
+    // Shared path control exposes semantic actions: open folder -> folder-open,
+    // choose folder -> folder; page-specific icons/wrappers are not defined.
+    assert!(path_field.contains("pub(in crate::gpu_app) enum OpenFolderAction"));
+    assert!(path_field.contains("Self::Open => FOLDER_OPEN_ICON"));
+    assert!(path_field.contains("Self::Choose => FOLDER_CHOOSE_ICON"));
+    assert!(widgets.contains("pub(super) use path_field::*;"));
+    assert!(widgets.contains("FOLDER_OPEN_ICON"));
+    assert!(widgets.contains("FOLDER_CHOOSE_ICON"));
+    assert!(widgets.contains("IMPORT_ICON"));
+
+    // Logging directory: read-only path + choose button (existing id) + open
+    // button (new id), both through the shared control, wired to real Core
+    // config/default path resolution.
+    assert!(logging_panel.contains("OpenFolderField::new("));
+    assert!(logging_panel.contains("\"log-sess-dir-choose\""));
+    assert!(logging_panel.contains("\"log-sess-dir-open\""));
+    assert!(logging_panel.contains("OpenFolderAction::Choose"));
+    assert!(logging_panel.contains("OpenFolderAction::Open"));
+    assert!(logging_panel.contains("open_logging_dir"));
+    assert!(logging_panel.contains("choose_logging_dir"));
+    assert!(logging_panel.contains("logging_dir_target"));
+    assert!(logging_panel.contains("settings.logging.dir_open"));
+
+    // Sync folder chooses via shared control; conflict "open profiles folder"
+    // reuses OpenFolderField instead of a one-off button with a raw icon.
+    assert!(sync_view.contains(".action(OpenFolderAction::Choose)"));
+    assert!(sync_view.contains("OpenFolderField::new("));
+    assert!(sync_view.contains("\"settings-sync-open-profiles\""));
+    assert!(!sync_view.contains("Some(\"folder\"),"));
+    assert!(!sync_view.contains("secondary_button(\n                    p,\n                    \"settings-sync-open-profiles\""));
+
+    // Open-folder entries (About log/config folders, config file page,
+    // plugins, empty state) rely on OpenFolderField's default Open action.
+    for source_name in [
+        "gpu_app/about.rs",
+        "gpu_app/settings_view/config.rs",
+        "gpu_app/settings_view/plugins.rs",
+        "gpu_app/main_panel.rs",
+    ] {
+        assert!(source(source_name).contains("OpenFolderField::new("), "{source_name}");
+    }
+
+    // Import action (theme import) uses the shared upload icon; theme picker
+    // uses the precise native filter helper derived from supported extensions.
+    assert!(appearance.contains("icons::IMPORT_ICON"));
+    assert!(theme_import.contains("crate::file_dialog::pick_theme_file"));
+    assert!(file_dialog.contains("THEME_IMPORT_EXTENSIONS"));
+    assert!(file_dialog.contains("theme_file_dialog_filter"));
+    let file_dialog_prod = file_dialog.split("#[cfg(test)]").next().unwrap_or(file_dialog);
+    assert!(!file_dialog_prod.contains("*.pdf"));
+    assert!(!file_dialog_prod.contains("*.*"));
+    // Connection editor cwd browse uses the shared choose-folder icon.
+    assert!(editor_kinds.contains("FOLDER_CHOOSE_ICON"));
 }

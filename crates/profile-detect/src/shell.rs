@@ -4,8 +4,10 @@
 //! primary shells; this module adds *extra* shells that are actually present
 //! on the machine:
 //!
-//! - Windows: Windows PowerShell (`powershell.exe`) and Command Prompt
-//!   (`cmd.exe`).
+//! - Windows: Windows PowerShell (`powershell.exe`), PowerShell 7
+//!   (`pwsh.exe`) and Command Prompt (`cmd.exe`). Each shell maps to its own
+//!   preset and executable so cmd / Windows PowerShell / PowerShell 7 launch
+//!   distinct shells and are never duplicated.
 //! - Unix: `zsh` and `fish` found in `PATH` or common bin directories (Bash is
 //!   already covered by the built-in `local-bash` Profile).
 
@@ -24,10 +26,17 @@ struct ShellCandidate {
 const WINDOWS_SHELLS: &[ShellCandidate] = &[
     ShellCandidate {
         id: "auto-shell-powershell",
-        name: "PowerShell",
+        name: "Windows PowerShell",
         icon: "powershell",
         preset: "powershell",
         command: "powershell.exe",
+    },
+    ShellCandidate {
+        id: "auto-shell-pwsh",
+        name: "PowerShell 7",
+        icon: "pwsh",
+        preset: "pwsh",
+        command: "pwsh.exe",
     },
     ShellCandidate {
         id: "auto-shell-cmd",
@@ -118,6 +127,24 @@ fn windows_executable_exists(command: &str) -> bool {
     if canonical.as_deref().map(|p| p.is_file()).unwrap_or(false) {
         return true;
     }
+    if command.eq_ignore_ascii_case("pwsh.exe") {
+        for root in [
+            std::env::var_os("ProgramFiles"),
+            std::env::var_os("ProgramFiles(x86)"),
+            Some(std::ffi::OsString::from(r"C:\Program Files")),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let candidate = std::path::PathBuf::from(root)
+                .join("PowerShell")
+                .join("7")
+                .join("pwsh.exe");
+            if candidate.is_file() {
+                return true;
+            }
+        }
+    }
     path_has_executable(command)
 }
 
@@ -178,17 +205,44 @@ mod tests {
     }
 
     #[test]
-    fn detects_windows_shells_only_when_present() {
-        let all = detect_shells_with(|c| c == "powershell.exe" || c == "cmd.exe", true);
-        assert_eq!(all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["auto-shell-powershell", "auto-shell-cmd"]);
-        assert_eq!(all[0].name, "PowerShell");
-        assert_eq!(all[1].name, "Command Prompt");
+    fn detects_windows_shells_only_when_present_and_keeps_each_distinct() {
+        let all = detect_shells_with(
+            |c| c == "powershell.exe" || c == "pwsh.exe" || c == "cmd.exe",
+            true,
+        );
+        assert_eq!(
+            all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            vec!["auto-shell-powershell", "auto-shell-pwsh", "auto-shell-cmd"]
+        );
+        assert_eq!(all[0].name, "Windows PowerShell");
+        assert_eq!(all[1].name, "PowerShell 7");
+        assert_eq!(all[2].name, "Command Prompt");
+        // Distinct presets/executables; no duplicate ids or names.
+        let presets: Vec<&str> = WINDOWS_SHELLS.iter().map(|c| c.preset).collect();
+        assert_eq!(presets, vec!["powershell", "pwsh", "cmd"]);
+        let commands: Vec<&str> = WINDOWS_SHELLS.iter().map(|c| c.command).collect();
+        assert_eq!(commands, vec!["powershell.exe", "pwsh.exe", "cmd.exe"]);
+        let mut ids: Vec<&str> = WINDOWS_SHELLS.iter().map(|c| c.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), WINDOWS_SHELLS.len());
         for p in &all {
             validate(p);
         }
+        // PowerShell 7 is only listed when pwsh.exe actually exists.
+        let without_pwsh = detect_shells_with(|c| c == "powershell.exe" || c == "cmd.exe", true);
+        assert_eq!(
+            without_pwsh.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            vec!["auto-shell-powershell", "auto-shell-cmd"]
+        );
+        let pwsh_only = detect_shells_with(|c| c == "pwsh.exe", true);
+        assert_eq!(pwsh_only.len(), 1);
+        assert_eq!(pwsh_only[0].id, "auto-shell-pwsh");
+        assert!(pwsh_only[0].content.contains("preset: pwsh"));
         let cmd_only = detect_shells_with(|c| c == "cmd.exe", true);
         assert_eq!(cmd_only.len(), 1);
         assert_eq!(cmd_only[0].id, "auto-shell-cmd");
+        assert!(cmd_only[0].content.contains("preset: cmd"));
         assert!(detect_shells_with(|_| false, true).is_empty());
     }
 

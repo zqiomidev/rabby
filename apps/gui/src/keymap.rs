@@ -89,6 +89,9 @@ pub enum Shortcut {
     ToggleTerminalSearch,
     CopySelection,
     PasteSelection,
+    /// Intelligent Ctrl+C: copy and clear the selection when one exists,
+    /// otherwise send `0x03` to the foreground process.
+    IntelligentCtrlC,
     Retry,
     Cancel,
     PickNext,
@@ -133,6 +136,7 @@ impl Shortcut {
             Shortcut::ToggleTerminalSearch => "terminal.search",
             Shortcut::CopySelection => "terminal.copy",
             Shortcut::PasteSelection => "terminal.paste",
+            Shortcut::IntelligentCtrlC => "terminal.ctrl_c",
             Shortcut::Retry => "session.retry",
             Shortcut::Cancel => "ui.cancel",
             Shortcut::PickNext => "picker.next",
@@ -165,6 +169,7 @@ impl Shortcut {
             "terminal.search" => Shortcut::ToggleTerminalSearch,
             "terminal.copy" => Shortcut::CopySelection,
             "terminal.paste" => Shortcut::PasteSelection,
+            "terminal.ctrl_c" => Shortcut::IntelligentCtrlC,
             "session.retry" => Shortcut::Retry,
             "ui.cancel" => Shortcut::Cancel,
             "picker.next" => Shortcut::PickNext,
@@ -409,6 +414,16 @@ pub fn resolve_shortcut(
     if key == "f11" && !ctrl && !mods.shift {
         return Some(Shortcut::ToggleFocusMode);
     }
+    // Windows/Linux terminal clipboard defaults: Ctrl+Insert copies and
+    // Shift+Insert pastes (in addition to Ctrl+Shift+C/V).
+    if key == "insert" && !mods.alt {
+        if ctrl && !mods.shift {
+            return Some(Shortcut::CopySelection);
+        }
+        if mods.shift && !ctrl {
+            return Some(Shortcut::PasteSelection);
+        }
+    }
     if key == "escape" && ctx.terminal_search_open {
         return Some(Shortcut::Cancel);
     }
@@ -431,6 +446,9 @@ pub fn resolve_shortcut(
     }
     if ctrl {
         return match key.as_str() {
+            // Default Ctrl+C is an explicit shortcut only while the terminal
+            // itself is focused; text inputs keep native Ctrl+C copy.
+            "c" if ctx.terminal_focused => Some(Shortcut::IntelligentCtrlC),
             "w" => Some(Shortcut::CloseSurface),
             "l" => Some(Shortcut::FocusCommand),
             "f" => Some(Shortcut::ToggleTerminalSearch),
@@ -525,6 +543,17 @@ mod tests {
         assert_eq!(resolve_shortcut("f", ctrl, ctx), Some(Shortcut::ToggleTerminalSearch));
         assert_eq!(resolve_shortcut("c", ctrl_shift, ctx), Some(Shortcut::CopySelection));
         assert_eq!(resolve_shortcut("v", ctrl_shift, ctx), Some(Shortcut::PasteSelection));
+        assert_eq!(resolve_shortcut("insert", ctrl, ctx), Some(Shortcut::CopySelection));
+        assert_eq!(
+            resolve_shortcut("insert", mods(false, false, true, false), ctx),
+            Some(Shortcut::PasteSelection)
+        );
+        assert_eq!(resolve_shortcut("insert", plain, ctx), None);
+        // Default Ctrl+C only resolves while the terminal has focus; text
+        // inputs keep their native copy behavior.
+        let terminal = ShortcutContext { terminal_focused: true, ..Default::default() };
+        assert_eq!(resolve_shortcut("c", ctrl, ctx), None);
+        assert_eq!(resolve_shortcut("c", ctrl, terminal), Some(Shortcut::IntelligentCtrlC));
         // Editor/sidebar shortcuts were removed with the built-in editor UI.
         assert_eq!(resolve_shortcut("s", ctrl, ctx), None);
         assert_eq!(resolve_shortcut("enter", ctrl, ctx), None);
@@ -565,6 +594,7 @@ mod tests {
             Shortcut::ToggleTerminalSearch,
             Shortcut::CopySelection,
             Shortcut::PasteSelection,
+            Shortcut::IntelligentCtrlC,
             Shortcut::Retry,
             Shortcut::Cancel,
             Shortcut::PickNext,

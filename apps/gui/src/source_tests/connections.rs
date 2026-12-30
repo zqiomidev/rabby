@@ -20,6 +20,11 @@ fn platform_duplicate_bash_hidden_and_default_uses_concrete_shell() {
     // visible (Windows: git-bash; POSIX: local-bash), hide the duplicate.
     assert!(app.contains("\"local-bash\" => cfg!(windows)"));
     assert!(app.contains("\"git-bash\" => !cfg!(windows)"));
+    // PowerShell 7 on Windows is shown by auto-detection only when pwsh.exe
+    // exists; the static built-in is hidden from lists to avoid duplicates.
+    assert!(app.contains("\"windows-pwsh\" => cfg!(windows)"));
+    assert!(app.contains("auto-shell-pwsh"));
+    assert!(core.contains("auto-shell-pwsh"));
 }
 
 #[test]

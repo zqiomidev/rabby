@@ -236,6 +236,24 @@ impl GuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The multiline paste confirmation owns the entire keyboard at the
+        // root capture layer: Esc cancels, Enter confirms, everything else is
+        // swallowed so keys never leak into the terminal or UI underneath.
+        if self.paste_confirm.is_some() {
+            let ks = &event.keystroke;
+            let plain = !ks.modifiers.control
+                && !ks.modifiers.alt
+                && !ks.modifiers.shift
+                && !ks.modifiers.platform;
+            if plain && ks.key.eq_ignore_ascii_case("escape") {
+                self.cancel_paste_confirm(cx);
+                cx.stop_propagation();
+            } else if plain && ks.key.eq_ignore_ascii_case("enter") {
+                self.confirm_paste_confirm(cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
         if self.settings_ui.config_panels.pending_delete.is_some() {
             let ks = &event.keystroke;
             let plain = !ks.modifiers.control

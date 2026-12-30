@@ -108,15 +108,13 @@ pub fn rewrite_profile_id_text(text: &str, new_id: &str) -> String {
 }
 
 fn validate_import_id(id: &str) -> Result<(), ImportFailure> {
-    let valid = !id.is_empty()
-        && id.len() <= 128
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    if !valid {
+    if !rabby_profile::is_valid_profile_id(id) {
         return Err(ImportFailure::new(
             "invalid_argument",
-            format!("invalid Profile id '{id}': use ASCII letters, digits, '-' '_' or '.'"),
+            format!(
+                "invalid Profile id '{id}': use 1–{} ASCII letters, digits, '-' or '_' (starting with a letter or digit)",
+                rabby_profile::MAX_PROFILE_ID_LEN
+            ),
         ));
     }
     Ok(())
@@ -345,5 +343,35 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.code, "profile_exists");
+
+        // Id override follows the unified id rule (no dots).
+        let err = import_profile_into(
+            src2.to_str().unwrap(),
+            "schema_version: 1\nid: dotted.id\nkind: terminal\nname: Dotted\n",
+            None,
+            false,
+            &user_dir,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "invalid_argument");
+        let err = import_profile_into(
+            src2.to_str().unwrap(),
+            "schema_version: 1\nid: dotted.id\nkind: terminal\nname: Dotted\n",
+            Some("-bad"),
+            false,
+            &user_dir,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "invalid_argument");
+        let result = import_profile_into(
+            src2.to_str().unwrap(),
+            "schema_version: 1\nid: dotted.id\nkind: terminal\nname: Dotted\n",
+            Some("dotted_id-2"),
+            false,
+            &user_dir,
+        )
+        .unwrap();
+        assert_eq!(result.id, "dotted_id-2");
+        assert!(user_dir.join("dotted_id-2.yaml").is_file());
     }
 }

@@ -151,6 +151,8 @@ pub(in crate::gpu_app) struct ConfigPanelsUi {
     pub hl_rule_dialog: Option<HlRuleDialog>,
     /// Dialog for adding/renaming a highlight group.
     pub hl_group_dialog: Option<GroupDialog>,
+    /// Dialog for renaming the implicit default highlight group.
+    pub hl_default_name_dialog: Option<GroupDialog>,
     /// Command group being viewed.
     pub cmd_group: String,
     /// Dialog for adding/renaming a command group.
@@ -215,6 +217,7 @@ impl ConfigPanelsUi {
 #[derive(Clone, Copy)]
 pub(super) enum GroupDialogKind {
     Highlight,
+    HighlightDefault,
     Command,
 }
 

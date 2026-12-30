@@ -7,6 +7,7 @@ use gpui::{div, AnyElement, Context, FontWeight, ParentElement, SharedString, St
 impl GuiApp {
     pub(in crate::gpu_app) fn render_theme_import_dialog(
         &mut self,
+        window: &mut Window,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -15,7 +16,10 @@ impl GuiApp {
         };
         let (vw, vh) = self.viewport;
         let cursor_shape = self.terminal_ui.cursor_shape;
-        let preview = render_theme_preview(&dialog.theme.resolved, &self.settings, cursor_shape, p);
+        let font_spec = self.terminal_font_spec();
+        let font_metrics = crate::terminal_element::TerminalMetrics::measure(window, &font_spec);
+        let preview =
+            render_theme_preview(&font_metrics, &dialog.theme.resolved, cursor_shape, p);
         let conflict_name = dialog
             .conflict_name
             .clone()

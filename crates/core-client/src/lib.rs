@@ -47,7 +47,7 @@ pub use params::{
     PluginStatusParams, PreparedSessionInput, ProfileCreateParams, ProfileIdParams,
     ProfileImportParams, ProfileSaveParams, ResolvedSessionRead, SessionCloseParams, SessionFocusParams,
     SessionHistoryParams, SessionInputParams, SessionLoggingParams, SessionOpenParams,
-    SessionReadParams, SessionReconnectParams, SessionResizeParams, SessionSnapshotParams,
+    SessionReadParams, SessionReconnectParams, SessionRenameParams, SessionResizeParams, SessionSnapshotParams,
     SessionStatsParams, SessionWaitParams, ScpDownloadParams, ScpUploadParams, SftpCancelParams,
     SftpDeleteParams, SftpDownloadParams, SftpPathParams, SftpRenameParams, SftpSessionParams,
     SftpUploadParams, SnapshotFormat, WaitOptions,

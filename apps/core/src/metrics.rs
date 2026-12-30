@@ -185,6 +185,7 @@ mod tests {
             }],
             cursor_row: 0,
             cursor_column: 2,
+            modes: Default::default(),
             styles: Default::default(),
         }
     }
@@ -219,6 +220,7 @@ mod tests {
                     lines: vec![],
                     cursor_row: 0,
                     cursor_column: 0,
+                    modes: Default::default(),
                     styles: Default::default(),
                     done: true,
                 }),

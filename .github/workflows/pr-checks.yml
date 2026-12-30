@@ -1,0 +1,33 @@
+name: PR 校验
+
+# 轻量 PR 校验（不构建 Core/GUI 产品二进制）：文档与主题表、i18n、仓库守护检查。
+# 仅对 pull_request 运行，检出 PR 合并提交（base+head），不执行 fork 修改的脚本。
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  repo-checks:
+    name: repo-checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rabby-pr-checks
+      - name: docs/theme check
+        run: cargo run --quiet -p rabby-docs -- --check
+      - name: i18n check
+        run: cargo run --quiet -p rabby-i18n -- --check
+      - name: guard check
+        run: cargo run --quiet -p rabby-guard -- --check

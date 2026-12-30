@@ -7318,6 +7318,7 @@ dependencies = [
  "rabby-brand",
  "rabby-core-client",
  "rabby-ipc",
+ "rabby-logging",
  "rabby-paths",
  "rabby-plugin",
  "rabby-profile",
@@ -7404,8 +7405,18 @@ dependencies = [
 name = "rabby-docs"
 version = "0.1.0"
 dependencies = [
+ "rabby-theme",
  "serde",
  "serde_yaml",
+]
+
+[[package]]
+name = "rabby-guard"
+version = "0.1.0"
+dependencies = [
+ "rabby-profile",
+ "rabby-theme",
+ "regex",
 ]
 
 [[package]]
@@ -7443,6 +7454,13 @@ dependencies = [
  "tokio",
  "tracing",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "rabby-i18n"
+version = "0.1.0"
+dependencies = [
+ "regex",
 ]
 
 [[package]]
@@ -7538,6 +7556,7 @@ dependencies = [
  "jsonschema",
  "rabby-logging",
  "rabby-protocol",
+ "regex",
  "schemars",
  "serde",
  "serde_json",

@@ -10,6 +10,22 @@ use serde::{Deserialize, Serialize};
 
 pub const SUPPORTED_SCHEMA_VERSION: u32 = 1;
 
+/// Maximum Profile id length (docs/03 §4).
+pub const MAX_PROFILE_ID_LEN: usize = 128;
+
+/// Canonical Profile id rule shared by Core validation, `profile import`,
+/// `profile create`, the Profile store and GUI helpers: 1–128 ASCII letters,
+/// digits, `-` or `_`, starting with an ASCII letter or digit (no `.`).
+pub fn is_valid_profile_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphanumeric() => {}
+        _ => return false,
+    }
+    id.len() <= MAX_PROFILE_ID_LEN
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
 /// Default scrollback capacity for a single terminal when neither the Profile
 /// nor `global.terminal.scrollback_lines` specifies one.
 pub const DEFAULT_SCROLLBACK_LINES: u32 = 10_000;
@@ -437,8 +453,6 @@ pub enum ConnectionConfig {
         flow_control: Option<String>,
         #[serde(default)]
         encoding: Option<String>,
-        #[serde(default)]
-        line_ending: Option<String>,
         /// Send terminal input one byte at a time (Tabby "Slow feed").
         #[serde(default)]
         slow_send: Option<bool>,
@@ -496,16 +510,6 @@ impl ConnectionConfig {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum LineEnding {
-    #[default]
-    Auto,
-    Lf,
-    Crlf,
-    Cr,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
 pub enum CursorShape {
     #[default]
     Block,
@@ -545,10 +549,6 @@ pub struct TerminalConfig {
     #[serde(default = "default_encoding")]
     pub encoding: String,
     #[serde(default)]
-    pub local_echo: bool,
-    #[serde(default)]
-    pub line_ending: LineEnding,
-    #[serde(default)]
     pub cursor_shape: CursorShape,
     #[serde(default = "default_true")]
     pub cursor_blink: bool,
@@ -566,6 +566,13 @@ pub struct TerminalConfig {
     /// Paste the clipboard on middle mouse button click (GUI; default false).
     #[serde(default)]
     pub paste_on_middle_click: bool,
+    /// Ask before pasting multiple lines into the terminal (GUI; default true).
+    #[serde(default = "default_true")]
+    pub warn_on_multiline_paste: bool,
+    /// Trim surrounding whitespace / a single trailing newline when pasting
+    /// (GUI; default true).
+    #[serde(default = "default_true")]
+    pub trim_whitespace_on_paste: bool,
     /// Scroll the terminal to the bottom on user input (GUI; default true).
     #[serde(default = "default_true")]
     pub scroll_on_input: bool,
@@ -607,8 +614,6 @@ impl Default for TerminalConfig {
             env: BTreeMap::new(),
             scrollback_lines: None,
             encoding: default_encoding(),
-            local_echo: false,
-            line_ending: LineEnding::Auto,
             cursor_shape: CursorShape::Block,
             cursor_blink: true,
             bracketed_paste: true,
@@ -617,6 +622,8 @@ impl Default for TerminalConfig {
             copy_on_select: false,
             right_click: TerminalRightClick::Menu,
             paste_on_middle_click: false,
+            warn_on_multiline_paste: true,
+            trim_whitespace_on_paste: true,
             scroll_on_input: true,
             scroll_on_output: true,
         }
@@ -669,6 +676,95 @@ pub const MAX_QUICK_COMMAND_GROUPS: usize = 64;
 pub const MAX_QUICK_COMMANDS_PER_GROUP: usize = 100;
 pub const MAX_QUICK_COMMAND_GROUP_NAME_CHARS: usize = 128;
 pub const MAX_QUICK_COMMAND_DESCRIPTION_CHARS: usize = 512;
+pub const MAX_TRIGGERS_PER_COMMAND: usize = 16;
+pub const MAX_TRIGGER_PATTERN_CHARS: usize = 512;
+pub const MAX_TRIGGER_COOLDOWN_MS: u64 = 3_600_000;
+pub const MAX_TRIGGER_WINDOW_MS: u64 = 86_400_000;
+
+/// Event source that a command's automatic trigger listens to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TriggerEvent {
+    /// Session output (raw byte stream matched by the Core automation engine).
+    Output,
+}
+
+impl Default for TriggerEvent {
+    fn default() -> Self {
+        Self::Output
+    }
+}
+
+/// Pattern matching mode for an automatic trigger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TriggerMatchMode {
+    Regex,
+    Literal,
+}
+
+impl Default for TriggerMatchMode {
+    fn default() -> Self {
+        Self::Regex
+    }
+}
+
+/// Firing cadence of an automatic trigger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TriggerScope {
+    /// Fire on every match subject to cooldown.
+    Always,
+    /// Fire at most once per session.
+    OncePerSession,
+    /// Fire at most once per `window_ms` interval.
+    OncePerWindow,
+}
+
+impl Default for TriggerScope {
+    fn default() -> Self {
+        Self::Always
+    }
+}
+
+/// One automatic trigger attached to a quick command.
+///
+/// When session output matches `pattern`, the Core automation engine executes
+/// the owning quick command (its `command` text or raw bytes) against that
+/// session. Triggers are declarative only — no scripting / expressions.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QuickCommandTrigger {
+    pub id: String,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub event: TriggerEvent,
+    #[serde(default)]
+    pub match_mode: TriggerMatchMode,
+    pub pattern: String,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub strip_ansi: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub line_buffered: bool,
+    #[serde(default)]
+    pub case_sensitive: bool,
+    #[serde(default)]
+    pub scope: TriggerScope,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub cooldown_ms: u64,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub max_fires: u32,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub window_ms: u64,
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -691,6 +787,13 @@ pub struct QuickCommand {
     pub target: Option<QuickCommandTarget>,
     #[serde(default)]
     pub shortcut: Option<String>,
+    /// Send `command` as escaped raw bytes without `${}` expansion or trailing
+    /// CR (e.g. `"\x15"` for Ctrl+U to interrupt uboot autoboot).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub raw: bool,
+    /// Automatic triggers that execute this command on session output.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<QuickCommandTrigger>,
 }
 
 /// One named command group in a `kind: quick-commands` Profile.
@@ -1674,6 +1777,7 @@ pub const KEYMAP_ACTIONS: &[&str] = &[
     "terminal.search",
     "terminal.copy",
     "terminal.paste",
+    "terminal.ctrl_c",
     "theme.toggle",
     "session.retry",
     "ui.cancel",
@@ -1688,7 +1792,7 @@ pub const KEYMAP_ACTIONS: &[&str] = &[
 pub use rabby_logging::LogLevel;
 
 /// Global `logging` section (docs/08 §4.1, docs/03 §5). Defined in
-/// `crates/logging` (`LoggingConfig`): `level`, `terminal_input`, `environment`,
+/// `crates/logging` (`LoggingConfig`): `level`, `terminal_input`, `timezone`, `app`,
 /// `timezone`, `app`, `sessions`, `highlights` (typed rules, docs/08 §5).
 pub type GlobalLoggingConfig = rabby_logging::LoggingConfig;
 
@@ -2070,257 +2174,4 @@ pub fn json_schema() -> serde_json::Value {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn parse_method(raw: &str) -> AuthMethod {
-        serde_json::from_value(serde_json::Value::String(raw.to_string())).unwrap()
-    }
-
-    #[test]
-    fn auth_method_accepts_only_canonical_names() {
-        // Canonical names from docs/03 §6.3.
-        assert_eq!(parse_method("auto"), AuthMethod::Auto);
-        assert_eq!(parse_method("agent"), AuthMethod::Agent);
-        assert_eq!(parse_method("private_key"), AuthMethod::PrivateKey);
-        assert_eq!(parse_method("password"), AuthMethod::Password);
-        assert_eq!(parse_method("keyboard-interactive"), AuthMethod::KeyboardInteractive);
-        // Legacy aliases are rejected.
-        for legacy in ["privatekey", "keyboardinteractive", "keyboard_interactive", "private-key", "nope"] {
-            assert!(serde_json::from_value::<AuthMethod>(serde_json::Value::String(legacy.into())).is_err());
-        }
-    }
-
-    #[test]
-    fn auth_method_serializes_canonical_names() {
-        let cases = [
-            (AuthMethod::Auto, "auto"),
-            (AuthMethod::Agent, "agent"),
-            (AuthMethod::PrivateKey, "private_key"),
-            (AuthMethod::Password, "password"),
-            (AuthMethod::KeyboardInteractive, "keyboard-interactive"),
-        ];
-        for (method, canonical) in cases {
-            assert_eq!(serde_json::to_value(method).unwrap(), serde_json::Value::String(canonical.into()));
-        }
-        // Round-trip through the typed auth config keeps canonical output.
-        let auth: SshAuthConfig =
-            serde_json::from_value(serde_json::json!({"method": "private_key", "private_keys": ["~/.ssh/id_ed25519"]}))
-                .unwrap();
-        assert_eq!(auth.method, AuthMethod::PrivateKey);
-        assert_eq!(auth.private_keys, vec!["~/.ssh/id_ed25519"]);
-        let out = serde_json::to_value(&auth).unwrap();
-        assert_eq!(out["method"], "private_key");
-        // Old single-value `private_key` field is rejected.
-        assert!(serde_json::from_value::<SshAuthConfig>(
-            serde_json::json!({"method": "private_key", "private_key": "~/.ssh/id_ed25519"})
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn known_hosts_policy_defaults_to_accept_new() {
-        assert_eq!(KnownHostsPolicy::default(), KnownHostsPolicy::AcceptNew);
-        let default_cfg: KnownHostsConfig = serde_json::from_value(serde_json::json!({})).unwrap();
-        assert_eq!(default_cfg.policy, KnownHostsPolicy::AcceptNew);
-        assert!(default_cfg.path.is_none());
-
-        let with_path: KnownHostsConfig =
-            serde_json::from_value(serde_json::json!({"path": "~/.ssh/known_hosts"})).unwrap();
-        assert_eq!(with_path.policy, KnownHostsPolicy::AcceptNew);
-
-        let explicit: KnownHostsConfig =
-            serde_json::from_value(serde_json::json!({"policy": "strict"})).unwrap();
-        assert_eq!(explicit.policy, KnownHostsPolicy::Strict);
-
-        // `insecure` is not a valid policy (docs/03 §6.3).
-        assert!(serde_json::from_value::<KnownHostsPolicy>(serde_json::Value::String("insecure".into())).is_err());
-    }
-
-    #[test]
-    fn settings_ui_additive_fields_parse_with_defaults() {
-        // `terminal` defaults match docs/03 §6.4.
-        let default_terminal: TerminalConfig = serde_json::from_value(serde_json::json!({})).unwrap();
-        assert_eq!(default_terminal.right_click, TerminalRightClick::Menu);
-        assert!(!default_terminal.paste_on_middle_click);
-        assert!(default_terminal.scroll_on_input);
-        assert!(default_terminal.scroll_on_output);
-
-        let terminal: TerminalConfig = serde_json::from_value(serde_json::json!({
-            "copy_on_select": true,
-            "right_click": "clipboard",
-            "paste_on_middle_click": true,
-            "scroll_on_input": false,
-            "scroll_on_output": false
-        }))
-        .unwrap();
-        assert!(terminal.copy_on_select);
-        assert_eq!(terminal.right_click, TerminalRightClick::Clipboard);
-        assert!(terminal.paste_on_middle_click);
-        assert!(!terminal.scroll_on_input);
-        assert!(!terminal.scroll_on_output);
-        assert!(serde_json::from_value::<TerminalRightClick>(serde_json::json!("nope")).is_err());
-
-        // `app.theme_mode` / `app.theme_light` are optional and typed.
-        let app: AppConfig = serde_json::from_value(serde_json::json!({
-            "theme": "graphite-dark",
-            "theme_light": "paper-light",
-            "theme_mode": "auto",
-            "close_behavior": "tray",
-            "auto_update": true
-        }))
-        .unwrap();
-        assert_eq!(app.theme_mode, Some(ThemeModePreference::Auto));
-        assert_eq!(app.theme_light.as_deref(), Some("paper-light"));
-        assert_eq!(app.close_behavior, Some(CloseBehaviorPreference::Tray));
-        assert!(app.auto_update);
-        assert_eq!(
-            serde_json::from_value::<CloseBehaviorPreference>(serde_json::json!("exit")).unwrap(),
-            CloseBehaviorPreference::Exit
-        );
-        assert!(serde_json::from_value::<CloseBehaviorPreference>(serde_json::json!("minimize")).is_err());
-        let minimal: AppConfig = serde_json::from_value(serde_json::json!({"theme": "graphite-dark"})).unwrap();
-        // Absent theme_mode resolves to `auto` in the GUI (no legacy behaviour).
-        assert!(minimal.theme_mode.is_none());
-        assert!(minimal.theme_light.is_none());
-        assert!(minimal.close_behavior.is_none());
-        assert!(minimal.exit_daemon_on_gui_close, "defaults to shutting down Core on GUI exit");
-        assert!(!minimal.reduce_motion);
-        let daemon_off: AppConfig = serde_json::from_value(serde_json::json!({
-            "exit_daemon_on_gui_close": false
-        }))
-        .unwrap();
-        assert!(!daemon_off.exit_daemon_on_gui_close);
-        assert!(!minimal.auto_update);
-    }
-
-    #[test]
-    fn scrollback_lines_optional_override_and_effective_resolution() {
-        let default_terminal: TerminalConfig =
-            serde_json::from_value(serde_json::json!({})).unwrap();
-        assert_eq!(default_terminal.scrollback_lines, None);
-        let explicit: TerminalConfig =
-            serde_json::from_value(serde_json::json!({"scrollback_lines": 25000})).unwrap();
-        assert_eq!(explicit.scrollback_lines, Some(25000));
-        assert_eq!(effective_scrollback_lines(None, None), 10_000);
-        assert_eq!(effective_scrollback_lines(Some(20_000), None), 20_000);
-        assert_eq!(effective_scrollback_lines(Some(20_000), Some(5_000)), 5_000);
-        // Out-of-range global falls back to the default; an invalid explicit
-        // Profile override falls back to the valid global value.
-        assert_eq!(effective_scrollback_lines(Some(500), None), 10_000);
-        assert_eq!(effective_scrollback_lines(Some(200_000), None), 10_000);
-        assert_eq!(effective_scrollback_lines(Some(20_000), Some(50)), 20_000);
-        assert_eq!(effective_scrollback_lines(Some(20_000), Some(500_000)), 20_000);
-        assert_eq!(effective_scrollback_lines(Some(1_000), Some(100_000)), 100_000);
-    }
-
-    #[test]
-    fn binding_group_maps_builtin_and_ssh_imports() {
-        assert!(is_virtual_profile_group(VIRTUAL_PROFILE_GROUP_BUILTIN));
-        assert!(is_virtual_profile_group(VIRTUAL_PROFILE_GROUP_SSHCONFIG));
-        assert!(!is_virtual_profile_group("prod"));
-        assert_eq!(
-            profile_binding_group_from_path("windows-pwsh", Some("builtin://windows-pwsh.yaml")),
-            Some(VIRTUAL_PROFILE_GROUP_BUILTIN)
-        );
-        assert_eq!(
-            profile_binding_group_from_path("auto-shell-powershell", Some("auto://auto-shell-powershell")),
-            Some(VIRTUAL_PROFILE_GROUP_BUILTIN)
-        );
-        assert_eq!(
-            profile_binding_group_from_path("auto-ssh-dev", Some("auto://auto-ssh-dev")),
-            Some(VIRTUAL_PROFILE_GROUP_SSHCONFIG)
-        );
-        // User Profiles with real files stay ungrouped (explicit `group` wins).
-        assert_eq!(
-            profile_binding_group_from_path("dev", Some("/data/profiles/dev.yaml")),
-            None
-        );
-        // Fallback by id when no path is available.
-        assert_eq!(
-            profile_binding_group_from_path("git-bash", None),
-            Some(VIRTUAL_PROFILE_GROUP_BUILTIN)
-        );
-        assert_eq!(
-            profile_binding_group_from_path("auto-ssh-prod", None),
-            Some(VIRTUAL_PROFILE_GROUP_SSHCONFIG)
-        );
-        assert_eq!(profile_binding_group_from_path("my-profile", None), None);
-    }
-
-    #[test]
-    fn schema_treats_known_hosts_policy_as_optional() {
-        let schema = json_schema();
-        let defs = schema["$defs"].as_object().expect("$defs");
-        let known_hosts = defs
-            .iter()
-            .find(|(k, _)| k.as_str() == "KnownHostsConfig")
-            .map(|(_, v)| v)
-            .expect("KnownHostsConfig definition");
-        let required = known_hosts.get("required").and_then(|r| r.as_array());
-        assert!(
-            required.map(|r| !r.iter().any(|x| x == "policy")).unwrap_or(true),
-            "policy must not be required in the generated schema: {known_hosts}"
-        );
-    }
-
-    #[test]
-    fn theme_profile_parses_icons_and_metrics() {
-        let value = serde_json::json!({
-            "schema_version": 1,
-            "id": "my-theme",
-            "kind": "theme",
-            "name": "My Theme",
-            "mode": "dark",
-            "tokens": { "bg.card": "#1F1F1F", "accent.primary": "#3794FF" },
-            "ansi": { "black": "#000000" },
-            "icons": { "shell.ssh": "#2F855A", "icon.foreground": "#FFFFFF" },
-            "metrics": {
-                "icon.size.nav": 24,
-                "icon.size.inline": 16,
-                "radius.lg": 12,
-                "overlay.dim_alpha": 0.48
-            }
-        });
-        let profile: Profile = serde_json::from_value(value).unwrap();
-        assert_eq!(profile.kind, ProfileKind::Theme);
-        assert_eq!(profile.mode, Some(ThemeSchemeMode::Dark));
-        assert_eq!(profile.tokens["bg.card"], "#1F1F1F");
-        assert_eq!(profile.ansi["black"], "#000000");
-        assert_eq!(profile.icons["shell.ssh"], "#2F855A");
-        assert_eq!(profile.icons["icon.foreground"], "#FFFFFF");
-        assert_eq!(profile.metrics["icon.size.nav"], 24.0);
-        assert_eq!(profile.metrics["icon.size.inline"], 16.0);
-        assert_eq!(profile.metrics["radius.lg"], 12.0);
-        assert!((profile.metrics["overlay.dim_alpha"] - 0.48).abs() < 1e-9);
-    }
-
-    #[test]
-    fn theme_profile_without_icons_or_metrics_still_parses() {
-        let value = serde_json::json!({
-            "schema_version": 1,
-            "id": "minimal-theme",
-            "kind": "theme",
-            "name": "Minimal Theme",
-            "tokens": { "bg.canvas": "#0D0D0D" },
-            "ansi": { "black": "#000000" }
-        });
-        let profile: Profile = serde_json::from_value(value).unwrap();
-        assert_eq!(profile.kind, ProfileKind::Theme);
-        assert_eq!(profile.tokens["bg.canvas"], "#0D0D0D");
-        assert!(profile.icons.is_empty());
-        assert!(profile.metrics.is_empty());
-    }
-
-    #[test]
-    fn schema_includes_theme_icons_and_metrics() {
-        let schema = json_schema();
-        let props = schema["properties"].as_object().expect("properties");
-        assert_eq!(props["icons"]["type"], "object");
-        assert_eq!(props["icons"]["additionalProperties"]["type"], "string");
-        assert_eq!(props["metrics"]["type"], "object");
-        assert_eq!(props["metrics"]["additionalProperties"]["type"], "number");
-        let required = schema["required"].as_array().expect("required");
-        assert!(!required.iter().any(|x| x == "icons" || x == "metrics"));
-    }
-}
+mod tests;

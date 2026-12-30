@@ -124,6 +124,7 @@ impl GuiApp {
         #[cfg(windows)]
         let candidates: &[&str] = &[
             "auto-shell-powershell",
+            "auto-shell-pwsh",
             "auto-shell-cmd",
             "windows-pwsh",
             "git-bash",
@@ -135,6 +136,7 @@ impl GuiApp {
             "auto-shell-fish",
             "local-bash",
             "git-bash",
+            "auto-shell-pwsh",
             "windows-pwsh",
         ];
         candidates
@@ -262,6 +264,7 @@ impl GuiApp {
             self.sync_session_logging_feature_gate();
             self.settings.highlight_groups = parsed.highlight_groups.clone();
             self.settings.highlight_default_group = parsed.highlight_default_group.clone();
+            self.settings.highlight_default_name = parsed.highlight_default_name.clone();
             self.settings.highlight_disabled_groups = parsed.highlight_disabled_groups.clone();
             self.settings.highlight_disabled_sessions = parsed.highlight_disabled_sessions.clone();
             self.settings.auto_update = parsed.auto_update;
@@ -437,7 +440,7 @@ impl GuiApp {
                     self.pending_focus = Some(FocusTarget::Terminal);
                     cx.notify();
                 } else if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-                    self.notice_error(t("notices.core_offline_read_profile"), cx);
+                    self.notice_error(t("notices.daemon_offline_read_profile"), cx);
                     self.pending_focus = Some(FocusTarget::Terminal);
                 } else {
                     let read_only = doc.path.starts_with("auto://")
@@ -617,7 +620,7 @@ impl GuiApp {
                             let rid = self.ipc.profile_save(&profile_id, doc.revision, &updated);
                             self.track(rid, Pending::QuickCommandSave { profile_id, command_id });
                         } else {
-                            let msg = t("notices.core_offline_save_quick");
+                            let msg = t("notices.daemon_offline_save_quick");
                             if let Some(dialog) = self.quick_dialog.as_mut() {
                                 dialog.busy = false;
                                 dialog.error = Some(msg.clone());
@@ -826,6 +829,33 @@ impl GuiApp {
                     self.absorb_session(info, false, cx);
                 }
             }
+            Event::SessionRenamed {
+                session_id,
+                display_name,
+                alias,
+            } => {
+                // Core resolves alias > OSC title > Profile name > Profile id;
+                // both the tab and the status bar consume this same value.
+                if let Some(session) = self.sessions.get_mut(&session_id) {
+                    session.info.display_name = display_name.clone();
+                    session.info.alias = alias.clone();
+                    session.name = display_name.clone();
+                }
+                if let Some(tab) = self
+                    .tab_bar
+                    .tabs
+                    .iter_mut()
+                    .find(|tab| tab.session_id == session_id)
+                {
+                    tab.name = display_name.clone();
+                }
+                if let Some(dialog) = self.tab_rename.as_mut() {
+                    if dialog.session_id == session_id {
+                        dialog.current_name = display_name;
+                    }
+                }
+                cx.notify();
+            }
             Event::SessionStateChanged { session_id, state } => {
                 let profile_id = self
                     .sessions
@@ -903,29 +933,10 @@ impl GuiApp {
                 }
                 self.request_snapshot(&session_id);
             }
-            Event::TerminalTitleChanged { session_id, title } => {
-                let disable_dynamic_title = self
-                    .sessions
-                    .get(&session_id)
-                    .and_then(|s| self.profile_meta.get(&s.info.profile_id))
-                    .is_some_and(|m| m.disable_dynamic_title);
-                if disable_dynamic_title {
-                    // Profile pinned its name; ignore OSC title updates.
-                } else {
-                    if let Some(session) = self.sessions.get_mut(&session_id) {
-                        session.title = Some(title.clone());
-                    }
-                    if let Some(tab) = self
-                        .tab_bar
-                        .tabs
-                        .iter_mut()
-                        .find(|t| t.session_id == session_id)
-                    {
-                        if !title.is_empty() {
-                            tab.name = title;
-                        }
-                    }
-                }
+            Event::TerminalTitleChanged { session_id: _, title: _ } => {
+                // Raw OSC titles are resolved by Core (alias precedence and
+                // `disable_dynamic_title`); naming updates arrive via
+                // `SessionRenamed` so tabs and status bar always agree.
             }
             Event::TerminalBell { .. } => {}
             // Converted to TerminalDelta by the IPC worker after reading the
@@ -951,7 +962,7 @@ impl GuiApp {
                 if self.core_exiting_for_gui {
                     self.finish_gui_exit(cx);
                 } else {
-                    self.notice_warning(t("notices.core_shutting_down"), cx);
+                    self.notice_warning(t("notices.daemon_shutting_down"), cx);
                 }
             }
         }

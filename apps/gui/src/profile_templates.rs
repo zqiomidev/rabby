@@ -84,6 +84,8 @@ connection:
   type: telnet
   host: 127.0.0.1
   port: 23
+  input_mode: readline
+  output_newlines: crlf
 "#
         ),
         "serial" => format!(
@@ -100,7 +102,6 @@ connection:
   stop_bits: one
   flow_control: none
   encoding: utf-8
-  line_ending: auto
 "#
         ),
         _ => format!(
@@ -123,12 +124,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn serial_template_defaults_to_auto_line_ending() {
+    fn serial_template_has_no_duplicate_line_ending_fields() {
         let yaml = new_connection_template("serial-board", "serial");
         assert!(yaml.contains("type: serial"));
         assert!(yaml.contains("baud_rate: 115200"));
-        assert!(yaml.contains("line_ending: auto"));
-        assert!(!yaml.contains("line_ending: crlf"));
+        assert!(!yaml.contains("line_ending"));
+        assert!(!yaml.contains("local_echo"));
         let report = rabby_profile::validate_text(
             &yaml,
             rabby_profile::Format::Yaml,
@@ -136,5 +137,20 @@ mod tests {
             &rabby_profile::SemanticContext::default(),
         );
         assert!(!report.has_errors(), "invalid serial template: {:?}", report.diagnostics);
+    }
+
+    #[test]
+    fn telnet_template_matches_tabby_defaults() {
+        let yaml = new_connection_template("core-switch", "telnet");
+        assert!(yaml.contains("type: telnet"));
+        assert!(yaml.contains("input_mode: readline"));
+        assert!(yaml.contains("output_newlines: crlf"));
+        let report = rabby_profile::validate_text(
+            &yaml,
+            rabby_profile::Format::Yaml,
+            "core-switch.yaml",
+            &rabby_profile::SemanticContext::default(),
+        );
+        assert!(!report.has_errors(), "invalid telnet template: {:?}", report.diagnostics);
     }
 }

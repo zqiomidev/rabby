@@ -5,7 +5,7 @@ summary: "YAML 配置结构、全局/终端/主题/同步/插件字段、继承�
 type: spec
 status: current
 order: 3
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # Profile / 配置规范
@@ -143,7 +143,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `schema_version` | integer | 是 | 当前为 `1` |
-| `id` | string | 是 | 稳定 ID，建议 kebab-case |
+| `id` | string | 是 | 稳定不可变 ID：1–128 位 ASCII 字母/数字/`-`/`_`，以字母或数字开头（不允许 `.`）；保存/创建时文档 `id` 必须与目标 Profile 一致（`profile.semantic.id_invalid`；Core store 拒绝改 id） |
 | `kind` | enum | 是 | `global` / `terminal` / `theme` / `quick-commands` |
 | `name` | string | 否 | 显示名称，默认使用 `id` |
 | `description` | string | 否 | 说明 |
@@ -153,7 +153,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 | `icon` | string | 否 | 语义图标名（见下表）或 `custom:<name>`；不使用 emoji |
 | `icon_color` | string | 否 | 可选徽标颜色 `#RRGGBB` / `#RRGGBBAA`，覆盖主题 `icons` 调色板与内置默认色 |
 | `color` | string | 否 | 可选 Profile/标签颜色 `#RRGGBB` / `#RRGGBBAA`（与 `icon_color` 独立） |
-| `group` | string | 否 | 所属用户分组 id（对应 `global.yaml` 的 `profiles.groups.<id>`；仅 `kind: terminal` 生效，未分组可省略） |
+| `group` | string | 否 | 所属用户分组 id（对应 `global.yaml` 的 `profiles.groups.<id>`；仅 `kind: terminal` 生效，未分组可省略）；必须引用已定义的普通分组，不能为空/未知/虚拟组（`profile.semantic.group_unknown` / `group_virtual`） |
 | `disable_dynamic_title` | bool | 否 | 默认 false；为 true 时忽略终端 OSC 标题更新，标签名保持 Profile 名称 |
 | `behavior_on_session_end` | enum | 否 | 会话结束行为：`auto`（默认）/ `keep` / `reconnect` / `close` |
 | `clear_service_messages_on_connect` | bool | 否 | 默认 false；为 true 时首次连接成功后清空本地终端显示（SSH/Serial/Telnet 可配置） |
@@ -204,6 +204,9 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     copy_on_select: false        # 选中文本后自动复制（设置 → 终端 / 剪贴板）
     right_click: menu            # off | menu（默认）| paste | clipboard（设置 → 终端 / 鼠标）
     paste_on_middle_click: false # 中间键粘贴
+    warn_on_multiline_paste: true # 多行粘贴前弹出确认对话框（默认 true）
+    trim_whitespace_on_paste: true # 粘贴时修剪首尾空白与单个尾部换行（默认 true）
+    bracketed_paste: true        # 终端启用 DECSET 2004 时用括号粘贴包裹内容（默认 true）
     scroll_on_input: true        # 输入时滚动到底部
     scroll_on_output: true       # 有输出时滚动到底部（关闭后查看历史保持位置）
     cursor_shape: block          # block | beam | underline（设置 → 外观 / 字体）
@@ -214,6 +217,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     restore_sessions: true     # 启动时恢复上次打开的会话（默认 true；false 仅打开默认终端）
     bottom_bar_height: 152     # 默认 108，范围 96–320（GUI 可拖拽并持久化）
     bottom_bar_hidden: false
+    bottom_bar_visible_sessions: ["s-1a2b3c4d5-2"] # 底部命令栏可见的会话 ID 列表（按不可变 session_id 持久化，ISSUE-003）
     default_profile: windows-pwsh         # 默认终端：启动时自动打开，顶部 + / Ctrl+Shift+T 使用
     open_profiles: [windows-pwsh]         # 当前打开的会话 Profile 列表（标签顺序），重启后重连恢复
 
@@ -307,25 +311,21 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
   logging:
     level: info
     terminal_input: false
-    environment: false
     timezone: local
     app:
       enabled: true
-      rotation:
-        schedule: daily
-        max_size_mb: 20
-        max_files: 10
-        max_age_days: 14
-        compress: false
+      # dir: <data-root>/logs
+      format: text              # text | jsonl（轮转固定 5 × 1 MiB，不提供 rotation；默认文件 logs/rabby.log）
     sessions:
       feature_enabled: true   # 会话日志功能总开关（默认 true）；false 时不自动录制且隐藏录制入口
       enabled: false          # 持久化“默认开启录制”标志：true 时新会话自动录制（状态栏可实时开关）
-      format: raw             # raw | text | jsonl（raw 忽略时间戳/空行跳过）
+      format: raw             # raw | text | jsonl（raw 忽略时间戳/空行跳过/ANSI 剥离）
       timestamps: true        # 仅 text/jsonl 生效
       timestamp_template: "{rfc3339}"   # 内容时间戳模板（docs/08 §2）
       filename_template: "{profile}-{session}"  # 文件名主干模板（docs/08 §2）
       scope: output           # output | input | both（记录范围）
       skip_empty_lines: false # text/jsonl 跳过空行
+      strip_ansi: true        # text/jsonl 剥离 ANSI/控制序列（默认 true）；raw 忽略
       group_dirs: false       # 按 Profile 分组创建子目录（默认关闭）
       rotation:
         schedule: daily
@@ -342,6 +342,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         style: { fg: "#FF6B6B", bold: true }
         priority: 100
     highlight_default_group: default   # 缺省/空/default=隐式默认组；命名组 id=该组作为默认组（见 docs/08 §6）
+    highlight_default_name: 常用规则   # 可选：隐式默认高亮组显示名（空回退本地化「默认组」；≤64 字符/无控制字符，见 docs/08 §6）
 
 详细字段/轮转/高亮规则见 [08-logging.md](08-logging.md)。
   ```
@@ -358,7 +359,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 `app.auto_update`（默认 `false`）：为 `true` 时 GUI 启动后延迟 3 秒在后台检查 GitHub Releases（不阻塞 UI/终端），自动检查最多每 24 小时一次；检查时间、结果与 ETag 缓存在 `<data-root>/state/update-state.json`，设置 → 常规 → 关于与帮助的「检查更新」可手动立即检查并绕过本地节流。仅提供比当前版本更新的版本：SemVer 比较支持 `v` 前缀、数字字段与 `alpha`/`beta`/`rc` 预发布；稳定版只提示稳定发布，预发布版可升级到更新的预发布或正式版。开关即时写回 `global.yaml` 并热生效；下载、`SHA256SUMS.txt` 校验与优雅退出安装流程见 [09-naming-and-packaging.md](09-naming-and-packaging.md) §5.6。
 
-`terminal`（`kind: global` 默认段）：GUI 消费的全局终端默认行为（`copy_on_select`、`right_click: off|menu|paste|clipboard`、`paste_on_middle_click`、`scroll_on_input`、`scroll_on_output`），缺省值为 `right_click: menu`、`scroll_on_input: true`、`scroll_on_output: true`。终端 Profile 自己的 `terminal` 段语义不变，不读取全局段之外的其他默认项。
+`terminal`（`kind: global` 默认段）：GUI 消费的全局终端默认行为（`copy_on_select`、`right_click: off|menu|paste|clipboard`、`paste_on_middle_click`、`warn_on_multiline_paste`、`trim_whitespace_on_paste`、`bracketed_paste`、`scroll_on_input`、`scroll_on_output`），缺省值为 `right_click: menu`、`warn_on_multiline_paste: true`、`trim_whitespace_on_paste: true`、`bracketed_paste: true`、`scroll_on_input: true`、`scroll_on_output: true`。`warn_on_multiline_paste` 为 true 时，归一化后含换行的粘贴先弹出共享确认对话框（显示行数与截断预览，Enter 确认 / Esc 取消，确认前复查会话仍在线）；`trim_whitespace_on_paste` 按 Tabby 规则实现并修正其单尾换行判定：归一化后若仅有一个尾部换行先移除（不触发多行确认），否则在无需确认时去除尾部空白、单行文本同时去除首部空白（进入多行确认的内容保持不变）；`bracketed_paste` 仅在终端实际开启 DECSET 2004 括号粘贴模式时用 `ESC[200~`/`ESC[201~` 包裹，不支持的终端不注入转义序列。终端 Profile 自己的 `terminal` 段语义不变，不读取全局段之外的其他默认项。
 
 `workspace` 字段说明：
 
@@ -366,7 +367,8 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 - `bottom_bar_height`（默认 108，范围 96–320）：底部命令 dock 高度持久化；双击分隔线可恢复默认尺寸。
 - `bottom_bar_hidden`：默认 false；底栏显隐状态跟随当前会话，并在切换标签时按会话恢复（设置保存仍可写该字段）。GUI 无侧栏；旧 `sidebar_width` / `sidebar_collapsed` 已从 `workspace` schema 移除，当前配置出现时按未知字段拒绝。
-- `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退到检测到的具体本地 Shell，Windows 优先 `auto-shell-powershell`/`auto-shell-cmd`，Unix 优先 `auto-shell-zsh`/`auto-shell-fish`/`local-bash`，再回退首个终端 Profile；不再有 `local-default` 兼容兜底或旧 `open_profiles`/`default_profile` 映射）。「设为默认终端」入口在设置 → 配置和连接页的行操作中维护。
+- `bottom_bar_visible_sessions`：底部命令栏处于显示状态的会话 ID 列表（按不可变 `session_id` 持久化，不按显示名；ISSUE-003）。GUI 切换命令栏显隐/关闭会话时更新并经 `global.yaml` 行级 patch 写回；重启恢复时按 `session_id` 恢复（Core `--restore-sessions` 复用持久化会话 ID，因此恢复标签的显隐状态保持一致）。同名会话各自独立；`restore_layout: false` 只重置几何尺寸，不清除本列表。
+- `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退到检测到的具体本地 Shell，Windows 优先 `auto-shell-powershell`/`auto-shell-cmd`，Unix 优先 `auto-shell-zsh`/`auto-shell-fish`/`local-bash`，再回退首个终端 Profile；不再有 `local-default` 兼容兜底或旧 `open_profiles`/`default_profile` 映射）。「设为默认终端」入口在设置 → 配置和连接页顶部「新标签页的默认配置」下拉中维护。
 - `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置底栏几何尺寸，不丢弃 `default_profile`/`open_profiles`。
 - 配置选择器不提供打开配置文件夹入口（也不保留底部操作栏）；用户 Profile 目录入口在设置 → 常规 → 关于与帮助 Tab 与配置文件页的统一打开文件夹路径控件；不再提供选择器右键菜单或齿轮右键外部编辑入口。
 - 顶部栏选择器分组与「配置和连接」页一致：`最近`（按 `show_recent`）、`收藏`（如有）、`未分组`、用户自定义分组（显示完整父子路径，如 `父 / 子`，按名称排序）、`从 ~/.ssh/config 导入`、`内置`（静态内置与其余自动检测项）；`~/.ssh/config` 自动 Profile 名称为 Host 别名，目标 `user@host:port` 作为次级描述显示，不重复。
@@ -376,7 +378,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 - `show_recent`（默认 3，0 禁用）、`show_builtin`（默认 true）、`default_quick_connect`（`ssh`/`telnet`/`serial`，默认 `ssh`）、`terminal_identification`（`wt`/`cygwin`）由顶部栏选择器与快速连接消费；设置页「高级设置」直接写回本段。
 - `blacklist`：隐藏的 Profile id；列表页仍显示（眼睛图标切换）以便恢复，顶部栏选择器与最近分组过滤掉它们。
-- `groups.<id>`：`name`（必填）、`parent`（可省略）、`icon`、`color`、`defaults`（可选，按连接类型分桶）；禁止父级成环（`profile.semantic.group_cycle` 由 Core 校验，GUI 下拉预过滤）。
+- `groups.<id>`：`name`（必填非空、≤128 字符且不含控制字符，否则 `profile.semantic.group_name_invalid`）、`parent`（可省略；非空时必须引用已存在的普通分组，否则 `profile.semantic.group_parent_unknown`）、`icon`、`color`、`defaults`（可选，按连接类型分桶）；分组 id 同样遵循 1–128 位 ASCII 字母/数字/`-`/`_` 且以字母或数字开头的规则（`profile.semantic.group_id_invalid`），禁止使用保留虚拟组 `__builtin__`/`__sshconfig__`（`profile.semantic.group_virtual`）；禁止父级成环（`profile.semantic.group_cycle` 由 Core 校验，GUI 下拉预过滤）。
 - `defaults.<type>`：按 `connection.type`（`local` / `ssh` / `serial` / `telnet` / `wsl`）定义默认字段；Core 在 `resolve` 时按「全局默认值 -> 最外层祖先分组 -> ... -> 当前分组 -> Profile 具体字段」深度合并（map 递归合并，标量与列表由后者覆盖），仅用于 `kind: terminal`，且不会改变 Profile 文件中实际保存的内容。
 - 配置文件中的 `group` 指向分组 id；删除分组时 GUI 可选择一并删除或把成员移入未分组，并从 `blacklist` 清理被删 Profile。
 
@@ -406,7 +408,8 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 `keymap` 规则：
 
 - `preset` 目前仅支持 `default`（未知值报 `profile.semantic.keymap_unknown_preset`）。
-- `bindings[].action` 必须是规范动作名：`profile.open`、`session.new_local`、`surface.close`、`surface.switch_1`…`surface.switch_9`、`search.focus`、`command.focus`、`command.send_all`、`view.toggle_focus_mode`、`terminal.search`、`terminal.copy`、`terminal.paste`、`theme.toggle`、`session.retry`、`ui.cancel`、`picker.next`、`picker.previous`、`picker.confirm`、`command.history_prev`、`command.history_next`、`quick_command.save`（未知动作报 `profile.semantic.keymap_unknown_action`；已移除的编辑器/侧栏动作 `profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`view.toggle_sidebar` 与 `editor.format` 同样按未知动作拒绝）。
+- `bindings[].action` 必须是规范动作名：`profile.open`、`session.new_local`、`surface.close`、`surface.switch_1`…`surface.switch_9`、`search.focus`、`command.focus`、`command.send_all`、`view.toggle_focus_mode`、`terminal.search`、`terminal.copy`、`terminal.paste`、`terminal.ctrl_c`、`theme.toggle`、`session.retry`、`ui.cancel`、`picker.next`、`picker.previous`、`picker.confirm`、`command.history_prev`、`command.history_next`、`quick_command.save`（未知动作报 `profile.semantic.keymap_unknown_action`；已移除的编辑器/侧栏动作 `profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`view.toggle_sidebar` 与 `editor.format` 同样按未知动作拒绝）。
+- 终端剪贴板默认键位：`terminal.copy` 为 `Ctrl+Shift+C` / `Ctrl+Insert`（复制并清除选区），`terminal.paste` 为 `Ctrl+Shift+V` / `Shift+Insert`（统一走剪贴板粘贴处理与多行确认），`terminal.ctrl_c` 为 `Ctrl+C`（智能 Ctrl+C：终端聚焦且有选区时复制并清除选区，否则发送中断 `0x03`；文本输入框聚焦时不解析该默认动作）。
 - `bindings[].keys` 形如 `Ctrl+Shift+P`、`Ctrl+Enter`、`F11`：修饰键接受 `Ctrl`/`Alt`/`Shift`/`Super` 及等价写法 `Control`/`Option`/`Opt`/`Cmd`/`Command`/`Meta`/`Win`/`Platform`（归一化为 ctrl/alt/shift/super），最后一段为非修饰键；重复/未知修饰键、空键或裸修饰键报 `profile.semantic.keymap_invalid_keys`，同一组合重复绑定报 `profile.semantic.keymap_duplicate_keys`。
 - `disabled_bindings[]` 与 `bindings[]` 同结构（`action` + `keys`），用于禁用内置默认键位；`action`/`keys` 校验规则相同（未知动作报 `profile.semantic.keymap_unknown_action`，非法组合报 `profile.semantic.keymap_invalid_keys`，重复禁用的同一组合报 `profile.semantic.keymap_duplicate_keys`，指针为 `/keymap/disabled_bindings/<i>/...`）。
 - GUI 读取 `global` Profile 的 `keymap.bindings` 覆盖内置默认键位（后出现的同组合绑定生效），`keymap.disabled_bindings` 抑制对应的内置默认 action+组合（只抑制该动作的该默认键，不影响其它默认键）。解析优先级：自定义 `keymap.bindings` > 启用的内置默认 > 被 `disabled_bindings` 禁用的默认不响应；Profile 选择器打开时方向键/Esc/Enter 仍由选择器优先处理。设置 → 快捷键页直接编辑两段（自定义 chip 删除写回 `keymap.bindings`；内置默认 chip 删除写入 `keymap.disabled_bindings` 并隐藏；添加…重新捕获被禁用的同一默认键时从 `disabled_bindings` 移除以恢复默认；写回保留注释）。
@@ -603,13 +606,12 @@ SSH 会话的 SFTP 文件侧边栏（docs/15）完全复用本节的连接参数
     stop_bits: one
     flow_control: none
     encoding: utf-8
-    line_ending: auto       # 默认透传终端输入（Enter 发送单个 CR）；可手动改为 lf / crlf / cr
     slow_send: false        # 慢速逐字节发送（部分设备需要）
-    # 流处理与高级选项（Tabby 对应字段；缺省不改变行为）
-    input_mode: local-echo  # normal / local-echo / readline / readline-hex
-    input_newlines: null    # keep / strip / cr / lf / crlf / implicit_cr / implicit_lf
+    # 流处理与高级选项（Tabby 对应字段；缺省不改变字节流）
+    input_mode: normal      # normal / local-echo / readline / readline-hex
+    input_newlines: keep    # keep / strip / cr / lf / crlf / implicit_cr / implicit_lf（终端→设备，流处理中间件执行一次）
     output_mode: normal     # normal / hex
-    output_newlines: crlf
+    output_newlines: keep   # 同上（设备→显示，流处理中间件执行一次）
     xoff: false             # XOFF 软件流控（Windows 通过 DCB fInX 生效）
     xany: false             # Xany（DCB fTXContinueOnXoff）
     scripts: []             # 登录脚本（同 SSH）
@@ -617,11 +619,10 @@ SSH 会话的 SFTP 文件侧边栏（docs/15）完全复用本节的连接参数
       backspace: backspace
 
   terminal:
-    local_echo: false
     scrollback_lines: 20000
   ```
 
-Windows 示例设备：`COM3`。校验位支持 `none/even/odd/mark/space`（Mark/Space 仅 Windows，经 DCB 设置；其他平台报 `serial_config_error`）；流控 `flow_control` 为 `none/hardware/software`，GUI 的 XON 开关映射到 `software`，XOFF/Xany 独立保存并通过 Windows DCB 应用。
+Windows 示例设备：`COM3`。校验位支持 `none/even/odd/mark/space`（Mark/Space 仅 Windows，经 DCB 设置；其他平台报 `serial_config_error`）；流控 `flow_control` 为 `none/hardware/software`，GUI 的 XON 开关映射到 `software`，XOFF/Xany 独立保存并通过 Windows DCB 应用。串口发送/接收均字节透明（不做 UTF-8 lossy 转换、不做 adapter 级换行改写，`0xFF` 等二进制字节原样保留）；换行统一只由流处理中间件的 `input_newlines` / `output_newlines` 转换一次（默认 `keep`）。`connection.line_ending` 与 `terminal.line_ending` / `terminal.local_echo` 已删除（旧字段不再兼容）；本地回显统一通过 `connection.input_mode: local-echo` 配置。
 
 ### 6.5 Telnet
 
@@ -636,19 +637,17 @@ Windows 示例设备：`COM3`。校验位支持 `none/even/odd/mark/space`（Mar
     host: 10.0.0.2
     port: 23
     connect_timeout_seconds: 10
-    negotiation:
-      binary: false
-      terminal_type: xterm-256color
-      naws: true
     encoding: utf-8
-    input_mode: readline       # normal / local-echo / readline / readline-hex
+    input_mode: readline       # normal / local-echo / readline / readline-hex（省略默认 local-echo）
     input_newlines: null
     output_mode: normal        # normal / hex
-    output_newlines: crlf
+    output_newlines: crlf      # 省略默认 crlf
     scripts: []
     input:
       backspace: backspace
   ```
+
+Telnet 适配器自动执行受控协议子集（IAC/WILL/WONT/DO/DONT、NAWS 窗口尺寸、TTYPE、BINARY、NVT 行结束），Profile 不提供 `negotiation` 字段（`binary`/`terminal_type`/`naws` 由适配器默认启用或按服务端协商）。NVT 出站严格转换裸 `CR`/裸 `LF` 为 `CRLF`、已有 `CRLF` 不重复，入站 `CR NUL` 为字面 `CR`、`CR LF` 保留；非二进制模式下 `0xFF` 转义为 `IAC IAC`，其余字节原样保留。`encoding` 仅校验 `utf-8`。
 
 ### 6.6 内置连接模板（GUI 连接选择器）
 
@@ -661,13 +660,13 @@ Windows 示例设备：`COM3`。校验位支持 `none/even/odd/mark/space`（Mar
 | WSL | `wsl` | `distro`、`shell.preset: auto`（Windows） |
 | Telnet | `telnet` | `host`、`port: 23`、`input_mode: readline`、`output_newlines: crlf` |
 | 原始套接字 | `telnet` | `host`、`port: 1234`、`input_mode: local-echo`、`output_newlines: crlf` |
-| 串口 | `serial` | `device`（如 `COM3`）、`baud_rate: 115200`、8N1、无流控、`encoding: utf-8`、`line_ending: auto` |
+| 串口 | `serial` | `device`（如 `COM3`）、`baud_rate: 115200`、8N1、无流控、`encoding: utf-8`；流处理默认 `input_mode: normal` / `input_newlines: keep` / `output_mode: normal` / `output_newlines: keep` |
 
 内置连接类型仅作为可复制骨架；具体取值由用户编辑（密钥仍通过 `secret://` 引用）。
 
 ### 6.7 自动检测的内置 Profile（只读）
 
-Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静态内置（`windows-pwsh`、`git-bash`、`local-bash`、`global`、主题）并存；`local-default` 已删除，不再是内置 Profile 或默认终端 ID。`git-bash` 与 `local-bash` 在 Windows 解析到同一 Git Bash、在 Unix 解析到同一 `bash`，GUI 按平台只展示对应的一项（Windows 展示 `git-bash`、非 Windows 展示 `local-bash`），二者作为当前平台 Shell 检测项保留。
+Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静态内置（`windows-pwsh`、`git-bash`、`local-bash`、`global`、主题）并存；`local-default` 已删除，不再是内置 Profile 或默认终端 ID。`git-bash` 与 `local-bash` 在 Windows 解析到同一 Git Bash、在 Unix 解析到同一 `bash`，GUI 按平台只展示对应的一项（Windows 展示 `git-bash`、非 Windows 展示 `local-bash`），二者作为当前平台 Shell 检测项保留。Windows 上 PowerShell 7 由自动检测 `auto-shell-pwsh`（仅 `pwsh.exe` 实际存在时出现）展示，静态内置 `windows-pwsh` 仍可按 id 解析（默认值/既有配置）但不在 GUI 列表显示，避免与自动检测项重复；启动命令各自独立：`auto-shell-powershell` → `powershell.exe -NoLogo`（Windows PowerShell）、`auto-shell-pwsh` → `pwsh.exe -NoLogo`（PowerShell 7）、`auto-shell-cmd` → `cmd.exe`。
 
 GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供四个合成的只读模板入口（SSH 连接 / Telnet 会话 / 串口连接 / 原始套接字连接；均不是 Core Profile、不写盘、不参与 host 校验）：点击打开「新建配置」弹窗并预选对应模板（Host/设备为空，SSH Port 默认 22、用户名 root，Telnet Port 默认 23、input_mode readline，原始套接字 Port 默认 1234、input_mode local-echo，Telnet 默认 output_newlines crlf），保存/连接由用户补全端点后执行；`+ 新建` 中的模板列表与 `ssh`/`telnet host[:port]` 快速连接保持可用。
 
@@ -679,10 +678,10 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 
 | 来源 | Profile id | 名称 / 关键字段 | 说明 |
 | --- | --- | --- | --- |
-| 本机 Shell | `auto-shell-powershell`、`auto-shell-cmd`（Windows）；`auto-shell-zsh`、`auto-shell-fish`（Unix） | `PowerShell` / `Command Prompt` / `Zsh` / `Fish`；`connection.type: local` + 对应 `shell.preset` | 仅当对应可执行文件存在时生成；不重复生成 Bash（静态内置 `local-bash`/`git-bash` 已覆盖，GUI 按平台只显示其一）；静态内置项保持不变 |
+| 本机 Shell | `auto-shell-powershell`、`auto-shell-pwsh`、`auto-shell-cmd`（Windows）；`auto-shell-zsh`、`auto-shell-fish`（Unix） | `Windows PowerShell` / `PowerShell 7` / `Command Prompt` / `Zsh` / `Fish`；`connection.type: local` + 对应 `shell.preset`（`powershell`/`pwsh`/`cmd`/`zsh`/`fish`） | 仅当对应可执行文件存在时生成（`pwsh.exe` 检查 Program Files\PowerShell\7 与 PATH）；不重复生成 Bash（静态内置 `local-bash`/`git-bash` 已覆盖，GUI 按平台只显示其一）；Windows 静态内置 `windows-pwsh` 不在列表显示（由 `auto-shell-pwsh` 代表）；各 Shell 可执行文件/参数/标题/Profile id 均唯一 |
 | `~/.ssh/config` | `auto-ssh-<slug>`（按别名小写 slug；冲突追加 `-2`…） | 名称固定取 Host 别名（目标 `user@host:port` 由 GUI 作为次级描述显示，不重复）；`connection.type: ssh`、`host`、`port`（仅显式指定时）、`username`、`auth`、`known_hosts.policy: accept-new`、可选 `jump_hosts` | 仅可连接的 `Host` 别名；见下方规则 |
 | WSL | `auto-wsl-<slug>` | `WSL · <distro>`；`connection.type: wsl`、`distro`、`shell.preset: auto` | 仅 Windows；通过 `wsl.exe --list --quiet` 枚举，UTF-16LE 正确解码，空结果回退 `--list --verbose`；过滤 `docker-desktop*` 后端辅助发行版与提示/非法行 |
-| 串口 | `auto-serial-<slug>` | 友好名（如 `USB-SERIAL CH340 (COM3)`）或设备名；`connection.type: serial`、`device`、`baud_rate: 115200`、8N1、`flow_control: none`、`encoding: utf-8`、`line_ending: auto` | Windows 枚举 `COM*`（`HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` + SetupAPI `Ports` 友好名）；Linux 仅 `/dev/ttyUSB*`、`/dev/ttyACM*`（不列 `/dev/ttyS*`）；macOS `/dev/cu.*`；忽略不可读/异常设备 |
+| 串口 | `auto-serial-<slug>` | 友好名（如 `USB-SERIAL CH340 (COM3)`）或设备名；`connection.type: serial`、`device`、`baud_rate: 115200`、8N1、`flow_control: none`、`encoding: utf-8` | Windows 枚举 `COM*`（`HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` + SetupAPI `Ports` 友好名）；Linux 仅 `/dev/ttyUSB*`、`/dev/ttyACM*`（不列 `/dev/ttyS*`）；macOS `/dev/cu.*`；忽略不可读/异常设备 |
 
 `~/.ssh/config` 解析细节（Windows 使用 `%USERPROFILE%\.ssh\config`，Unix 使用 `$HOME/.ssh/config`）：
 
@@ -704,7 +703,7 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 - 串口：`通用`（设备、波特率、流处理输入模式/输入换行符/输出模式/输出换行符）、`高级设置`（数据位、停止位 one/two、校验 none/even/odd/Mark/Space（Windows）、RTS/CTS、XON、XOFF、Xany、慢速发送）、`色彩`、`登录脚本`、`输入`。状态栏「修改波特率」保存后原位重开串口会话；通过配置编辑器修改串口参数后点击状态栏「重新连接」时，GUI 先刷新 Profile 并比较串口传输参数：有变化则关闭旧会话并在同标签重开，未变化则原地重连并保留终端历史。
 - Telnet：`通用`（主机、端口、流处理输入模式/输入换行符/输出模式/输出换行符，默认 local-echo + crlf）、`登录脚本`、`输入`。
 - 本地终端：`通用`（命令行/argv 切换、以管理员身份运行（持久化）、工作目录+系统文件夹选择器、环境变量列表）、`色彩`；WSL：`通用`（发行版、用户名、Shell 预设/程序/参数、工作目录、环境变量）、`色彩`。
-- 流处理中间件与登录脚本由 Core 会话层执行：输入退格映射、local-echo/readline/readline-hex（hex token 解码）、输出 hexdump、CR/LF/CRLF/Strip/Implicit 换行转换、按序登录脚本（Expect/Send 转义、Exact/Regex、Optional、空 Expect 启动发送）。SSH 代理命令/SOCKS5/HTTP CONNECT、X11/Agent 转发与算法偏好由 `rabby-adapter-ssh` 执行。
+- 流处理中间件与登录脚本由 Core 会话层执行：输入退格映射、local-echo/readline/readline-hex（hex token 解码）、输出 hexdump、CR/LF/CRLF/Strip/Implicit 换行转换、按序登录脚本（Expect/Send 转义、Exact/Regex、Optional、空 Expect 启动发送）。换行转换只在中间件执行一次（Serial 默认 `keep`，Telnet 省略时默认 `input_mode: local-echo` + `output_newlines: crlf`）；适配器不做重复换行或 UTF-8 lossy 转换。SSH 代理命令/SOCKS5/HTTP CONNECT、X11/Agent 转发与算法偏好由 `rabby-adapter-ssh` 执行。
 - 仍保留的限制：停止位 1.5 不暴露（底层 `serialport` 仅支持 1/2）；多跳板机在 GUI 仅编辑首个 `jump_hosts` 项；私钥 passphrase 界面暂未单独暴露（`passphrase_secret` 字段可经 YAML 维护）；`reuse_session`/`remember_cwd`/`skip_banner` 当前仅持久化（SSH 会话复用/远端 cwd 上报/横幅过滤尚待配套 Shell 集成）；本地「以管理员身份运行」当前仅持久化（Windows ConPTY 提权辅助进程未实现）；SOCKS5 仅无认证；X11 依赖本机 `DISPLAY`/`XAUTHORITY`。
 
 ## 7. `terminal` 公共配置
@@ -713,12 +712,12 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 | `cwd` | 用户主目录 | 初始工作目录 |
 | `env` | `{}` | 显式环境变量 |
 | `scrollback_lines` | 10000 | 滚动历史行数（1000–100000，缺省继承全局 `terminal.scrollback_lines`；Profile 显式覆盖优先于全局；实际容量按单会话 12 MiB 内存预算封顶；修改后对新打开会话生效，已打开会话保持原容量） |
-| `encoding` | utf-8 | 显示编码 |
-| `local_echo` | false | 主要用于串口/Telnet |
-| `line_ending` | auto | `lf` / `crlf` / `cr` |
+| `encoding` | utf-8 | 显示编码（串口/Telnet 仅校验 `utf-8`，传输字节保持透明） |
 | `cursor_shape` | block | block（方块）/ beam（竖线）/ underline（下划线）；`kind: global` 的 `terminal` 段作为全局默认由 GUI 消费，Profile 自身段仍可覆写 |
 | `cursor_blink` | true | 光标闪烁；`kind: global` 的 `terminal` 段作为全局默认由 GUI 消费，Profile 自身段仍可覆写 |
-| `bracketed_paste` | true | 括号粘贴 |
+| `bracketed_paste` | true | 括号粘贴：仅当终端实际开启 DECSET 2004 时用 `ESC[200~`/`ESC[201~` 包裹粘贴文本；不支持的终端不注入转义序列（`kind: global` 段由 GUI 消费） |
+| `warn_on_multiline_paste` | true | 多行粘贴前确认（归一化后含换行时弹共享确认对话框，显示行数与截断预览；`kind: global` 段由 GUI 消费） |
+| `trim_whitespace_on_paste` | true | 粘贴时修剪空白（无确认时移除首尾空白与单个尾部换行；`kind: global` 段由 GUI 消费） |
 | `mouse_reporting` | auto | auto / always / never |
 | `bell` | visual | visual / audible / none |
 | `copy_on_select` | false | 选择即复制（`kind: global` 的 `terminal` 段由 GUI 消费） |
@@ -726,6 +725,8 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 | `paste_on_middle_click` | false | 中间键点击粘贴；`kind: global` 段由 GUI 消费 |
 | `scroll_on_input` | true | 用户输入时自动滚动到底部；`kind: global` 段由 GUI 消费 |
 | `scroll_on_output` | true | 有新输出时自动滚动到底部；关闭后在查看历史日志时保持当前位置（`kind: global` 段由 GUI 消费） |
+
+控制面快捷键/剪贴板说明：GUI 所有剪贴板粘贴入口（快捷键、右键模式、中键、右键菜单、GPUI 原生 `EntityInputHandler::paste`）统一归一化换行为 `CR`（Windows `CRLF → CR`，所有平台 `LF → CR`，保留裸 `CR`），IME 与底部快速命令栏不走剪贴板确认逻辑；`Ctrl+C` 智能复制/中断、`Ctrl+Insert` 复制、`Shift+Insert` 粘贴均为可配置快捷键动作。
 
 ## 8. `appearance`
 
@@ -817,13 +818,13 @@ Profile 可以覆盖全局外观：
         max_size_mb: 50
   ```
 
-`runtime.logging` 覆盖 `global.logging.sessions` 的开关/格式/时间戳/轮转；默认会话日志关闭，开启前提示可能记录敏感输出。`global.logging.sessions.feature_enabled` 是会话日志功能总开关（默认 `true`）：为 `false` 时不自动录制（覆盖 `enabled`、分组/会话默认与 `runtime.logging`），显式 `session.logging` 开启返回 `logging_disabled`，热更新关闭时停止当前录制，GUI 隐藏会话日志配置内容与状态栏录制入口但保留会话日志子配置。`global.logging.sessions.enabled: true` 是持久化的“默认开启录制”标志：功能开启时新建会话自动开始录制；GUI 右下角状态栏的录制开关可对当前会话实时开始/停止（写入同一安全会话日志目录，权限/秘密永不出现在日志中），不会改变默认标志。`logging.sessions` 还支持 `filename_template`/`timestamp_template`/`scope`/`skip_empty_lines`/`group_dirs` 与轮转字段 `max_duration_hours`/`max_lines`（模板变量、`raw` 语义与分组目录规则见 [08-logging.md](08-logging.md) §2–§4）。
+`runtime.logging` 覆盖 `global.logging.sessions` 的开关/格式/时间戳/轮转；默认会话日志关闭，开启前提示可能记录敏感输出。`global.logging.sessions.feature_enabled` 是会话日志功能总开关（默认 `true`）：为 `false` 时不自动录制（覆盖 `enabled`、分组/会话默认与 `runtime.logging`），显式 `session.logging` 开启返回 `logging_disabled`，热更新关闭时停止当前录制，GUI 隐藏会话日志配置内容与状态栏录制入口但保留会话日志子配置。`global.logging.sessions.enabled: true` 是持久化的“默认开启录制”标志：功能开启时新建会话自动开始录制；GUI 右下角状态栏的录制开关可对当前会话实时开始/停止（写入同一安全会话日志目录，权限/秘密永不出现在日志中），不会改变默认标志。`logging.sessions` 还支持 `filename_template`/`timestamp_template`/`scope`/`skip_empty_lines`/`strip_ansi`/`group_dirs` 与轮转字段 `max_duration_hours`/`max_lines`（模板变量、`raw` 语义与分组目录规则见 [08-logging.md](08-logging.md) §2–§4）。`logging.environment` 已移除，配置中出现按未知字段（`deny_unknown_fields`）拒绝。
 
 `restart_on_profile_change`：`none` / `new-sessions-only` / `restart` / `prompt`。
 
 `runtime.reconnect` **仅适用于有独立传输层的适配器**（SSH、串口、Telnet）的自动传输重连，遵循 `02-architecture.md` §4.1 的区分；本地 PTY 与 WSL 无自动传输重连概念。手动重连（GUI 状态栏/右键菜单“重新连接”、CLI `session reconnect`、MCP `session_reconnect`）对所有连接类型（Local/SSH/WSL/Serial/Telnet）均可使用：保留同一 session id、标签、终端模型与滚动历史，重建连接；失败进入 `Failed` 并可再次重试。
 
-`runtime.restore`：Core 默认使用数据根下的 `<data-root>/state/runtime-state.json`（`--state-dir` / `RABBY_STATE_DIR` 可覆盖；见 docs/09 §4）。`enabled: true` 允许 Core 在 `--restore-sessions` 启动时重新打开该 Profile 的会话；`include_scrollback: true` 额外在优雅退出时把该会话的滚动内容以纯文本持久化（保存在 `runtime-state.json`，不写日志），恢复时回注到新会话终端历史，最大字节数受 `max_scrollback_mb` 约束（0 视为默认 16 MiB，硬上限 16 MiB）；崩溃退出不保存 scrollback。`include_scrollback` 默认 `false`。GUI 重启后通过 `session.history` 恢复本地滚动缓冲显示。
+`runtime.restore`：Core 默认使用数据根下的 `<data-root>/state/runtime-state.json`（`--state-dir` / `RABBY_STATE_DIR` 可覆盖；见 docs/09 §4；当前 schema_version 2）。`enabled: true` 允许 Core 在 `--restore-sessions` 启动时重新打开该 Profile 的会话，并**复用持久化的旧 `session_id`**（旧进程已不存在；使按 ID 持久化的日志录制/别名/UI 状态可延续；若 ID 已存在则跳过并记录失败）。`PersistedSession` 同时保存 `recording`（会话级日志录制开关）与 `alias`（`session.rename` 的显式别名）：恢复时按持久化 `session_id` 恢复别名与录制状态（不按显示名/Profile 名；`recording` 开启经 `session.logging` 重新挂接 sink，关闭则停止默认自动录制）。`include_scrollback: true` 额外在优雅退出时把该会话的滚动内容以纯文本持久化（保存在 `runtime-state.json`，不写日志），恢复时回注到会话终端历史，最大字节数受 `max_scrollback_mb` 约束（0 视为默认 16 MiB，硬上限 16 MiB）；崩溃退出不保存 scrollback。`include_scrollback` 默认 `false`。GUI 重启后通过 `session.history` 恢复本地滚动缓冲显示；底部命令栏显隐由 GUI 以 `workspace.bottom_bar_visible_sessions` 按同一 `session_id` 恢复。
 
 ## 11. `kind: theme`
 
