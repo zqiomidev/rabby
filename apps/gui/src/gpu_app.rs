@@ -1080,12 +1080,7 @@ pub fn run() {
             return;
         }
     }
-    // Thin-client debug log: stderr + independent `rabby-gui.log` (never
-    // shares Core's rolling file); best-effort, degrades to stderr.
-    let logging = rabby_logging::init_process_logging(
-        rabby_logging::ProcessLoggingOptions::new(rabby_logging::PROCESS_LOG_GUI),
-    );
-    crate::i18n::init();
+    let logging = crate::process_log::init_gui();
     let socket = rabby_core_client::resolve_endpoint(None).socket;
     if let Err(err) = crate::core_launch::ensure_core_ready(&socket) {
         tracing::error!(error = %err, "core startup failed");
@@ -1093,8 +1088,7 @@ pub fn run() {
             &t("notices.startup_failed_title"),
             &t_args("notices.startup_failed_body", &[("error", err)]),
         );
-        logging.shutdown(Duration::from_millis(500));
-        std::process::exit(1);
+        logging.exit(1);
     }
     let (handoff_tx, handoff_rx) = crate::shell_integration::new_handoff_channel();
     let listener_started = crate::shell_integration::start_gui_listener(handoff_tx);

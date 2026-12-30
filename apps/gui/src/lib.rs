@@ -15,6 +15,7 @@ pub mod ime_composition;
 pub mod ipc_client;
 pub mod keymap;
 pub mod perf_probe;
+pub mod process_log;
 pub mod profile_parse;
 pub mod profile_templates;
 pub mod quick_commands;

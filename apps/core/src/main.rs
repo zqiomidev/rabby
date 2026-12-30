@@ -144,14 +144,11 @@ enum DataPlaneArg {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
-
     if args.mcp_stdio {
         // Hidden internal stdio MCP adapter: shares the client endpoint
         // resolution (explicit -> discovery -> default) and never acquires the
         // daemon lock or starts Core.
-        let logging = rabby_logging::init_process_logging(
-            rabby_logging::ProcessLoggingOptions::new(rabby_logging::PROCESS_LOG_MCP),
-        );
+        let logging = rabby_logging::init_process_logging(rabby_logging::ProcessLoggingOptions::new(rabby_logging::PROCESS_LOG_MCP));
         let socket = rabby_core_client::resolve_endpoint(args.socket.as_deref()).socket;
         let options = rabby_mcp_server::ServerOptions {
             socket,
@@ -171,12 +168,10 @@ async fn main() -> Result<()> {
                     )
                 });
                 eprintln!("{text}");
-                logging.shutdown(Duration::from_millis(500));
-                std::process::exit(1);
+                logging.exit(1);
             }
         };
     }
-
     let socket_name = resolve_socket_name(args.socket.as_deref());
     // Per-user unique daemon: one exclusive lock for the whole user/data root
     // (not keyed by socket name), plus a discovery file published after bind.

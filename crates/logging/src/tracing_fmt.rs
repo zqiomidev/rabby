@@ -441,6 +441,12 @@ impl ProcessLogging {
             .map(|guard| guard.shutdown(timeout))
             .unwrap_or(true)
     }
+
+    /// Flush pending records (bounded) then terminate the process.
+    pub fn exit(&self, code: i32) -> ! {
+        self.shutdown(Duration::from_millis(500));
+        std::process::exit(code)
+    }
 }
 
 /// Install the global `tracing` subscriber for a thin-client process (CLI /
