@@ -28,7 +28,7 @@ related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-de
 
 ## 3. SFTP v3 客户端能力
 
-`crates/adapter-ssh/src/sftp/` 分 `protocol.rs`（二进制帧编解码、路径安全、权限字符串）、`client.rs`（请求/响应串行化、64 KiB 分块）、`session.rs`（独立 SSH 连接生命周期）：
+`crates/adapter-ssh/src/sftp/` 分 `protocol.rs`（二进制帧编解码、路径安全、权限字符串）、`client.rs`（请求/响应串行化、64 KiB 分块）、`pipeline.rs`（有界 READ 窗口乱序/EOF/错误归并）、`session.rs`（独立 SSH 连接生命周期）：
 
 - `SSH_FXP_INIT/VERSION`（v3）、`OPEN/CLOSE/READ/WRITE`、`OPENDIR/READDIR`、`STAT/LSTAT`、`MKDIR/RMDIR/REMOVE/RENAME`、`REALPATH/READLINK`。
 - 目录条目解析 `name/fullPath/is_dir/is_symlink/size/modified/mode/mode_string`；列表按「目录优先 + 名称」排序；符号链接不递归，防止目录循环。
@@ -57,7 +57,7 @@ related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-de
 ## 5. 传输、并发与冲突
 
 - `SftpManager` 信号量限制同时最多 2 个传输、待处理上限 8 个；每个传输由 `TransferControl` 原子取消标志协作取消，取消后清理临时文件并发出 `Cancelled` 终态。
-- 上传采用远端临时文件 `<target>.rabby-upload` 写满后 `rename` 原子替换；下载/staging 采用本地临时文件 `.rabby-download` / `.rabby-stage` 写满后替换；失败或取消删除半成品。
+- 上传采用远端临时文件 `<target>.rabby-upload` 写满后 `rename` 原子替换；下载/staging 采用本地临时文件 `.rabby-download` / `.rabby-stage` 写满后替换；失败或取消删除半成品。下载与 staging 的读侧使用有界 8 × 64 KiB 的 pipelined `SSH_FXP_READ` 窗口（`SftpClient::read_window` + `pipeline.rs` 按请求顺序归并乱序/EOF/错误响应），保持偏移、进度、取消与原子替换语义不变。
 - `overwrite: false` 且目标已存在时返回 `sftp_conflict`，GUI 弹出共享覆盖确认弹窗，用户确认后以 `overwrite: true` 重试；绝不静默覆盖。
 - 本地路径校验拒绝控制字符与非法 Windows 字符；`safe_local_join` 阻止 `..` 逃逸；递归深度限 32、条目限 20000。完成/失败/取消后 Core 与 GUI 通过终态事件+目录刷新保持一致。
 

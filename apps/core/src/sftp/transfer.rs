@@ -580,6 +580,45 @@ async fn download_dir(
     Ok(())
 }
 
+/// Stream a remote handle into a local file using a bounded READ window.
+/// Preserves chunk order, offset progression, cancellation checks, throttled
+/// progress and EOF semantics while hiding per-chunk SFTP RTT behind
+/// `READ_WINDOW` outstanding requests (≤ 512 KiB in flight by default).
+const READ_WINDOW: usize = 8;
+
+async fn read_handle_to_file(
+    client: &SftpClient,
+    handle: &str,
+    file: &mut tokio::fs::File,
+    progress: &Progress,
+) -> Result<(), SftpRpcError> {
+    use tokio::io::AsyncWriteExt;
+    let mut offset = 0u64;
+    loop {
+        progress.check_cancel()?;
+        let chunks = client
+            .read_window(handle, offset, CHUNK_SIZE, READ_WINDOW)
+            .await
+            .map_err(map_adapter)?;
+        let mut eof = false;
+        for chunk in chunks {
+            if chunk.is_empty() {
+                eof = true;
+                break;
+            }
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| SftpRpcError::new("sftp_io_error", format!("write failed: {e}")))?;
+            offset += chunk.len() as u64;
+            progress.advance(chunk.len() as u64);
+        }
+        if eof {
+            break;
+        }
+    }
+    Ok(())
+}
+
 async fn download_file(
     client: &SftpClient,
     remote: &str,
@@ -606,27 +645,7 @@ async fn download_file(
     let mut file = tokio::fs::File::create(&temp)
         .await
         .map_err(|e| SftpRpcError::new("sftp_io_error", format!("cannot create local file: {e}")))?;
-    let mut offset = 0u64;
-    let result: Result<(), SftpRpcError> = async {
-        loop {
-            progress.check_cancel()?;
-            let chunk = client
-                .read(&handle, offset, CHUNK_SIZE)
-                .await
-                .map_err(map_adapter)?;
-            if chunk.is_empty() {
-                break;
-            }
-            use tokio::io::AsyncWriteExt;
-            file.write_all(&chunk)
-                .await
-                .map_err(|e| SftpRpcError::new("sftp_io_error", format!("write failed: {e}")))?;
-            offset += chunk.len() as u64;
-            progress.advance(chunk.len() as u64);
-        }
-        Ok(())
-    }
-    .await;
+    let result = read_handle_to_file(client, &handle, &mut file, progress).await;
     let close_result = client.close(&handle).await.map_err(map_adapter);
     drop(file);
     if let Err(e) = result {
@@ -724,27 +743,7 @@ async fn stage_file(
     let mut file = tokio::fs::File::create(&temp)
         .await
         .map_err(|e| SftpRpcError::new("sftp_io_error", format!("cannot stage file: {e}")))?;
-    let mut offset = 0u64;
-    let result: Result<(), SftpRpcError> = async {
-        loop {
-            progress.check_cancel()?;
-            let chunk = client
-                .read(&handle, offset, CHUNK_SIZE)
-                .await
-                .map_err(map_adapter)?;
-            if chunk.is_empty() {
-                break;
-            }
-            use tokio::io::AsyncWriteExt;
-            file.write_all(&chunk)
-                .await
-                .map_err(|e| SftpRpcError::new("sftp_io_error", format!("write failed: {e}")))?;
-            offset += chunk.len() as u64;
-            progress.advance(chunk.len() as u64);
-        }
-        Ok(())
-    }
-    .await;
+    let result = read_handle_to_file(client, &handle, &mut file, progress).await;
     let close_result = client.close(&handle).await.map_err(map_adapter);
     drop(file);
     if let Err(e) = result {
