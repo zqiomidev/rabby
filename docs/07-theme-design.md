@@ -29,7 +29,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `bg.terminal` | 终端默认背景 |
 | `bg.selection` | 文本选区 |
 | `bg.hover` | 列表 hover |
-| `bg.active` | 当前项/激活标签背景（顶部标签选中态与 `text.primary` 文本、`accent.primary` 下划线组合，保证所有主题下对比度） |
+| `bg.active` | 当前项/激活标签背景（顶部标签选中态与 `text.primary` 文本组合，仅用颜色令牌区分选中态并保证所有主题下对比度） |
 
 ### 2.2 文本
 
@@ -54,7 +54,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 
 | Token | 用途 |
 | --- | --- |
-| `accent.primary` | 主操作、选中态（含顶部激活标签底部指示条） |
+| `accent.primary` | 主操作、选中态（页面 Tab 下划线、主按钮等） |
 | `accent.secondary` | 次强调 |
 | `status.success` | 成功、已连接 |
 | `status.warning` | 警告、重连中 |

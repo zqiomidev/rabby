@@ -126,7 +126,7 @@ topbar:
   rename_tab: "重命名标签"
   rename_tab_alias: "显示名称"
   rename_tab_placeholder: "输入显示名称（留空恢复自动命名）"
-  rename_tab_hint: "留空则恢复自动命名（终端标题或配置名称）；标签定位仍使用会话 ID"
+  rename_tab_hint: "留空则恢复自动命名（配置名称）；标签定位仍使用会话 ID"
   rename_tab_invalid: "名称不能超过 128 个字符，且不能包含控制字符"
   rename_tab_offline: "无法重命名：后台服务未连接"
   rename_tab_failed: "重命名失败：%{message}"

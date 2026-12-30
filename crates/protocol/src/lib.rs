@@ -293,8 +293,8 @@ pub struct SessionInfo {
     /// True when this session currently has a live session-log recorder.
     #[serde(default)]
     pub recording: bool,
-    /// Resolved display name: explicit alias > OSC dynamic title (unless the
-    /// Profile sets `disable_dynamic_title`) > Profile name > Profile id.
+    /// Resolved display name: explicit alias > Profile name > Profile id.
+    /// OSC titles are observation-only events and never override it.
     /// Display names may repeat; addressing always uses `id`.
     #[serde(default)]
     pub display_name: String,
@@ -1449,8 +1449,8 @@ pub enum Event {
     ProfileChanged { id: String, revision: u64 },
     ProfileDiagnostics { id: String, diagnostics: Vec<Diagnostic> },
     SessionCreated(SessionInfo),
-    /// The resolved display name changed (explicit rename, OSC title change,
-    /// Profile rename). Addressing still uses `session_id`.
+    /// The resolved display name changed (explicit `session.rename` or
+    /// Profile rename refresh). Addressing still uses `session_id`.
     SessionRenamed {
         session_id: String,
         display_name: String,

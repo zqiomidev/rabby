@@ -368,7 +368,20 @@ async fn session_ids_are_globally_unique_and_restore_reuses_explicit_id() {
 }
 
 #[tokio::test]
-async fn display_name_resolution_alias_title_profile_and_refresh() {
+async fn display_name_resolution_alias_profile_and_refresh() {
+    assert_eq!(
+        resolve_session_display_name(Some(" deploy "), Some("Dev Server"), "dev-ssh"),
+        "deploy"
+    );
+    assert_eq!(
+        resolve_session_display_name(None, Some("Dev Server"), "dev-ssh"),
+        "Dev Server"
+    );
+    assert_eq!(
+        resolve_session_display_name(None, Some("  "), "dev-ssh"),
+        "dev-ssh"
+    );
+
     let sup = SessionSupervisor::new();
     let mut events = sup.subscribe_events();
     let info = sup
@@ -390,7 +403,7 @@ async fn display_name_resolution_alias_title_profile_and_refresh() {
     assert_eq!(info.display_name, "Dev Server");
     let id = info.id.clone();
 
-    // Alias wins over OSC title.
+    // Explicit alias wins over the Profile name.
     let renamed = sup.rename(&id, Some("  deploy  ")).unwrap();
     assert_eq!(renamed.display_name, "deploy");
     assert_eq!(renamed.alias.as_deref(), Some("deploy"));
@@ -403,29 +416,26 @@ async fn display_name_resolution_alias_title_profile_and_refresh() {
         }
     }
     assert!(saw_renamed, "rename must emit SupervisorEvent::Renamed");
-    assert!(sup.set_dynamic_title(&id, Some("vim main.rs")).is_none());
     assert_eq!(sup.get_info(&id).unwrap().display_name, "deploy");
 
-    // Clearing the alias falls back to OSC title.
+    // Clearing the alias falls back to the Profile name.
     let cleared = sup.rename(&id, None).unwrap();
     assert_eq!(cleared.alias, None);
-    assert_eq!(cleared.display_name, "vim main.rs");
+    assert_eq!(cleared.display_name, "Dev Server");
 
     // Profile rename updates automatic names (no alias) but not aliases.
-    let titled = sup.set_dynamic_title(&id, None).unwrap();
-    assert_eq!(titled.display_name, "Dev Server");
-    let changed = sup.refresh_profile_naming("dev-ssh", Some("Renamed Server"), false);
+    let changed = sup.refresh_profile_naming("dev-ssh", Some("Renamed Server"));
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0].display_name, "Renamed Server");
     assert_eq!(sup.get_info(&id).unwrap().display_name, "Renamed Server");
 
     sup.rename(&id, Some("custom")).unwrap();
-    let changed = sup.refresh_profile_naming("dev-ssh", Some("Another Name"), false);
+    let changed = sup.refresh_profile_naming("dev-ssh", Some("Another Name"));
     assert!(changed.is_empty());
     assert_eq!(sup.get_info(&id).unwrap().display_name, "custom");
 
-    // disable_dynamic_title ignores OSC titles.
-    let fixed = sup
+    // Missing profile name falls back to the Profile id.
+    let fallback = sup
         .create_session(
             "fixed",
             ConnectionType::Ssh,
@@ -434,21 +444,16 @@ async fn display_name_resolution_alias_title_profile_and_refresh() {
             24,
             None,
             None,
-            SessionCreateOptions {
-                profile_name: Some("Pinned Profile".into()),
-                disable_dynamic_title: true,
-                ..Default::default()
-            },
+            SessionCreateOptions::default(),
             || Ok(Box::new(MockIo::new(vec![]))),
         )
         .unwrap();
-    assert!(sup.set_dynamic_title(&fixed.id, Some("ignored")).is_none());
-    assert_eq!(sup.get_info(&fixed.id).unwrap().display_name, "Pinned Profile");
+    assert_eq!(fallback.display_name, "fixed");
 
     // Duplicate display names are allowed; ids stay unique.
     sup.rename(&id, Some("Pinned Profile")).unwrap();
     assert_eq!(sup.get_info(&id).unwrap().display_name, "Pinned Profile");
-    assert_ne!(id, fixed.id);
+    assert_ne!(id, fallback.id);
 }
 
 #[tokio::test]

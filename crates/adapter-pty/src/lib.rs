@@ -262,9 +262,13 @@ pub fn build_env() -> BTreeMap<String, String> {
 }
 
 /// Resolve `~`, relative and absolute working directories; error if missing.
+/// An omitted cwd defaults to the user home directory (`HOME`, then
+/// `USERPROFILE`), never the Core/GUI process startup directory.
 pub fn resolve_cwd(cwd: Option<&str>) -> Result<PathBuf, AdapterError> {
     let path = match cwd {
-        None => std_env::current_dir().unwrap_or_else(|_| home_dir().unwrap_or_else(|| PathBuf::from("."))),
+        None => home_dir()
+            .or_else(|| std_env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from(".")),
         Some("~") => home_dir().unwrap_or_else(|| PathBuf::from(".")),
         Some(s) if s.starts_with("~/") || s.starts_with("~\\") => {
             let rest = &s[2..];
@@ -282,7 +286,8 @@ pub fn resolve_cwd(cwd: Option<&str>) -> Result<PathBuf, AdapterError> {
 
 fn home_dir() -> Option<PathBuf> {
     std_env::var_os("HOME")
-        .or_else(|| std_env::var_os("USERPROFILE"))
+        .filter(|value| !value.is_empty())
+        .or_else(|| std_env::var_os("USERPROFILE").filter(|value| !value.is_empty()))
         .map(PathBuf::from)
 }
 
@@ -562,12 +567,15 @@ mod tests {
     }
 
     #[test]
-    fn cwd_resolution() {
-        let cwd = resolve_cwd(None).unwrap();
-        assert!(cwd.is_dir());
-        let home = home_dir().unwrap();
+    fn cwd_resolution_defaults_to_home_and_preserves_explicit_paths() {
+        let home = home_dir().expect("HOME/USERPROFILE must be set for cwd tests");
+        assert_eq!(resolve_cwd(None).unwrap(), home);
         assert_eq!(resolve_cwd(Some("~")).unwrap(), home);
         assert_eq!(resolve_cwd(Some("~/")).unwrap(), home);
+        assert!(matches!(
+            resolve_cwd(Some("~/definitely-missing-rabby-cwd-test")),
+            Err(AdapterError::InvalidCwd(_))
+        ));
         assert!(matches!(
             resolve_cwd(Some("/definitely/does/not/exist/pt-test")),
             Err(AdapterError::InvalidCwd(_))
@@ -613,6 +621,13 @@ terminal:
         assert_eq!(spec.cwd, home_dir().unwrap());
         assert_eq!(spec.env.get("PT_TEST_VAR").map(String::as_str), Some("yes"));
         assert!(spec.args.contains(&"-NoProfile".to_string()));
+
+        // Profile without an explicit cwd also defaults to the user home.
+        let no_cwd = yaml.replace("  cwd: \"~\"\n", "");
+        let parsed = rabby_profile::parse::parse(&no_cwd, rabby_profile::Format::Yaml, "local-no-cwd.yaml").unwrap();
+        let no_cwd_profile = rabby_profile::from_value(parsed.value).unwrap();
+        let spec = PtySpawnSpec::from_profile(&no_cwd_profile, 80, 24).unwrap();
+        assert_eq!(spec.cwd, home_dir().unwrap());
 
         // Folder-launch override wins over the profile's configured cwd.
         let override_dir = std::env::temp_dir().join(format!(

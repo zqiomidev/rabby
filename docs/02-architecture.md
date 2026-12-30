@@ -452,12 +452,12 @@ GUI **不持有**：
 | `profile.changed` | Profile 新增、修改、删除、revision 变化 |
 | `profile.diagnostics` | 校验结果 |
 | `session.created` | 会话创建（`SessionInfo` 含 `display_name`/`alias`） |
-| `session.renamed` | 会话解析显示名变化（显式改名、OSC 标题变化或 Profile 改名/`disable_dynamic_title` 变化；`session_id` 定位不变） |
+| `session.renamed` | 会话显示名变化（显式 `session.rename` 或 Profile 改名刷新默认名；`session_id` 定位不变） |
 | `session.stateChanged` | 状态机迁移 |
 | `terminal.delta` | 终端网格增量 |
 | `terminal.deltaShm` | 共享内存数据面通知（载荷由 `dataPlane.attach` 返回的 segment 读取；未启用时走 `terminal.delta`） |
 | `terminal.resync` | delta 队列溢出/重同步请求（客户端取新 snapshot；数据面会话转为 `data_plane_error(reason=resync)`） |
-| `terminal.titleChanged` | OSC 标题变化 |
+| `terminal.titleChanged` | OSC 标题变化（仅观察事件，不覆盖标签/会话显示名） |
 | `terminal.bell` | 铃声 |
 | `hookEvent` | 观察型 Hook 信封（`HookEvent`：`id/seq/name/version/emitted_at_ms/plugin_id/session_id/profile_id/data`；含 `hook.dropped`、`terminal.output`） |
 | `syncStatus` | 配置同步状态变化（阶段、计数、冲突、错误与 `password_configured` 布尔值；绝不含秘密） |
@@ -527,7 +527,7 @@ GUI **不持有**：
 ### 5.7 会话身份、显示名与分组
 
 - **不可变 `session_id`**：所有 RPC/CLI/MCP/SDK 定位都用 `session_id`（用户不编辑）。新会话 ID 为 `s-<启动命名空间>-<进程内递增计数>`（启动命名空间来自 Core 进程启动时间 + PID，跨 Core 重启不复用、同一进程内也不碰撞）；`runtime.restore` 恢复的会话复用持久化的旧 `session_id`（旧进程已不存在，且按 ID 持久化的状态/引用可延续；已存在时跳过恢复）。
-- **显示名 `display_name`**：允许重复；统一解析优先级为 **显式别名 `alias` > OSC 动态标题（Profile `disable_dynamic_title: true` 时忽略）> Profile `name` > Profile `id`**。`SessionInfo` 携带解析后的 `display_name` 与显式 `alias`（`None` 表示自动）；OSC 标题经 Terminal Actor 采集并交给 Supervisor 统一解析；Profile 改名/`disable_dynamic_title` 变化时刷新该 Profile 下未设别名会话的默认名（动态标题仍优先）。显式改名经 `session.rename`，清除别名后回退自动命名。GUI 标签/状态栏/重命名弹窗（双击标签或 F2，复用共享 `Dialog`；空输入清除别名）与 CLI/MCP 输出均消费同一 `display_name`，tooltip 可显示短 ID；CLI/MCP 输出包含 `display_name`/`alias`，定位仍只用 `session_id`。
+- **显示名 `display_name`**：允许重复；统一解析优先级为 **显式别名 `alias` > Profile `name` > Profile `id`**。`SessionInfo` 携带解析后的 `display_name` 与显式 `alias`（`None` 表示自动）；OSC 标题仅经 Terminal Actor/Core 作为 `terminal.titleChanged` 观察事件发出，不覆盖 `display_name`/标签名（cmd.exe/powershell.exe 控制台路径不会替换 Profile 名称）。Profile 改名时刷新该 Profile 下未设别名会话的默认名并广播 `session.renamed`。显式改名经 `session.rename`，清除别名后回退 Profile 名。GUI 标签/重命名弹窗（双击标签或 F2，复用共享 `Dialog`；空输入清除别名）与 CLI/MCP 输出均消费同一 `display_name`；标签 tooltip 保持 `{name} · {type}`（状态栏身份块仅显示状态点 + 状态文案）；CLI/MCP 输出包含 `display_name`/`alias`，定位仍只用 `session_id`。
 - **分组**：第一阶段复用 Profile 分组（`Profile.group` + `global.profiles.groups`），不新增会话级分组覆盖；`Profile.group` 必须引用存在的普通分组（`group_unknown`），禁止虚拟组 `__builtin__`/`__sshconfig__`（`group_virtual`）；分组 id/name/parent 校验见 docs/03 §5；Profile id 采用统一字符规则且不可变。
 - **会话级状态持久化（ISSUE-003）**：每会话日志录制状态由 Core 持久化在 `runtime-state.json` 的 `PersistedSession.recording` 并随恢复重新应用；底部命令栏显隐为 GUI 状态，按不可变 `session_id` 持久化在 `global.yaml` 的 `workspace.bottom_bar_visible_sessions`，恢复标签后按同一 ID 还原。两项均不按显示名/Profile 名作键，同名会话互不串扰。
 

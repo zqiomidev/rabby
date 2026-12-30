@@ -24,7 +24,7 @@ tags: [process, ledger, improvement]
 - 2026-12-30：完成 AGENTS.md §3 收敛与 UI 规范/Skill 真相源分层（AGENTS 仅保留红线摘要与入口，UI 细则归并 docs/12 与 UI Skill 执行清单；同步修复 Skill/文档冲突），见 §4 与 OPT-015。
 - 本轮 P0/P1（已处理，见 §4）：AGENTS/docs 文档冲突收敛、优化账本与自我提升 Skill、测试/构建并发规范与脚本、GUI e2e 脚本向 UIA/新 UI 适配、locale 死 key 清理。
 - 兼容清理阶段 1–3 已完成并线性整合（见 §4 与 OPT-014）；`docs/PROGRESS.md`、`CHANGELOG.md`、`AGENTS.md` 已同步本轮无注释模板与 `local-default` 删除语义。
-- 待处理：P2 12 项 + P3 6 项（见 §2/§3；2026-12-29 新增 OPT-016 自动更新真机验证缺口、OPT-018 配置同步管理面、OPT-019 cargo-parallel 陈旧锁；2026-12-30 新增 OPT-020 外观终端预览字重面能力提示缺失、OPT-021 SFTP 无子系统快速失败与映射证据；OPT-017 优雅退出 RPC 去重已随合并完成），其中 OPT-003 部分已由 WT1 `refactor/ui-module-split` 与 2026-12-28 共享控件整合覆盖；2026-12-28 已落地方案 B/下拉交互/统一路径控件/高亮与快速命令布局/缓存行数/虚拟会话组/常规页增强/Windows 打包（见 §4）；2026-12-29 已合并 9 个功能/修复分支并统一 CLI/MCP/优雅退出/SFTP/设置/主题契约（见 §4），其余条目保持待处理。
+- 待处理：P2 12 项 + P3 7 项（见 §2/§3；2026-12-29 新增 OPT-016 自动更新真机验证缺口、OPT-018 配置同步管理面、OPT-019 cargo-parallel 陈旧锁；2026-12-30 新增 OPT-020 外观终端预览字重面能力提示缺失、OPT-021 SFTP 无子系统快速失败与映射证据、OPT-022 `disable_dynamic_title` 字段/开关去留；OPT-017 优雅退出 RPC 去重已随合并完成），其中 OPT-003 部分已由 WT1 `refactor/ui-module-split` 与 2026-12-28 共享控件整合覆盖；2026-12-28 已落地方案 B/下拉交互/统一路径控件/高亮与快速命令布局/缓存行数/虚拟会话组/常规页增强/Windows 打包（见 §4）；2026-12-29 已合并 9 个功能/修复分支并统一 CLI/MCP/优雅退出/SFTP/设置/主题契约（见 §4），其余条目保持待处理。
 
 ## 2. 待处理优化项（P2-P3）
 
@@ -51,6 +51,7 @@ tags: [process, ledger, improvement]
 | OPT-019 | P2 | 流程协作/构建 | WT2 串口/终端修复任务 | `scripts/dev/cargo-parallel.sh` 的锁目录在 owner 进程异常退出后残留（本轮 wt-5 owner pid=187 已无进程，wt-2/wt-4 等待 10+ 分钟），只能人工删除或等 1800s 超时 | 在等锁循环中校验 owner pid 存活/锁 mtime，安全回收陈旧锁并记录日志；保留活跃构建互斥，补脚本自测/文档 | open |
 | OPT-020 | P2 | 架构/字体渲染 | 外观→终端预览任务 | 预览按字体要求的字重（如 400/700）渲染，但 GPUI 当前 API 未暴露字体实际提供的字重面；单字重字体（如仅 Regular 的 Cascadia 变体）下正常/粗体粗细细微调整可能映射到同一字面，界面无法提示“该字体未提供对应字重面”（当前仅在 docs/12 说明） | 评估通过字体系统/fontdb 查询可用字重面并在预览摘要/提示中显示能力限制（不伪造字重）；补充纯逻辑或 GPUI 测试 | open |
 | OPT-021 | P2 | 测试验证/SSH 适配 | 残余优化 C14（`feat/residual-optimizations`） | WSL 真实无 `Subsystem sftp` sshd 复现：OpenSSH 服务端立即回复 `subsystem request failed`（sshd 日志 `subsystem request for sftp ... failed, subsystem not found`），但 `russh 0.67.1` 的 `Channel::request_subsystem` 仅发送请求不等待确认，`SftpSession::connect` 随后等待 `SSH_FXP_VERSION` 挂起至 `connect_timeout_seconds`（实测 8s），当前返回 `ssh_connect_failed` 与超时消息而非 `sftp_unsupported`；`scripts/runtime/run-sftp-unsupported-e2e.sh` 可复现 | adapter-ssh 快速检测 subsystem 拒绝/短超时并映射稳定 `sftp_unsupported` 与友好消息；合并后默认运行 `scripts/runtime/run-sftp-unsupported-e2e.sh` 断言（docs/15 §8），保持无秘密泄漏与 SSH 会话存活 | open |
+| OPT-022 | P3 | 文档/UI 控件 | WT2 `fix/ui-status-local-cwd` | 显示名已恢复「显式别名 > Profile 名 > Profile id」且 OSC 标题仅作 `terminal.titleChanged` 观察事件后，Profile `disable_dynamic_title` 字段与编辑弹窗开关（`ui-modal-disable-dynamic` / `connections_ui.modal.disable_dynamic_title*`）失去可见效果（校验依赖 `crates/profile/src/model.rs`、`apps/gui/src/gpu_app/connections/editor.rs`） | 拍板删除该字段与开关（同步 profile schema/校验/GUI 测试/文档/模板）或赋予其真实语义（如抑制 `terminal.titleChanged` 事件）；本轮仅做回归修复未改动该字段 | needs-decision |
 
 ## 3. 需产品/架构拍板清单
 
@@ -61,6 +62,7 @@ tags: [process, ledger, improvement]
 - OPT-018 配置同步的 CLI / SDK 管理面是否扩展
 - OPT-004 中的：状态栏/chip 命中区例外、空态图标档位、badge 12px 例外、暗色卡片边框 token
 - OPT-006 中：`SettingsField::FontFallback` 备用字体字段去留
+- OPT-022 `disable_dynamic_title` 字段与编辑弹窗开关删除或赋予真实语义
 
 ## 4. 已完成记录（本轮 P0/P1 与之前）
 
@@ -104,6 +106,7 @@ tags: [process, ledger, improvement]
 | 2026-12-30 | 日志/i18n/UI 控件缺陷与运维日志命名（logging-i18n-settings） | 默认运维日志改 `rabby.log`（Core/日志默认与 e2e 临时日志同步）；locale Core 术语/键改「后台服务」/`daemon_*` 且 `grep -in core apps/gui/locales` 无结果，`status_bar`/`term_menu` 硬编码中文改 locale；新增 `logging.sessions.strip_ansi`（纯函数跨块状态机 + GUI/Profile 校验/测试/文档）并移除无效 `logging.environment`、修正 docs/03 `logging.app.rotation` 漂移；新增 `logging.highlight_default_name` 及默认组重命名（复用组对话框、不提供删除）；修复下拉/菜单/状态段行高裁剪 descender、顶栏激活标签语义令牌对比度（含主题对比度测试）、统一 `OpenFolderField` 打开/选择/导入图标与日志目录打开+选择、主题导入精确文件筛选（Windows `GetOpenFileNameW` filter）；同步 docs/03/07/08/09/12 与测试；未跑真机 e2e/daemon（遵守无头验证约束） |
 | 2026-12-30 | 渲染/高亮/刷新/内存性能优化（PERF-03/04/05/06/08/12，分支 `perf/render-highlight-memory`） | 移除 `DrawSpan.glyph_keys` 死字段，`Frame.lines`/`DrawLine.spans` 改 Rc 共享并仅重建脏行；高亮规则按 `(profile_id, group)` 缓存、高亮行按行版本/内容+epoch 缓存且 shaped 命中先于高亮；光标闪烁/统计轮询/合并 delta/IPC 事件按可见变化门控 notify；GUI scrollback 增加 12 MiB 估算字节预算对齐 Core、`fit_history_frame` 改增量计长、历史替换前释放旧缓冲；预览复用 `(TerminalFontSpec, scale)` 字体度量缓存；`StyleTable` 改稀疏存储并加 16K 上限保护已引用 id、`FrameCoalescer.pending` 加条数/字节硬上限保留最新后缀与丢弃计数。验证：terminal-render 43 passed、core `fit_history_frame` 2 passed、GUI lib 311 passed/1 ignored、新增/更新源码守护通过、guard/docs/i18n --check 通过 |
 | 2026-12-30 | 热路径吞吐与观测优化（槽位 6 `perf/throughput-triggers-observability`） | 触发器 `on_output` 编译期缓存小写 needle、每候选行一次 `strip_ansi`（`Cow` 无转义零拷贝）；中间件 `RegexSet` 批量登录脚本匹配与 `MatchWindow` 零拷贝、readline 64 KiB 有界；日志 `decode_chunk` 快速路径与 JSONL 手写转义；SFTP 有界 8×64 KiB READ 窗口流水线（`sftp/pipeline.rs` 乱序/EOF/错误归并）；WebDAV 有界并发批量读（4 并发、顺序与首个错误确定性）+ manifest hex 查表；滚动检测增量行签名哈希缓存（`terminal-render/src/scroll.rs`）、搜索行缓冲复用、CJK cluster 形状缓存；`system.metrics` 新增编码/解码滚动分位、队列深度/峰值与 SHM 回退原因分解；新增 `scripts/perf/run-hotpath-regression.sh` 无头回归并更新 README 漂移说明；同步 docs/02/13；仅做定向单测与 `rabby-docs/i18n/guard --check`，未跑真机 GUI/e2e |
+| 2026-12-30 | 顶底栏回归修复与本地默认工作目录（WT2 `fix/ui-status-local-cwd`） | 恢复显示名解析为「显式别名 > Profile 名 > Profile id」，OSC 标题仅保留 `terminal.titleChanged` 观察事件、不覆盖显示名/标签名；顶栏选中标签恢复纯颜色令牌（`bg.active` + `text.primary`，移除 SEMIBOLD 与底部指示条）、标签 tooltip 恢复 `{name} · {type}`；状态栏身份块只保留状态点 + 状态文案，本地终端不渲染 `status-target`、串口仅显示波特率、SSH/Telnet 显示 `host:port`、WSL 显示发行版；`adapter-pty` 未配置 cwd 默认用户主目录（`HOME` 优先 / `USERPROFILE` 回退）并保留显式 cwd/`--open-dir` 覆盖/`~` 语义；同步 docs/02/03/05/07/10/12 与中英文 locale；见 OPT-022；定向单测与 GUI 源码守护通过（未跑 E2E/真机 GUI） |
 
 ## 5. 新增条目模板
 

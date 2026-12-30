@@ -154,7 +154,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 | `icon_color` | string | 否 | 可选徽标颜色 `#RRGGBB` / `#RRGGBBAA`，覆盖主题 `icons` 调色板与内置默认色 |
 | `color` | string | 否 | 可选 Profile/标签颜色 `#RRGGBB` / `#RRGGBBAA`（与 `icon_color` 独立） |
 | `group` | string | 否 | 所属用户分组 id（对应 `global.yaml` 的 `profiles.groups.<id>`；仅 `kind: terminal` 生效，未分组可省略）；必须引用已定义的普通分组，不能为空/未知/虚拟组（`profile.semantic.group_unknown` / `group_virtual`） |
-| `disable_dynamic_title` | bool | 否 | 默认 false；为 true 时忽略终端 OSC 标题更新，标签名保持 Profile 名称 |
+| `disable_dynamic_title` | bool | 否 | 默认 false；OSC 标题仅作 `terminal.titleChanged` 观察事件，不覆盖显示名（显示名始终按显式别名 > Profile 名称 > Profile id 解析） |
 | `behavior_on_session_end` | enum | 否 | 会话结束行为：`auto`（默认）/ `keep` / `reconnect` / `close` |
 | `clear_service_messages_on_connect` | bool | 否 | 默认 false；为 true 时首次连接成功后清空本地终端显示（SSH/Serial/Telnet 可配置） |
 | `profiles` | map | 否 | 仅 `kind: global` 允许（见 §5）；其他 kind 出现时报 `profile.semantic.profiles_kind` |
@@ -489,6 +489,8 @@ PowerShell、pwsh、Git Bash 是 Shell 模板，不是独立连接类型：
       program: /usr/bin/fish
       args: ["--interactive"]
   ```
+
+未配置 `connection.cwd` / `terminal.cwd` 时，本地 PTY 默认使用用户主目录（`HOME` 优先、`USERPROFILE` 回退），不继承 Core/GUI 进程启动目录；Shell 集成目录启动覆盖（`--open-dir`）优先于显式 `cwd`，`~` / `~/...` 语义保持不变，目录不存在时报错。
 
 ### 6.2 WSL
 

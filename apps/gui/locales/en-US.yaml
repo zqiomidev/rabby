@@ -126,7 +126,7 @@ topbar:
   rename_tab: "Rename tab"
   rename_tab_alias: "Display name"
   rename_tab_placeholder: "Display name (empty restores automatic naming)"
-  rename_tab_hint: "Leave empty to restore automatic naming (terminal title or config name); addressing still uses the session ID"
+  rename_tab_hint: "Leave empty to restore automatic naming (config name); addressing still uses the session ID"
   rename_tab_invalid: "Name must be at most 128 characters without control characters"
   rename_tab_offline: "Cannot rename: background service is not connected"
   rename_tab_failed: "Rename failed: %{message}"

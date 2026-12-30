@@ -834,8 +834,8 @@ impl GuiApp {
                 display_name,
                 alias,
             } => {
-                // Core resolves alias > OSC title > Profile name > Profile id;
-                // both the tab and the status bar consume this same value.
+                // Core resolves alias > Profile name > Profile id (OSC titles
+                // are observation-only); tabs and dialogs consume this value.
                 if let Some(session) = self.sessions.get_mut(&session_id) {
                     session.info.display_name = display_name.clone();
                     session.info.alias = alias.clone();
@@ -934,9 +934,9 @@ impl GuiApp {
                 self.request_snapshot(&session_id);
             }
             Event::TerminalTitleChanged { session_id: _, title: _ } => {
-                // Raw OSC titles are resolved by Core (alias precedence and
-                // `disable_dynamic_title`); naming updates arrive via
-                // `SessionRenamed` so tabs and status bar always agree.
+                // Raw OSC titles are observation-only: display names resolve
+                // alias > Profile name > Profile id and never follow console
+                // titles (e.g. cmd.exe/powershell.exe paths).
             }
             Event::TerminalBell { .. } => {}
             // Converted to TerminalDelta by the IPC worker after reading the

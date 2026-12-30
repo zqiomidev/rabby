@@ -61,7 +61,7 @@ pub struct SessionOpenResult {
     pub state: SessionState,
     pub connection_type: ConnectionType,
     pub profile_revision: u64,
-    /// Resolved display name (alias > OSC title > Profile name > Profile id).
+    /// Resolved display name (alias > Profile name > Profile id).
     #[serde(default)]
     pub display_name: String,
     /// Explicit per-session alias (None = automatic display name).

@@ -883,8 +883,8 @@ impl CoreState {
                         });
                     }
                     state.reload_triggers_on_profile(&change.id);
-                    // Profile rename / disable_dynamic_title edits refresh the
-                    // default display name of open sessions (aliases win).
+                    // Profile renames refresh the default display name of open
+                    // sessions (explicit aliases win).
                     state.refresh_session_naming(&change.id);
                     state.schedule_auto_sync();
                 }
@@ -924,9 +924,9 @@ impl CoreState {
         });
     }
 
-    /// Forward OSC title updates from the session actor into the unified
-    /// display-name pipeline (`Supervisor::set_dynamic_title` resolves
-    /// alias > title > Profile name > Profile id and emits `SessionRenamed`).
+    /// Forward OSC title updates from the session actor as observation-only
+    /// `terminalTitleChanged` events. Display names resolve explicit alias >
+    /// Profile name > Profile id; OSC titles never rename tabs/sessions.
     fn forward_session_titles(self: &Arc<Self>, session_id: &str) {
         let Some(mut rx) = self.supervisor.subscribe_title(session_id) else {
             return;
@@ -946,7 +946,6 @@ impl CoreState {
                             session_id: sid.clone(),
                             title: current.clone().unwrap_or_default(),
                         });
-                        let _ = core.supervisor.set_dynamic_title(&sid, current.as_deref());
                     }
                 }
                 if rx.changed().await.is_err() {
@@ -962,23 +961,18 @@ impl CoreState {
         if profile_id == "global" {
             return;
         }
-        let (profile_name, disable_dynamic_title) = match self.store.resolve(profile_id) {
-            Ok(resolved) => (
-                resolved
-                    .profile
-                    .name
-                    .clone()
-                    .filter(|name| !name.trim().is_empty())
-                    .or_else(|| Some(resolved.profile.id.clone())),
-                resolved.profile.disable_dynamic_title,
-            ),
-            Err(_) => (Some(profile_id.to_string()), false),
+        let profile_name = match self.store.resolve(profile_id) {
+            Ok(resolved) => resolved
+                .profile
+                .name
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .or_else(|| Some(resolved.profile.id.clone())),
+            Err(_) => Some(profile_id.to_string()),
         };
-        let _ = self.supervisor.refresh_profile_naming(
-            profile_id,
-            profile_name.as_deref(),
-            disable_dynamic_title,
-        );
+        let _ = self
+            .supervisor
+            .refresh_profile_naming(profile_id, profile_name.as_deref());
     }
 
     fn forward_session_deltas(self: &Arc<Self>, session_id: &str) {
@@ -1876,7 +1870,6 @@ impl CoreState {
             explicit_id: options.explicit_id.clone(),
             alias: options.alias.clone(),
             profile_name,
-            disable_dynamic_title: profile.disable_dynamic_title,
             middleware,
             history_lines,
         }

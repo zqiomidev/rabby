@@ -137,7 +137,7 @@ GPUI 自定义 Element：
 
 1. 解析 Shell preset 为 program + args。
 
-1. 解析 `cwd`。
+1. 解析 `cwd`：优先级为 `--open-dir`/目录启动覆盖 > `connection.cwd` > `terminal.cwd` > 用户主目录（`HOME` 优先、`USERPROFILE` 回退）；未配置时不再继承 Core/GUI 进程启动目录，`~`/`~/...` 语义保持不变，不存在目录报 `InvalidCwd`。
 
 1. 构建白名单环境变量。
 

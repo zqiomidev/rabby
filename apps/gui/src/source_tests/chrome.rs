@@ -537,15 +537,18 @@ fn tab_rename_and_per_session_dock_state_use_shared_controls_and_session_ids() {
     assert!(session_ui.contains("ipc.session_rename("));
     assert!(topbar.contains("event.click_count() >= 2"));
     assert!(topbar.contains("open_tab_rename_dialog"));
-    assert!(topbar.contains("short_session_id"));
     assert!(ipc_events.contains("Response::SessionRenamed"));
     assert!(ipc_events.contains("Pending::SessionRename"));
     assert!(app.contains("TabRenameDialog"));
 
-    // Tab + status bar consume the same Core-resolved display name and show
-    // the short session id in tooltips; session ids remain the addressing key.
+    // Top-bar tab tooltips keep `{name} · {type}` (no short session id) and
+    // the status bar identity block shows only the state dot + state label.
+    let topbar_prod = topbar.split("#[cfg(test)]").next().unwrap_or(topbar);
+    assert!(!topbar_prod.contains("short_session_id"));
+    let status_prod = status_bar.split("#[cfg(test)]").next().unwrap_or(status_bar);
     assert!(status_bar.contains("session_display_name"));
-    assert!(status_bar.contains("short_session_id"));
+    assert!(!status_prod.contains("short_session_id"));
+    assert!(!status_prod.contains("shorten(&raw_name, 24)"));
     assert!(status_bar.contains("sftp_unsupported"));
     assert!(session_ui.contains("pub(crate) fn session_display_name"));
 

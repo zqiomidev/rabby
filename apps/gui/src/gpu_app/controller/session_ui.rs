@@ -106,8 +106,9 @@ impl GuiApp {
     }
 
     /// Authoritative display name for a session snapshot/event: Core resolves
-    /// alias > OSC title > Profile name > Profile id; the GUI only falls back
-    /// to its local Profile name for placeholders/older payloads.
+    /// alias > Profile name > Profile id (OSC titles are observation-only);
+    /// the GUI only falls back to its local Profile name for placeholders/older
+    /// payloads.
     pub(crate) fn session_display_name(&self, info: &SessionInfo) -> String {
         let resolved = info.display_name.trim();
         if !resolved.is_empty() {
