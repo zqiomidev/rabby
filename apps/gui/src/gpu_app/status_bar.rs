@@ -138,99 +138,16 @@ fn format_endpoint(host: &str, port: u16) -> String {
     }
 }
 
-fn shell_program_label(program: &str) -> String {
-    let program = program.trim();
-    let base = program.rsplit(['/', '\\']).next().unwrap_or(program);
-    let lower = base.to_ascii_lowercase();
-    match lower.as_str() {
-        "pwsh" | "pwsh.exe" => t("connections.option.shell_pwsh"),
-        "powershell" | "powershell.exe" => t("connections.option.shell_powershell"),
-        "cmd" | "cmd.exe" => t("connections.option.shell_cmd"),
-        "git-bash" | "git-bash.exe" => t("connections.option.shell_git_bash"),
-        "bash" | "bash.exe" => t("connections.option.shell_bash"),
-        "zsh" | "zsh.exe" => t("connections.option.shell_zsh"),
-        "fish" | "fish.exe" => t("connections.option.shell_fish"),
-        _ if lower.contains("git") && lower.contains("bash") => {
-            t("connections.option.shell_git_bash")
-        }
-        _ => base.to_string(),
-    }
-}
-
-/// Human-readable local shell type/name for the status bar: explicit
-/// `connection.shell.program` wins, then the shell preset, then keywords in
-/// the profile id/name (auto-detected and built-in local shells).
-fn local_shell_label(
-    meta: Option<&ProfileMeta>,
-    conn: Option<&ProfileConnection>,
-    profile_id: &str,
-    name: &str,
-) -> String {
-    if let Some(program) = meta
-        .and_then(|m| m.shell_program.as_deref())
-        .map(str::trim)
-        .filter(|program| !program.is_empty())
-    {
-        return shell_program_label(program);
-    }
-    if let Some(preset) = meta
-        .and_then(|m| m.shell.as_deref())
-        .map(str::trim)
-        .filter(|preset| !preset.is_empty())
-    {
-        match preset.to_ascii_lowercase().as_str() {
-            "powershell" => return t("connections.option.shell_powershell"),
-            "pwsh" => return t("connections.option.shell_pwsh"),
-            "cmd" => return t("connections.option.shell_cmd"),
-            "git-bash" => return t("connections.option.shell_git_bash"),
-            "bash" => return t("connections.option.shell_bash"),
-            "zsh" => return t("connections.option.shell_zsh"),
-            "fish" => return t("connections.option.shell_fish"),
-            "auto" => {}
-            other => return other.to_string(),
-        }
-    }
-    let conn_name = conn.and_then(|c| c.name.as_deref()).unwrap_or("");
-    let text = format!("{profile_id} {name} {conn_name}").to_ascii_lowercase();
-    if text.contains("git-bash") || text.contains("git bash") || (text.contains("git") && text.contains("bash")) {
-        return t("connections.option.shell_git_bash");
-    }
-    if text.contains("pwsh") || text.contains("powershell 7") || text.contains("windows-pwsh") {
-        return t("connections.option.shell_pwsh");
-    }
-    if text.contains("powershell") {
-        return t("connections.option.shell_powershell");
-    }
-    if text.contains("cmd") || text.contains("command prompt") {
-        return t("connections.option.shell_cmd");
-    }
-    if text.contains("zsh") {
-        return t("connections.option.shell_zsh");
-    }
-    if text.contains("fish") {
-        return t("connections.option.shell_fish");
-    }
-    if text.contains("bash") {
-        return t("connections.option.shell_bash");
-    }
-    let name = name.trim();
-    if !name.is_empty() {
-        name.to_string()
-    } else {
-        profile_id.to_string()
-    }
-}
-
-/// Connection type + endpoint summary shown next to the session state:
-/// SSH/Telnet `host:port`, Serial `device · baud`, WSL distribution/type and
-/// Local Shell actual shell name.
+/// Optional target summary shown next to the session state: SSH/Telnet
+/// `host:port`, Serial baud rate only, WSL distribution/type, and no target at
+/// all for local terminals (`None` hides `status-target` entirely).
 fn connection_summary(
     connection_type: ConnectionType,
     meta: Option<&ProfileMeta>,
     conn: Option<&ProfileConnection>,
     profile_id: &str,
     name: &str,
-) -> String {
+) -> Option<String> {
     match connection_type {
         ConnectionType::Ssh | ConnectionType::Telnet => {
             let host = meta
@@ -245,37 +162,26 @@ fn connection_summary(
             let endpoint = format_endpoint(&host, port);
             if endpoint.is_empty() {
                 let name = name.trim();
-                if !name.is_empty() {
+                Some(if !name.is_empty() {
                     name.to_string()
                 } else {
                     profile_id.to_string()
-                }
+                })
             } else {
-                endpoint
+                Some(endpoint)
             }
         }
-        ConnectionType::Serial => {
-            let device = meta
-                .and_then(|m| m.device.clone())
-                .or_else(|| conn.and_then(|c| c.device.clone()))
-                .map(|device| device.trim().to_string())
-                .filter(|device| !device.is_empty());
-            let baud = meta
-                .and_then(|m| m.baud_rate)
-                .or_else(|| conn.and_then(|c| c.baud_rate));
-            match (device, baud) {
-                (Some(device), Some(baud)) => format!("{device} · {baud}"),
-                (None, Some(baud)) => baud.to_string(),
-                (Some(device), None) => device,
-                (None, None) => t("common.serial"),
-            }
-        }
-        ConnectionType::Wsl => meta
-            .and_then(|m| m.distro.clone())
-            .map(|distro| distro.trim().to_string())
-            .filter(|distro| !distro.is_empty())
-            .unwrap_or_else(|| "WSL".to_string()),
-        ConnectionType::Local => local_shell_label(meta, conn, profile_id, name),
+        ConnectionType::Serial => meta
+            .and_then(|m| m.baud_rate)
+            .or_else(|| conn.and_then(|c| c.baud_rate))
+            .map(|baud| baud.to_string()),
+        ConnectionType::Wsl => Some(
+            meta.and_then(|m| m.distro.clone())
+                .map(|distro| distro.trim().to_string())
+                .filter(|distro| !distro.is_empty())
+                .unwrap_or_else(|| "WSL".to_string()),
+        ),
+        ConnectionType::Local => None,
     }
 }
 
@@ -300,7 +206,6 @@ impl GuiApp {
         } else {
             session_name.clone()
         };
-        let short_id = super::util::short_session_id(&session_id);
         let label = state_label(&state);
         let (block_bg, state_color) = match state {
             SessionState::Connected => (p.success_tint, p.success),
@@ -311,14 +216,8 @@ impl GuiApp {
 
         let meta = self.profile_meta.get(&profile_id);
         let conn = self.connection_info.get(&profile_id);
-        let target = connection_summary(
-            connection_type,
-            meta,
-            conn,
-            &profile_id,
-            &raw_name,
-        );
-        let target = shorten(&target, 36);
+        let target = connection_summary(connection_type, meta, conn, &profile_id, &raw_name)
+            .map(|target| shorten(&target, 36));
 
         let identity = tip(
             div()
@@ -337,45 +236,45 @@ impl GuiApp {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(state_color)
                         .child(SharedString::from(label.clone())),
-                )
-                .child(
-                    div()
-                        .min_w(rp(0.0))
-                        .truncate()
-                        .text_size(p.text_metric(MetricsKey::TextDesc))
-                        .text_color(p.text_primary)
-                        .child(SharedString::from(shorten(&raw_name, 24))),
                 ),
-            format!("{label} · {raw_name} · #{short_id} · {profile_id}"),
+            format!("{label} · {raw_name} · {profile_id}"),
             &p,
         );
 
-        let target_tip = match (meta.and_then(|m| m.username.as_deref()), meta.and_then(|m| m.host.as_deref())) {
-            (Some(user), Some(host)) if connection_type == ConnectionType::Ssh && !user.trim().is_empty() => {
-                format!("{user}@{host} · {profile_id}")
-            }
-            _ => t_args(
-                "statusbar.target_tip",
-                &[("target", target.clone()), ("id", profile_id.clone())],
-            ),
-        };
-        let target_seg = tip(
-            div()
-                .id("status-target")
-                .flex()
-                .items_center()
-                .h_full()
-                .px(p.metric_rem(MetricsKey::ListRowPaddingX))
-                .border_r(p.metric_rem(MetricsKey::BorderWidth))
-                .border_color(p.border_subtle)
-                .min_w(rp(0.0))
-                .overflow_hidden()
-                .text_size(p.text_metric(MetricsKey::TextDesc))
-                .text_color(p.text_secondary)
-                .child(SharedString::from(target.clone())),
-            target_tip,
-            &p,
-        );
+        let target_seg = target.map(|target| {
+            let target_tip = match (
+                meta.and_then(|m| m.username.as_deref()),
+                meta.and_then(|m| m.host.as_deref()),
+            ) {
+                (Some(user), Some(host))
+                    if connection_type == ConnectionType::Ssh && !user.trim().is_empty() =>
+                {
+                    format!("{user}@{host} · {profile_id}")
+                }
+                _ => t_args(
+                    "statusbar.target_tip",
+                    &[("target", target.clone()), ("id", profile_id.clone())],
+                ),
+            };
+            tip(
+                div()
+                    .id("status-target")
+                    .flex()
+                    .items_center()
+                    .h_full()
+                    .px(p.metric_rem(MetricsKey::ListRowPaddingX))
+                    .border_r(p.metric_rem(MetricsKey::BorderWidth))
+                    .border_color(p.border_subtle)
+                    .min_w(rp(0.0))
+                    .overflow_hidden()
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .text_color(p.text_secondary)
+                    .child(SharedString::from(target)),
+                target_tip,
+                &p,
+            )
+            .into_any_element()
+        });
 
         let view = self.session_stats.get(&session_id);
         let stats = view.map(|v| v.stats).unwrap_or_default();
@@ -531,7 +430,7 @@ impl GuiApp {
             .border_color(p.border_subtle)
             .font_family(mono_font())
             .child(identity)
-            .child(target_seg)
+            .children(target_seg)
             .child(div().flex_1().min_w(p.metric_rem(MetricsKey::SpaceXs)))
             .child(stats_group)
             .children(plugin_more)
@@ -752,7 +651,7 @@ mod tests {
         );
         assert_eq!(
             connection_summary(ConnectionType::Ssh, Some(&ssh), None, "ssh-x", "SSH"),
-            "8.220.150.125:2222"
+            Some("8.220.150.125:2222".to_string())
         );
         let ssh_default = crate::profile_parse::parse_profile_meta(
             "connection:\n  type: ssh\n  host: example.com\n",
@@ -765,7 +664,7 @@ mod tests {
                 "ssh-x",
                 "SSH"
             ),
-            "example.com:22"
+            Some("example.com:22".to_string())
         );
         let telnet = crate::profile_parse::parse_profile_meta(
             "connection:\n  type: telnet\n  host: 10.0.0.5\n",
@@ -778,8 +677,9 @@ mod tests {
                 "telnet-x",
                 "Telnet"
             ),
-            "10.0.0.5:23"
+            Some("10.0.0.5:23".to_string())
         );
+        // Local terminals show no target segment at all (status + nothing else).
         let local_preset = crate::profile_parse::parse_profile_meta(
             "connection:\n  type: local\n  shell:\n    preset: git-bash\n",
         );
@@ -791,7 +691,7 @@ mod tests {
                 "git-bash",
                 "Git Bash"
             ),
-            t("connections.option.shell_git_bash")
+            None
         );
         let local_program = crate::profile_parse::parse_profile_meta(
             "connection:\n  type: local\n  shell:\n    program: C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\n",
@@ -804,8 +704,19 @@ mod tests {
                 "custom",
                 "Custom"
             ),
-            t("connections.option.shell_powershell")
+            None
         );
+        assert_eq!(
+            connection_summary(
+                ConnectionType::Local,
+                None,
+                None,
+                "auto-shell-powershell",
+                "PowerShell"
+            ),
+            None
+        );
+        // Serial shows only the baud rate number (no device/type prefix).
         let serial = crate::profile_parse::parse_profile_meta(
             "connection:\n  type: serial\n  device: COM3\n  baud_rate: 9600\n",
         );
@@ -817,29 +728,31 @@ mod tests {
                 "serial-com3",
                 "CH340"
             ),
-            "COM3 · 9600"
+            Some("9600".to_string())
+        );
+        let serial_no_baud = crate::profile_parse::parse_profile_meta(
+            "connection:\n  type: serial\n  device: COM3\n",
+        );
+        assert_eq!(
+            connection_summary(
+                ConnectionType::Serial,
+                Some(&serial_no_baud),
+                None,
+                "serial-com3",
+                "CH340"
+            ),
+            None
         );
         let wsl = crate::profile_parse::parse_profile_meta(
             "connection:\n  type: wsl\n  distro: Ubuntu-24.04\n",
         );
         assert_eq!(
             connection_summary(ConnectionType::Wsl, Some(&wsl), None, "auto-wsl", "WSL"),
-            "Ubuntu-24.04"
+            Some("Ubuntu-24.04".to_string())
         );
         assert_eq!(
             connection_summary(ConnectionType::Wsl, None, None, "auto-wsl", "WSL"),
-            "WSL"
-        );
-        // Local fallback when no structured shell fields are loaded.
-        assert_eq!(
-            connection_summary(
-                ConnectionType::Local,
-                None,
-                None,
-                "auto-shell-powershell",
-                "PowerShell"
-            ),
-            t("connections.option.shell_powershell")
+            Some("WSL".to_string())
         );
         assert_eq!(format_endpoint("2001:db8::1", 22), "[2001:db8::1]:22");
     }
@@ -888,6 +801,12 @@ mod tests {
         assert!(status.contains("status_segment("));
         assert!(status.contains("StatusSegment::new("));
         assert!(status.contains("p.metric_rem(MetricsKey::"));
+        // Status bar stays concise: no short session id, identity carries
+        // only status dot + label, and the target segment is conditional
+        // (local terminals render no `status-target`).
+        assert!(!status.contains("short_session_id"));
+        assert!(status.contains(".children(target_seg)"));
+        assert!(!status.contains("shorten(&raw_name, 24)"));
         // Icons and segment chrome live in the shared status widget.
         let status_widget = include_str!("widgets/status.rs");
         assert!(status_widget.contains("ui_icon_inline("));

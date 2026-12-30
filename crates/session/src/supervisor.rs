@@ -46,10 +46,6 @@ pub struct SessionRecord {
     pub actor: ActorHandle,
     /// Profile display name resolved at open/profile-change time.
     profile_name: Option<String>,
-    /// Profile `disable_dynamic_title`: ignore OSC title updates for naming.
-    disable_dynamic_title: bool,
-    /// Latest OSC title reported by the terminal emulator (sanitized).
-    dynamic_title: Option<String>,
 }
 
 /// Optional creation overrides used by Core (restore/session naming). The
@@ -62,10 +58,8 @@ pub struct SessionCreateOptions {
     pub explicit_id: Option<String>,
     /// Persisted explicit alias (restored sessions).
     pub alias: Option<String>,
-    /// Profile display name (fallback when alias/title do not apply).
+    /// Profile display name (fallback when no explicit alias is set).
     pub profile_name: Option<String>,
-    /// Profile `disable_dynamic_title`.
-    pub disable_dynamic_title: bool,
     /// Tabby-style stream/input/login-script middleware.
     pub middleware: SessionMiddleware,
     /// Terminal scrollback line capacity.
@@ -78,7 +72,6 @@ impl Default for SessionCreateOptions {
             explicit_id: None,
             alias: None,
             profile_name: None,
-            disable_dynamic_title: false,
             middleware: SessionMiddleware::default(),
             history_lines: rabby_terminal_model::DEFAULT_HISTORY_LINES,
         }
@@ -113,8 +106,8 @@ fn next_generated_session_id() -> String {
     )
 }
 
-/// Sanitize a session display alias / OSC title: strip control characters,
-/// trim, collapse empty to `None`, bound length.
+/// Sanitize a session display alias: strip control characters, trim,
+/// collapse empty to `None`, bound length.
 pub fn sanitize_session_display(raw: &str, max_chars: usize) -> Option<String> {
     let cleaned: String = raw
         .chars()
@@ -129,13 +122,11 @@ pub fn sanitize_session_display(raw: &str, max_chars: usize) -> Option<String> {
     Some(bounded.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-/// Unified session display-name resolution (docs/02 §4/§5.4):
-/// explicit alias > OSC dynamic title (unless disabled) > Profile name >
-/// Profile id.
+/// Unified session display-name resolution (docs/02 §5.7):
+/// explicit alias > Profile name > Profile id. OSC titles are observation-only
+/// events and never override the tab/display name.
 pub fn resolve_session_display_name(
     alias: Option<&str>,
-    dynamic_title: Option<&str>,
-    disable_dynamic_title: bool,
     profile_name: Option<&str>,
     profile_id: &str,
 ) -> String {
@@ -144,11 +135,6 @@ pub fn resolve_session_display_name(
     }
     if let Some(alias) = non_empty(alias) {
         return alias.to_string();
-    }
-    if !disable_dynamic_title {
-        if let Some(title) = non_empty(dynamic_title) {
-            return title.to_string();
-        }
     }
     if let Some(name) = non_empty(profile_name) {
         return name.to_string();
@@ -444,8 +430,6 @@ impl SessionSupervisor {
             .map(str::to_string);
         let display_name = resolve_session_display_name(
             alias.as_deref(),
-            None,
-            options.disable_dynamic_title,
             profile_name.as_deref(),
             profile_id,
         );
@@ -478,8 +462,6 @@ impl SessionSupervisor {
                 state: sm,
                 actor,
                 profile_name,
-                disable_dynamic_title: options.disable_dynamic_title,
-                dynamic_title: None,
             },
         );
         self.emit(SupervisorEvent::StateChanged {
@@ -510,8 +492,6 @@ impl SessionSupervisor {
             record.info.alias = new_alias;
             record.info.display_name = resolve_session_display_name(
                 record.info.alias.as_deref(),
-                record.dynamic_title.as_deref(),
-                record.disable_dynamic_title,
                 record.profile_name.as_deref(),
                 &record.info.profile_id,
             );
@@ -525,56 +505,13 @@ impl SessionSupervisor {
         Ok(info)
     }
 
-    /// Update the latest OSC dynamic title (sanitized). Ignored when the
-    /// Profile sets `disable_dynamic_title`. Returns the updated info only when
-    /// the resolved display name changed.
-    pub fn set_dynamic_title(
-        &self,
-        session_id: &str,
-        title: Option<&str>,
-    ) -> Option<SessionInfo> {
-        let sanitized = title.and_then(|value| sanitize_session_display(value, 256));
-        let changed = {
-            let mut sessions = self.sessions.write().unwrap_or_else(|p| p.into_inner());
-            let record = sessions.get_mut(session_id)?;
-            if record.disable_dynamic_title {
-                return None;
-            }
-            if record.dynamic_title == sanitized {
-                return None;
-            }
-            record.dynamic_title = sanitized;
-            let display = resolve_session_display_name(
-                record.info.alias.as_deref(),
-                record.dynamic_title.as_deref(),
-                record.disable_dynamic_title,
-                record.profile_name.as_deref(),
-                &record.info.profile_id,
-            );
-            if display == record.info.display_name {
-                None
-            } else {
-                record.info.display_name = display;
-                Some(record.info.clone())
-            }
-        }?;
-        self.emit(SupervisorEvent::Renamed {
-            session_id: changed.id.clone(),
-            display_name: changed.display_name.clone(),
-            alias: changed.alias.clone(),
-        });
-        Some(changed)
-    }
-
     /// Refresh Profile-derived naming for all open sessions of a Profile
-    /// (after the Profile was renamed or `disable_dynamic_title` changed).
-    /// Explicit aliases always win; sessions without an alias recompute their
-    /// default name (OSC dynamic title still outranks Profile name).
+    /// (after the Profile was renamed). Explicit aliases always win; sessions
+    /// without an alias recompute their default name from the Profile name.
     pub fn refresh_profile_naming(
         &self,
         profile_id: &str,
         profile_name: Option<&str>,
-        disable_dynamic_title: bool,
     ) -> Vec<SessionInfo> {
         let profile_name = profile_name
             .map(str::trim)
@@ -587,11 +524,8 @@ impl SessionSupervisor {
                 continue;
             }
             record.profile_name = profile_name.clone();
-            record.disable_dynamic_title = disable_dynamic_title;
             let display = resolve_session_display_name(
                 record.info.alias.as_deref(),
-                record.dynamic_title.as_deref(),
-                disable_dynamic_title,
                 record.profile_name.as_deref(),
                 &record.info.profile_id,
             );

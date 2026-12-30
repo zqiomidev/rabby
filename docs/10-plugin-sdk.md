@@ -227,10 +227,10 @@ async fn main() -> Result<(), rabby_sdk::SdkError> {
 | --- | --- | --- | --- |
 | `profileChanged` / `profileDiagnostics` | `Event::{ProfileChanged, ProfileDiagnostics}` | 已支持 | `events().subscribe*` 或 `profiles().watch()` |
 | `sessionCreated` / `sessionStateChanged` | `Event::{SessionCreated, SessionStateChanged}` | 已支持 | `session_id()`/`profile_id()` 可查询；`SessionInfo` 含 `display_name`/`alias`/`recording` |
-| `sessionRenamed` | `Event::SessionRenamed { session_id, display_name, alias }` | 已支持 | 显示名变化（别名/OSC 标题/Profile 改名）；`session_id()` 可查询，定位仍用 `session_id` |
+| `sessionRenamed` | `Event::SessionRenamed { session_id, display_name, alias }` | 已支持 | 显示名变化（显式别名/Profile 改名）；`session_id()` 可查询，定位仍用 `session_id` |
 | `terminalDelta` | `Event::TerminalDelta(TerminalDelta)` | 已支持 | 高频；默认被 `EventFilter` 过滤；`Debug` 脱敏 |
 | `terminalResync` | `Event::TerminalResync { session_id, latest_seq }` | 已支持 | 溢出/重同步通知；`DataPlaneSession::next_delta` 转为结构化 `data_plane_error` |
-| `terminalTitleChanged` / `terminalBell` | `Event::{TerminalTitleChanged, TerminalBell}` | 已支持 | 标题 `Debug` 只显示长度 |
+| `terminalTitleChanged` / `terminalBell` | `Event::{TerminalTitleChanged, TerminalBell}` | 已支持 | 标题仅作观察事件（不覆盖显示名）；`Debug` 只显示长度 |
 | `terminalDeltaShm` | `Event::TerminalDeltaShm { session_id, seq }`；`DataPlaneSession::{next_event,next_delta,read_delta}` | 已支持 | 需 `session.dataplane.shm`；`next_delta` 自动读 SHM，失败可回退 JSON |
 | `hookEvent` | `Event::HookEvent(HookEvent)`；`PluginClient::next_hook_event()` | 已支持 | 强类型 `HookEvent` + `HookFilter`；`hook.dropped`/`terminal.output` 类型化辅助；`Debug` 脱敏 |
 | `syncStatus` | `Event::SyncStatus(SyncStatus)` | 已支持 | 配置同步阶段/计数/冲突/错误状态事件（不含秘密）；SDK 不提供同步请求封装 |

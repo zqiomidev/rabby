@@ -7,7 +7,7 @@
 //! in the tmux-style segmented status bar at the bottom of the main column.
 
 use gpui::{
-    div, px, AnyElement, AppContext as _, Context, FontWeight, InteractiveElement as _,
+    div, px, AnyElement, AppContext as _, Context, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, WindowControlArea,
 };
@@ -326,18 +326,13 @@ impl GuiApp {
                 .and_then(|s| self.profile_meta.get(&s.info.profile_id));
             let tab_icon_color = parse_icon_color(tab_meta);
             let tab_custom_svg = tab_meta.and_then(|m| m.custom_icon_svg.clone());
-            let tab_tip = format!(
-                "{name} · {} · #{}",
-                type_label(&badge_label),
-                super::util::short_session_id(&session_id)
-            );
+            let tab_tip = format!("{name} · {}", type_label(&badge_label));
             let tab = div()
                 .id(SharedString::from(format!("tab-{session_id}")))
                 .role(Role::Tab)
                 .aria_label(tab_tip.clone())
                 .aria_selected(active)
                 .group("tab")
-                .relative()
                 .w(px(tab_w))
                 .h_full()
                 .flex_shrink_0()
@@ -345,16 +340,11 @@ impl GuiApp {
                 .items_center()
                 .gap(p.metric_rem(MetricsKey::SpaceSm))
                 .px(p.metric_rem(MetricsKey::SpaceSm))
-                // Active tab: bg.active surface + semibold text.primary +
-                // accent.primary bottom indicator so the current tab is
-                // unmistakable in every light/dark/custom theme (docs/07 §2).
+                // Active tab is distinguished by semantic color tokens only
+                // (no weight/size/layout/indicator change) so every built-in
+                // theme keeps enough contrast (docs/07 §2).
                 .bg(if active { p.bg_active } else { p.bg_canvas })
                 .hover(|style| style.bg(if active { p.bg_active } else { p.bg_hover }))
-                .font_weight(if active {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::NORMAL
-                })
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     this.on_tab_click(click_id.clone(), window, cx);
@@ -407,16 +397,7 @@ impl GuiApp {
                         cx.stop_propagation();
                         this.close_session(&close_id.clone(), window, cx);
                     },
-                ))
-                .child(
-                    div()
-                        .absolute()
-                        .left(rp(0.0))
-                        .right(rp(0.0))
-                        .bottom(rp(0.0))
-                        .h(p.metric_rem(MetricsKey::TabUnderlineHeight))
-                        .bg(if active { p.accent } else { p.bg_canvas }),
-                );
+                ));
             tab_elements.push(tip(tab, tab_tip, &p).into_any_element());
         }
 
@@ -648,14 +629,18 @@ mod tests {
     }
 
     #[test]
-    fn active_tab_uses_high_contrast_semantic_tokens_and_indicator() {
+    fn active_tab_uses_color_tokens_only_without_weight_or_indicator() {
         let source = include_str!("topbar.rs");
         let prod = source.split("#[cfg(test)]").next().unwrap_or(source);
         assert!(prod.contains(".bg(if active { p.bg_active } else { p.bg_canvas })"));
-        assert!(prod.contains("FontWeight::SEMIBOLD"));
-        assert!(prod.contains("MetricsKey::TabUnderlineHeight"));
-        assert!(prod.contains(".bg(if active { p.accent } else { p.bg_canvas })"));
-        assert!(!prod.contains(".bg(if active { p.bg_terminal } else { p.bg_canvas })"));
+        assert!(prod.contains(".text_color(if active { p.text_primary } else { p.text_secondary })"));
+        assert!(!prod.contains("FontWeight"));
+        assert!(!prod.contains("font_weight("));
+        assert!(!prod.contains("MetricsKey::TabUnderlineHeight"));
+        assert!(!prod.contains(".bg(if active { p.accent } else { p.bg_canvas })"));
+        assert!(!prod.contains("short_session_id"));
+        assert!(prod.contains("event.click_count() >= 2"));
+        assert!(prod.contains("open_tab_rename_dialog"));
     }
 
     #[test]
