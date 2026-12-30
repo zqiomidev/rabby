@@ -276,9 +276,7 @@ fn fake_session(id: &str, profile_id: &str) -> SessionInfo {
         state: SessionState::Connected,
         connection_type: ConnectionType::Local,
         profile_revision: 1,
-        recording: false,
-        display_name: id.into(),
-        alias: None,
+        recording: false, display_name: id.into(), alias: None,
     }
 }
 
