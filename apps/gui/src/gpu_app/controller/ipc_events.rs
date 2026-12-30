@@ -140,7 +140,7 @@ impl GuiApp {
                 {
                     crate::core_launch::fatal_error_dialog(
                         rabby_brand::DISPLAY_NAME,
-                        &t_args("notices.core_connect_failed_exit", &[("reason", reason)]),
+                        &t_args("notices.daemon_connect_failed_exit", &[("reason", reason)]),
                     );
                     std::process::exit(1);
                 }
@@ -152,7 +152,7 @@ impl GuiApp {
                 self.data_plane_attached.clear();
                 self.connection = status;
                 self.pending.clear();
-                let offline = t("notices.core_offline_open");
+                let offline = t("notices.daemon_offline_open");
                 let placeholders: Vec<String> = self
                     .sessions
                     .iter()

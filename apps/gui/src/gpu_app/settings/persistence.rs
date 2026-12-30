@@ -285,8 +285,8 @@ impl GuiApp {
     ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.settings_ui.save_status = SaveStatus::Error;
-            self.settings_ui.save_error = Some(t("settings.core_offline"));
-            self.notice_warning(t("settings.core_offline"), cx);
+            self.settings_ui.save_error = Some(t("settings.daemon_offline"));
+            self.notice_warning(t("settings.daemon_offline"), cx);
             cx.notify();
             return;
         }
@@ -296,8 +296,8 @@ impl GuiApp {
                 self.track(rid, Pending::GlobalRead);
             }
             self.settings_ui.save_status = SaveStatus::Error;
-            self.settings_ui.save_error = Some(t("settings.core_offline_read"));
-            self.notice_warning(t("settings.core_offline_read"), cx);
+            self.settings_ui.save_error = Some(t("settings.daemon_offline_read"));
+            self.notice_warning(t("settings.daemon_offline_read"), cx);
             self.settings_ui.pending_input_sync = true;
             cx.notify();
             return;
@@ -347,7 +347,7 @@ impl GuiApp {
         };
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.settings_ui.save_status = SaveStatus::Error;
-            self.settings_ui.save_error = Some(t("settings.core_offline"));
+            self.settings_ui.save_error = Some(t("settings.daemon_offline"));
             cx.notify();
             return;
         }
@@ -699,8 +699,8 @@ impl GuiApp {
         }
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.settings_ui.save_status = SaveStatus::Error;
-            self.settings_ui.save_error = Some(t("settings.core_offline"));
-            self.notice_warning(t("settings.core_offline"), cx);
+            self.settings_ui.save_error = Some(t("settings.daemon_offline"));
+            self.notice_warning(t("settings.daemon_offline"), cx);
             cx.notify();
             return;
         }
@@ -708,7 +708,7 @@ impl GuiApp {
             let rid = self.ipc.profile_read("global");
             self.track(rid, Pending::GlobalRead);
             self.settings_ui.save_status = SaveStatus::Error;
-            self.settings_ui.save_error = Some(t("settings.core_offline_read"));
+            self.settings_ui.save_error = Some(t("settings.daemon_offline_read"));
             cx.notify();
             return;
         }

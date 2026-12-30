@@ -513,7 +513,7 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_warning(t("settings.core_offline"), cx);
+            self.notice_warning(t("settings.daemon_offline"), cx);
             cx.notify();
             return;
         }
@@ -632,7 +632,7 @@ impl GuiApp {
     pub(in crate::gpu_app) fn confirm_reset_defaults(&mut self, cx: &mut Context<Self>) {
         self.settings_ui.reset_defaults_dialog = false;
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("settings.core_offline"), cx);
+            self.notice_error(t("settings.daemon_offline"), cx);
             cx.notify();
             return;
         }

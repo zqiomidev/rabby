@@ -1776,7 +1776,7 @@ pub const KEYMAP_ACTIONS: &[&str] = &[
 pub use rabby_logging::LogLevel;
 
 /// Global `logging` section (docs/08 §4.1, docs/03 §5). Defined in
-/// `crates/logging` (`LoggingConfig`): `level`, `terminal_input`, `environment`,
+/// `crates/logging` (`LoggingConfig`): `level`, `terminal_input`, `timezone`, `app`,
 /// `timezone`, `app`, `sessions`, `highlights` (typed rules, docs/08 §5).
 pub type GlobalLoggingConfig = rabby_logging::LoggingConfig;
 

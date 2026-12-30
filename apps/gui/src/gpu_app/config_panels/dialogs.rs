@@ -220,17 +220,37 @@ impl GuiApp {
     pub(super) fn submit_group_dialog(&mut self, kind: GroupDialogKind, cx: &mut Context<Self>) {
         let d = match kind {
             GroupDialogKind::Highlight => self.settings_ui.config_panels.hl_group_dialog.clone(),
+            GroupDialogKind::HighlightDefault => {
+                self.settings_ui.config_panels.hl_default_name_dialog.clone()
+            }
             GroupDialogKind::Command => self.settings_ui.config_panels.cmd_group_dialog.clone(),
         };
         let Some(mut d) = d else { return };
         let panels = &mut self.settings_ui.config_panels;
         let name_key = match kind {
             GroupDialogKind::Highlight => "hl-g-name",
+            GroupDialogKind::HighlightDefault => "hl-def-g-name",
             GroupDialogKind::Command => "cmd-g-name",
         };
         if let Some(v) = panels.values.get(name_key) {
             d.name = v.clone();
         }
+        match kind {
+            GroupDialogKind::HighlightDefault => {
+                if let Err(msg) = rabby_logging::validate_highlight_default_name(&d.name) {
+                    d.error = Some(t_args(
+                        "settings.highlights.default_name_invalid",
+                        &[("message", msg)],
+                    ));
+                    self.set_group_dialog(kind, Some(d), cx);
+                    return;
+                }
+                self.settings.highlight_default_name = d.name.trim().to_string();
+                self.settings_ui.config_panels.hl_default_name_dialog = None;
+                self.clear_config_panel_inputs(&["hl-def-g-name"]);
+                self.commit_highlights(cx);
+            }
+            _ => {
         let name = d.name.trim().to_string();
         if name.is_empty() {
             d.error = Some(t("settings.highlights.group_name_required"));
@@ -295,6 +315,9 @@ impl GuiApp {
                 self.clear_config_panel_inputs(&["cmd-g-name"]);
                 self.commit_command_groups(file, cx);
             }
+            GroupDialogKind::HighlightDefault => unreachable!(),
+        }
+            }
         }
     }
 
@@ -306,6 +329,7 @@ impl GuiApp {
     ) {
         let name_key = match kind {
             GroupDialogKind::Highlight => "hl-g-name",
+            GroupDialogKind::HighlightDefault => "hl-def-g-name",
             GroupDialogKind::Command => "cmd-g-name",
         };
         {
@@ -315,6 +339,9 @@ impl GuiApp {
         }
         match kind {
             GroupDialogKind::Highlight => self.settings_ui.config_panels.hl_group_dialog = dialog,
+            GroupDialogKind::HighlightDefault => {
+                self.settings_ui.config_panels.hl_default_name_dialog = dialog
+            }
             GroupDialogKind::Command => self.settings_ui.config_panels.cmd_group_dialog = dialog,
         }
         cx.notify();
@@ -393,6 +420,7 @@ impl GuiApp {
         let p = &self.settings_ui.config_panels;
         p.hl_rule_dialog.is_some()
             || p.hl_group_dialog.is_some()
+            || p.hl_default_name_dialog.is_some()
             || p.cmd_group_dialog.is_some()
             || p.pending_delete.is_some()
     }
@@ -408,6 +436,7 @@ impl GuiApp {
         }
         let hl_rule = self.settings_ui.config_panels.hl_rule_dialog.clone();
         let hl_group = self.settings_ui.config_panels.hl_group_dialog.clone();
+        let hl_default = self.settings_ui.config_panels.hl_default_name_dialog.clone();
         let cmd_group = self.settings_ui.config_panels.cmd_group_dialog.clone();
 
         let (title, content, cancel_action, ok_action): (
@@ -566,6 +595,21 @@ impl GuiApp {
             (
                 title,
                 self.render_group_dialog_body(p, "hl", &d, window, cx),
+                cancel,
+                ok,
+            )
+        } else if let Some(d) = hl_default {
+            let cancel = Rc::new(|this: &mut GuiApp, cx: &mut Context<GuiApp>| {
+                this.settings_ui.config_panels.hl_default_name_dialog = None;
+                this.clear_config_panel_inputs(&["hl-def-g-name"]);
+                cx.notify();
+            });
+            let ok = Box::new(|this: &mut GuiApp, _window: &mut Window, cx: &mut Context<GuiApp>| {
+                this.submit_group_dialog(GroupDialogKind::HighlightDefault, cx);
+            });
+            (
+                t("settings.highlights.rename_default_group"),
+                self.render_group_dialog_body(p, "hl-def", &d, window, cx),
                 cancel,
                 ok,
             )

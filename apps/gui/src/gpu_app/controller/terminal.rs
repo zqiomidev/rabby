@@ -509,7 +509,7 @@ impl GuiApp {
             return false;
         }
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_paste"), cx);
+            self.notice_error(t("notices.daemon_offline_paste"), cx);
             return false;
         }
         let bracketed = self.terminal_ui.bracketed_paste && session.grid.bracketed_paste();

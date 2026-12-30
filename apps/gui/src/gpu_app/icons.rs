@@ -7,6 +7,14 @@ use gpui::{svg, Rgba, Styled, Svg};
 
 use super::util::Palette;
 
+/// Shared icon names for folder/import actions (docs/12 §3.3):
+/// - open existing folder: `folder-open`;
+/// - select/choose a folder: `folder`;
+/// - import a file: `upload`.
+pub(super) const FOLDER_OPEN_ICON: &str = "folder-open";
+pub(super) const FOLDER_CHOOSE_ICON: &str = "folder";
+pub(super) const IMPORT_ICON: &str = "upload";
+
 fn bytes(name: &str) -> &'static [u8] {
     match name {
         "plus" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 3.25v9.5M3.25 8h9.5" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round"/></svg>"#,

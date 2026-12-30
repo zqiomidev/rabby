@@ -20,6 +20,7 @@ use std::{
 };
 
 use crate::{
+    ansi::AnsiStripper,
     async_writer::AsyncLogWriter,
     config::{
         render_filename_template, render_timestamp_template, FilenameTemplateContext,
@@ -64,6 +65,8 @@ const MAX_BUFFERED_LINE_BYTES: usize = 64 * 1024;
 struct StreamState {
     /// Incomplete UTF-8 tail carried between chunks for this stream.
     carry: Vec<u8>,
+    /// ANSI/control-sequence stripper state carried between chunks.
+    stripper: AnsiStripper,
     /// Current unterminated line for text/jsonl modes.
     line: String,
     /// True right after a `\r` terminator so a following `\n` is swallowed.
@@ -230,6 +233,11 @@ impl SessionLogSink {
             SessionLogFormat::Raw => self.writer.enqueue(bytes.to_vec()),
             SessionLogFormat::Text | SessionLogFormat::Jsonl => {
                 let text = decode_chunk(&mut self.stream_state(stream).carry, bytes);
+                let text = if self.config.strip_ansi {
+                    self.stream_state(stream).stripper.push(&text)
+                } else {
+                    text
+                };
                 if text.is_empty() {
                     return;
                 }
@@ -446,6 +454,7 @@ mod tests {
             timestamp_template: crate::config::DEFAULT_TIMESTAMP_TEMPLATE.to_string(),
             filename_template: crate::config::DEFAULT_FILENAME_TEMPLATE.to_string(),
             skip_empty_lines: false,
+            strip_ansi: true,
             group_dirs: false,
             profile_group: None,
             dir: Some(dir.to_string_lossy().into_owned()),
@@ -510,6 +519,60 @@ mod tests {
              2026-12-23T13:30:00.000Z INFO input ls\n\
              2026-12-23T13:30:00.000Z INFO output no-newline\n"
         );
+        clean(&dir);
+    }
+
+    #[test]
+    fn text_and_jsonl_strip_ansi_by_default_and_can_be_disabled() {
+        let clock = Arc::new(ManualClock::new(
+            Utc.with_ymd_and_hms(2026, 12, 23, 13, 30, 0).unwrap(),
+        ));
+        let dir = std::env::temp_dir().join(format!(
+            "pt-log-sink-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let mut config = ResolvedSessionLog {
+            enabled: true,
+            input: false,
+            output: true,
+            format: SessionLogFormat::Text,
+            timestamps: false,
+            timestamp_template: crate::config::DEFAULT_TIMESTAMP_TEMPLATE.to_string(),
+            filename_template: crate::config::DEFAULT_FILENAME_TEMPLATE.to_string(),
+            skip_empty_lines: false,
+            strip_ansi: true,
+            group_dirs: false,
+            profile_group: None,
+            dir: Some(dir.to_string_lossy().into_owned()),
+            timezone: Timezone::Utc,
+            rotation: rot(),
+        };
+        let mut sink =
+            SessionLogSink::with_clock("s-ansi", "prof", config.clone(), clock.clone(), 64)
+                .unwrap();
+        sink.log_output(b"[31mred[0m
+]0;titlenext
+");
+        assert!(sink.shutdown(SESSION_CLOSE_TIMEOUT));
+        let content =
+            fs::read_to_string(dir.join("prof-s-ansi.2026-12-23T13-30-00.log")).unwrap();
+        assert_eq!(content, "INFO output red
+INFO output next
+");
+        clean(&dir);
+
+        // With stripping disabled the same SGR/OSC sequences remain in text.
+        config.strip_ansi = false;
+        let mut sink =
+            SessionLogSink::with_clock("s-ansi", "prof", config, clock, 64).unwrap();
+        sink.log_output(b"[31mred[0m
+");
+        assert!(sink.shutdown(SESSION_CLOSE_TIMEOUT));
+        let content =
+            fs::read_to_string(dir.join("prof-s-ansi.2026-12-23T13-30-00.log")).unwrap();
+        assert!(content.contains("[31mred[0m"), "{content:?}");
         clean(&dir);
     }
 
@@ -625,6 +688,7 @@ mod tests {
             timestamp_template: "{date} {time} {offset}".into(),
             filename_template: "log-{session}-{group}-{date}".into(),
             skip_empty_lines: true,
+            strip_ansi: true,
             group_dirs: true,
             profile_group: Some("work/team 1".into()),
             dir: Some(dir.to_string_lossy().into_owned()),
@@ -669,7 +733,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("prof-s-dup.log"), "existing\n").unwrap();
-        let mut config = ResolvedSessionLog {
+        let config = ResolvedSessionLog {
             enabled: true,
             input: false,
             output: true,
@@ -678,6 +742,7 @@ mod tests {
             timestamp_template: crate::config::DEFAULT_TIMESTAMP_TEMPLATE.to_string(),
             filename_template: crate::config::DEFAULT_FILENAME_TEMPLATE.to_string(),
             skip_empty_lines: false,
+            strip_ansi: true,
             group_dirs: false,
             profile_group: None,
             dir: Some(dir.to_string_lossy().into_owned()),
@@ -724,6 +789,7 @@ mod tests {
             timestamp_template: crate::config::DEFAULT_TIMESTAMP_TEMPLATE.to_string(),
             filename_template: "../{bad}-{session}".into(),
             skip_empty_lines: false,
+            strip_ansi: true,
             group_dirs: false,
             profile_group: None,
             dir: Some(std::env::temp_dir().to_string_lossy().into_owned()),
@@ -762,6 +828,7 @@ mod tests {
             timestamp_template: crate::config::DEFAULT_TIMESTAMP_TEMPLATE.to_string(),
             filename_template: crate::config::DEFAULT_FILENAME_TEMPLATE.to_string(),
             skip_empty_lines: false,
+            strip_ansi: true,
             group_dirs: false,
             profile_group: None,
             dir: Some(file.join("nested").to_string_lossy().into_owned()),

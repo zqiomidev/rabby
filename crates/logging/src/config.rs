@@ -35,6 +35,9 @@ pub const MAX_FILENAME_TEMPLATE_LEN: usize = 200;
 /// Maximum accepted timestamp template length in characters.
 pub const MAX_TIMESTAMP_TEMPLATE_LEN: usize = 128;
 
+/// Maximum accepted highlight default group display name length in characters.
+pub const MAX_HIGHLIGHT_DEFAULT_NAME_LEN: usize = 64;
+
 /// Fallback group directory name for sessions without a profile group.
 pub const UNGROUPED_LOG_DIR: &str = "ungrouped";
 
@@ -353,6 +356,10 @@ pub struct SessionLogConfig {
     /// Skip empty / whitespace-only lines in text and jsonl formats.
     #[serde(default)]
     pub skip_empty_lines: bool,
+    /// Strip ANSI/control escape sequences in text/jsonl formats (default
+    /// `true`). `raw` format ignores this and writes exact bytes.
+    #[serde(default = "default_true")]
+    pub strip_ansi: bool,
     /// Store logs in per-profile-group subdirectories under `dir` (default off).
     #[serde(default)]
     pub group_dirs: bool,
@@ -380,6 +387,7 @@ impl Default for SessionLogConfig {
             filename_template: default_filename_template(),
             scope: SessionLogScope::Output,
             skip_empty_lines: false,
+            strip_ansi: true,
             group_dirs: false,
             rotation: RotationConfig::default(),
             group_defaults: BTreeMap::new(),
@@ -469,9 +477,6 @@ pub struct LoggingConfig {
     /// Record terminal input into session logs (default `false`; sensitive).
     #[serde(default)]
     pub terminal_input: bool,
-    /// Record environment variables (default `false`).
-    #[serde(default)]
-    pub environment: bool,
     #[serde(default)]
     pub timezone: Timezone,
     #[serde(default)]
@@ -496,6 +501,10 @@ pub struct LoggingConfig {
     /// `logging.highlights` when the named group does not exist).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub highlight_default_group: String,
+    /// Display name of the implicit default highlight group (empty falls back
+    /// to the localized "默认组"/"Default group" label in the GUI).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub highlight_default_name: String,
     /// Profile group ids whose sessions explicitly disable highlighting.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub highlight_disabled_groups: Vec<String>,
@@ -509,7 +518,6 @@ impl Default for LoggingConfig {
         Self {
             level: None,
             terminal_input: false,
-            environment: false,
             timezone: Timezone::Local,
             app: AppLogConfig::default(),
             sessions: SessionLogConfig::default(),
@@ -517,6 +525,7 @@ impl Default for LoggingConfig {
             highlights: Vec::new(),
             highlight_groups: BTreeMap::new(),
             highlight_default_group: String::new(),
+            highlight_default_name: String::new(),
             highlight_disabled_groups: Vec::new(),
             highlight_disabled_sessions: Vec::new(),
         }
@@ -657,6 +666,7 @@ impl LoggingConfig {
             timestamp_template,
             filename_template,
             skip_empty_lines: base.skip_empty_lines,
+            strip_ansi: base.strip_ansi,
             group_dirs: base.group_dirs,
             profile_group: profile_group
                 .map(str::trim)
@@ -724,6 +734,7 @@ pub struct ResolvedSessionLog {
     pub timestamp_template: String,
     pub filename_template: String,
     pub skip_empty_lines: bool,
+    pub strip_ansi: bool,
     pub group_dirs: bool,
     /// Profile group id (user group or virtual `__builtin__`/`__sshconfig__`)
     /// used for `{group}` and per-group subdirectories.
@@ -908,6 +919,7 @@ impl ResolvedSessionLog {
             filename_template: self.filename_template.clone(),
             scope: SessionLogScope::default(),
             skip_empty_lines: self.skip_empty_lines,
+            strip_ansi: self.strip_ansi,
             group_dirs: self.group_dirs,
             rotation: RotationConfig::default(),
             group_defaults: BTreeMap::new(),
@@ -1093,6 +1105,31 @@ pub fn validate_filename_template(template: &str) -> Result<(), String> {
     }
     if trimmed.starts_with('.') || trimmed.ends_with('.') || trimmed.contains("..") {
         return Err("filename template must not start/end with '.' or contain '..'".into());
+    }
+    Ok(())
+}
+
+/// Validate the optional default highlight group display name
+/// (`logging.highlight_default_name`). An empty value means "use the
+/// localized default label"; a non-empty value must not be blank/whitespace
+/// only, must contain no control characters and must fit the length limit.
+pub fn validate_highlight_default_name(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Ok(());
+    }
+    if name.trim().is_empty() {
+        return Err("highlight default name must not be empty".into());
+    }
+    if name.chars().count() > MAX_HIGHLIGHT_DEFAULT_NAME_LEN {
+        return Err(format!(
+            "highlight default name must be at most {MAX_HIGHLIGHT_DEFAULT_NAME_LEN} characters"
+        ));
+    }
+    if let Some(ch) = name.chars().find(|c| c.is_control()) {
+        return Err(format!(
+            "highlight default name contains control character U+{:04X}",
+            ch as u32
+        ));
     }
     Ok(())
 }

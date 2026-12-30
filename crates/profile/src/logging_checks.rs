@@ -152,6 +152,26 @@ pub(crate) fn validate_logging(
     // the enclosing optional section).
     validate_highlights_priority(value, spans, file, out);
 
+    // Default highlight group display name (when present) must not be blank,
+    // contain control characters or exceed the length limit.
+    if let Some(name) = value
+        .get("logging")
+        .and_then(|logging| logging.get("highlight_default_name"))
+        .and_then(|name| name.as_str())
+    {
+        if let Err(msg) = rabby_logging::validate_highlight_default_name(name) {
+            push(
+                "error",
+                "profile.semantic.logging_highlight_default_name",
+                format!("logging.highlight_default_name: {msg}"),
+                "/logging/highlight_default_name",
+                spans,
+                file,
+                out,
+            );
+        }
+    }
+
     // Template checks also run on the raw value so they are still reported
     // when another field in the same document fails typed deserialization.
     if let Some(template) = value
@@ -531,7 +551,6 @@ kind: global
 logging:
   level: debug
   terminal_input: false
-  environment: false
   timezone: utc
   app:
     enabled: true
@@ -1256,5 +1275,52 @@ runtime:
             d.code == "profile.semantic.logging_timestamp_template"
                 && d.pointer == "/runtime/logging/timestamp_template"
         }));
+    }
+
+    #[test]
+    fn highlight_default_name_validates_blank_control_and_length() {
+        let ok = r#"schema_version: 1
+id: global
+kind: global
+logging:
+  highlight_default_name: "常用规则"
+"#;
+        let report = validate_text(ok, Format::Yaml, "global.yaml", &ctx());
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+
+        let blank = r#"schema_version: 1
+id: global
+kind: global
+logging:
+  highlight_default_name: "   "
+"#;
+        let report = validate_text(blank, Format::Yaml, "global.yaml", &ctx());
+        assert!(report.has_errors());
+        assert!(report.diagnostics.iter().any(|d| {
+            d.code == "profile.semantic.logging_highlight_default_name"
+                && d.pointer == "/logging/highlight_default_name"
+        }));
+
+        let control = r#"schema_version: 1
+id: global
+kind: global
+logging:
+  highlight_default_name: "bad\u0001name"
+"#;
+        let report = validate_text(control, Format::Yaml, "global.yaml", &ctx());
+        assert!(report.has_errors(), "{:?}", report.diagnostics);
+
+        let too_long = format!(
+            "schema_version: 1
+id: global
+kind: global
+logging:
+  highlight_default_name: \"{}\"
+",
+            "x".repeat(rabby_logging::MAX_HIGHLIGHT_DEFAULT_NAME_LEN + 1)
+        );
+        let report = validate_text(&too_long, Format::Yaml, "global.yaml", &ctx());
+        assert!(report.has_errors(), "{:?}", report.diagnostics);
     }
 }

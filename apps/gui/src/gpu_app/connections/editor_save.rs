@@ -782,7 +782,7 @@ impl GuiApp {
         );
         if offline {
             if let Some(m) = self.connections_ui.modal.as_mut() {
-                m.error = Some(t("connections.error.core_offline"));
+                m.error = Some(t("connections.error.daemon_offline"));
             }
             cx.notify();
             return;

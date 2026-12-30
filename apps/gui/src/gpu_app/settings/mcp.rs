@@ -26,8 +26,8 @@ impl GuiApp {
     pub(super) fn mcp_live_base(&mut self, cx: &mut Context<Self>) -> Option<String> {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.settings_ui.save_status = SaveStatus::Error;
-            self.settings_ui.save_error = Some(t("settings.core_offline"));
-            self.notice_warning(t("settings.core_offline"), cx);
+            self.settings_ui.save_error = Some(t("settings.daemon_offline"));
+            self.notice_warning(t("settings.daemon_offline"), cx);
             cx.notify();
             return None;
         }
@@ -37,8 +37,8 @@ impl GuiApp {
                 self.track(rid, Pending::GlobalRead);
             }
             self.settings_ui.save_status = SaveStatus::Error;
-            self.settings_ui.save_error = Some(t("settings.core_offline_read"));
-            self.notice_warning(t("settings.core_offline_read"), cx);
+            self.settings_ui.save_error = Some(t("settings.daemon_offline_read"));
+            self.notice_warning(t("settings.daemon_offline_read"), cx);
             self.settings_ui.pending_input_sync = true;
             cx.notify();
             return None;
@@ -691,7 +691,7 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_warning(t("settings.core_offline"), cx);
+            self.notice_warning(t("settings.daemon_offline"), cx);
             return;
         }
         if self.settings_ui.mcp_control_in_flight {

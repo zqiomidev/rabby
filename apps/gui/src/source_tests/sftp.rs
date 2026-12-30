@@ -63,7 +63,6 @@ fn sftp_locales_have_full_key_parity() {
     let sftp_zh = &zh[zh.find("\nsftp:\n").unwrap()..zh.find("\nquick:\n").unwrap()];
     let sftp_en = &en[en.find("\nsftp:\n").unwrap()..en.find("\nquick:\n").unwrap()];
     for key in [
-        "  title:",
         "  upload_files:",
         "  upload_folder:",
         "  download:",

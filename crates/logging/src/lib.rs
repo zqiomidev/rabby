@@ -14,6 +14,7 @@
 //!   line matching (docs/08 §5). Rendering overlays live in
 //!   `rabby-terminal-render`.
 
+pub mod ansi;
 pub mod async_writer;
 pub mod config;
 pub mod highlights;
@@ -23,18 +24,21 @@ pub mod stats;
 pub mod time;
 pub mod tracing_fmt;
 
+pub use ansi::{strip_ansi, AnsiStripper};
 pub use async_writer::{AsyncLogWriter, LogSink, DROP_FLUSH_TIMEOUT};
 pub use config::{
     default_base_dir, default_log_root, expand_path, group_dir_name, home_dir,
     render_filename_template, render_timestamp_template, resolve_app_dir, resolve_dir_path,
-    safe_file_prefix, sanitize_prefix, validate_filename_template, validate_log_dir,
+    safe_file_prefix, sanitize_prefix, validate_filename_template, validate_highlight_default_name,
+    validate_log_dir,
     validate_timestamp_template, AppLogConfig, AppLogFormat, FilenameTemplateContext,
     HighlightGroupConfig, LogLevel, LoggingConfig, ResolvedAppLog, ResolvedRotation,
     ResolvedSessionLog, RotationConfig, RotationSchedule, SessionLogConfig, SessionLogFormat,
     SessionLogScope, TerminalLoggingConfig, Timezone, DEFAULT_FILENAME_TEMPLATE,
     DEFAULT_HIGHLIGHT_GROUP, DEFAULT_QUEUE_CAPACITY, DEFAULT_TIMESTAMP_TEMPLATE,
     FILENAME_TEMPLATE_VARIABLES, LOG_DIR_ENV, MAX_FILENAME_TEMPLATE_LEN,
-    MAX_TIMESTAMP_TEMPLATE_LEN, TIMESTAMP_TEMPLATE_VARIABLES, UNGROUPED_LOG_DIR,
+    MAX_HIGHLIGHT_DEFAULT_NAME_LEN, MAX_TIMESTAMP_TEMPLATE_LEN, TIMESTAMP_TEMPLATE_VARIABLES,
+    UNGROUPED_LOG_DIR,
 };
 pub use highlights::{
     compile_highlight_pattern, compile_highlight_pattern_for, validate_highlight_rules,
@@ -68,7 +72,6 @@ mod tests {
         assert_eq!(cfg.level(), LogLevel::Info);
         assert!(cfg.level.is_none());
         assert!(!cfg.terminal_input);
-        assert!(!cfg.environment);
         assert_eq!(cfg.timezone, Timezone::Local);
         assert!(cfg.app.enabled);
         assert!(cfg.app.dir.is_none());
@@ -93,6 +96,13 @@ mod tests {
         assert!(cfg.highlights.is_empty());
         assert!(cfg.highlights_enabled);
         assert!(cfg.highlight_groups.is_empty());
+        assert!(cfg.highlight_default_name.is_empty());
+        assert!(validate_highlight_default_name("").is_ok());
+        assert!(validate_highlight_default_name("常用规则").is_ok());
+        assert!(validate_highlight_default_name("   ").is_err());
+        assert!(validate_highlight_default_name("bad\nname").is_err());
+        assert!(validate_highlight_default_name(&"x".repeat(MAX_HIGHLIGHT_DEFAULT_NAME_LEN)).is_ok());
+        assert!(validate_highlight_default_name(&"x".repeat(MAX_HIGHLIGHT_DEFAULT_NAME_LEN + 1)).is_err());
     }
 
     #[test]
@@ -544,6 +554,7 @@ mod tests {
         assert_eq!(cfg.sessions.scope, SessionLogScope::Output);
         assert!(!cfg.sessions.skip_empty_lines);
         assert!(!cfg.sessions.group_dirs);
+        assert!(cfg.sessions.strip_ansi);
         let rot = cfg.sessions.resolved_rotation();
         assert_eq!(rot.max_duration_hours, 0);
         assert_eq!(rot.max_lines, 0);

@@ -101,18 +101,39 @@ impl GuiApp {
                     "settings.highlights.rules_count",
                     &[("count", self.settings.highlights.len().to_string())],
                 );
+                let default_name = self.highlight_default_group_name();
+                let default_edit = row_icon_button(
+                    p,
+                    "hl-group-edit-default",
+                    "edit",
+                    t("common.edit"),
+                    false,
+                    cx,
+                    move |this, _window, cx| {
+                        let name = this.settings.highlight_default_name.clone();
+                        this.set_group_dialog(
+                            GroupDialogKind::HighlightDefault,
+                            Some(GroupDialog {
+                                edit_id: None,
+                                name,
+                                error: None,
+                            }),
+                            cx,
+                        );
+                    },
+                );
                 let default_row = panel_group_row(
                     p,
                     PanelGroupRow {
                         row_id: "hl-group-default".to_string(),
-                        aria_label: t("settings.highlights.default_group"),
+                        aria_label: default_name.clone(),
                         selected: default_selected,
                         dot: if default_selected {
                             p.accent
                         } else {
                             p.text_secondary
                         },
-                        name: t("settings.highlights.default_group"),
+                        name: default_name.clone(),
                         description: default_desc,
                         first: true,
                         is_default: named_default.is_none(),
@@ -127,7 +148,7 @@ impl GuiApp {
                         on_set_default: Box::new(|this, cx| {
                             this.set_default_highlight_group("", cx);
                         }),
-                        actions: Vec::new(),
+                        actions: vec![default_edit],
                     },
                     cx,
                 );
@@ -238,7 +259,7 @@ impl GuiApp {
                 );
 
                 let group_label = if group.is_empty() {
-                    t("settings.highlights.default_group")
+                    default_name.clone()
                 } else {
                     self.settings
                         .highlight_groups
@@ -379,6 +400,7 @@ impl GuiApp {
                 body.push(rule_card.into_any_element());
             }
             HighlightTab::Binding => {
+                let default_name = self.highlight_default_group_name();
                 let groups = self.panel_profile_groups();
                 let group_rows: Vec<(PanelGroup, Vec<(String, String)>)> = groups
                     .into_iter()
@@ -409,7 +431,7 @@ impl GuiApp {
                     {
                         t("settings.common.highlight_off")
                     } else {
-                        t("settings.common.default_group")
+                        default_name.clone()
                     };
                     let kind = PanelDropdown::HlGroup(group.id.clone());
                     let select = self.panel_select(
@@ -486,7 +508,7 @@ impl GuiApp {
                     {
                         t("settings.common.highlight_off")
                     } else {
-                        t("settings.common.default_group")
+                        default_name.clone()
                     };
                     let kind = PanelDropdown::HlSession(id.clone());
                     let select = self.panel_select(

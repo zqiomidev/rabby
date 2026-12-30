@@ -296,7 +296,7 @@ impl GuiApp {
             return;
         }
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_warning(t("settings.core_offline"), cx);
+            self.notice_warning(t("settings.daemon_offline"), cx);
             cx.notify();
             return;
         }
@@ -343,7 +343,7 @@ impl GuiApp {
 
     pub(in crate::gpu_app) fn sync_now(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_warning(t("settings.core_offline"), cx);
+            self.notice_warning(t("settings.daemon_offline"), cx);
             return;
         }
         if self.settings_ui.sync_in_flight {

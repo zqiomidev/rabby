@@ -180,15 +180,15 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(!main_panel.contains("render_session_toolbar"));
     assert!(status_bar.contains("render_status_bar"));
     assert!(status_bar.contains("status-stats"));
-    assert!(status_bar.contains("已连接"));
-    assert!(status_bar.contains("重连中"));
+    assert!(status_bar.contains("common.connected"));
+    assert!(status_bar.contains("common.reconnecting"));
     assert!(status_bar.contains("session-status-bar"));
     assert!(status_bar.contains("status-reconnect"));
     assert!(status_bar.contains("status-recording"));
     assert!(status_bar.contains("on_click"));
-    assert!(status_bar.contains("重新连接"));
-    assert!(status_bar.contains("录制中：点击暂停录制"));
-    assert!(status_bar.contains("暂停"));
+    assert!(status_bar.contains("statusbar.reconnect"));
+    assert!(status_bar.contains("statusbar.recording_pause_tip"));
+    assert!(status_bar.contains("statusbar.recording_pause"));
     assert!(status_bar.contains("font_family(mono_font())"));
     assert!(!topbar.contains("top-reconnect-session"));
     assert!(!topbar.contains("top-recording-toggle"));
@@ -222,6 +222,12 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(term_menu.contains("term-menu-search"));
     assert!(term_menu.contains("term-menu-clear"));
     assert!(term_menu.contains("term-menu-reconnect"));
+    assert!(term_menu.contains("term_menu.copy"));
+    assert!(term_menu.contains("term_menu.paste"));
+    assert!(term_menu.contains("term_menu.select_all"));
+    assert!(term_menu.contains("term_menu.search"));
+    assert!(term_menu.contains("term_menu.clear"));
+    assert!(term_menu.contains("term_menu.reconnect"));
     assert!(term_menu.contains("clear_screen_local"));
     assert!(!app.contains("sidebar_search"));
     // Frameless Tabby title bar + searchable Profile selector dropdown.
@@ -307,17 +313,17 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     // Necessary warnings/errors remain (Core offline / shutdown, quick save,
     // plugin failures, layout/global save).
     for kept in [
-        "notices.core_offline_send",
-        "notices.core_shutting_down",
-        "notices.core_offline_reconnect",
-        "notices.core_offline_logging",
-        "notices.core_offline_plugin",
+        "notices.daemon_offline_send",
+        "notices.daemon_shutting_down",
+        "notices.daemon_offline_reconnect",
+        "notices.daemon_offline_logging",
+        "notices.daemon_offline_plugin",
         "notices.plugin_action_failed",
         "notices.global_builtin_readonly",
         "notices.layout_save_conflict",
         "notices.reconnect_failed_code",
     ] {
-        let source = if kept == "notices.core_offline_plugin" {
+        let source = if kept == "notices.daemon_offline_plugin" {
             source("gpu_app/plugin_actions.rs")
         } else {
             app

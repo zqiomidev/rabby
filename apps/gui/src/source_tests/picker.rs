@@ -140,7 +140,7 @@ fn tabby_picker_quick_connect_password_and_baud_sources() {
         ".masked(true)",
         "FocusTarget::Password",
         "FocusTarget::Root",
-        "notices.core_offline_open",
+        "notices.daemon_offline_open",
         "already_exists",
     ] {
         assert!(app.contains(needle), "gpu_app missing {needle}");

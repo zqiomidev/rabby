@@ -262,6 +262,7 @@ impl GuiApp {
             self.sync_session_logging_feature_gate();
             self.settings.highlight_groups = parsed.highlight_groups.clone();
             self.settings.highlight_default_group = parsed.highlight_default_group.clone();
+            self.settings.highlight_default_name = parsed.highlight_default_name.clone();
             self.settings.highlight_disabled_groups = parsed.highlight_disabled_groups.clone();
             self.settings.highlight_disabled_sessions = parsed.highlight_disabled_sessions.clone();
             self.settings.auto_update = parsed.auto_update;
@@ -437,7 +438,7 @@ impl GuiApp {
                     self.pending_focus = Some(FocusTarget::Terminal);
                     cx.notify();
                 } else if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-                    self.notice_error(t("notices.core_offline_read_profile"), cx);
+                    self.notice_error(t("notices.daemon_offline_read_profile"), cx);
                     self.pending_focus = Some(FocusTarget::Terminal);
                 } else {
                     let read_only = doc.path.starts_with("auto://")
@@ -617,7 +618,7 @@ impl GuiApp {
                             let rid = self.ipc.profile_save(&profile_id, doc.revision, &updated);
                             self.track(rid, Pending::QuickCommandSave { profile_id, command_id });
                         } else {
-                            let msg = t("notices.core_offline_save_quick");
+                            let msg = t("notices.daemon_offline_save_quick");
                             if let Some(dialog) = self.quick_dialog.as_mut() {
                                 dialog.busy = false;
                                 dialog.error = Some(msg.clone());
@@ -951,7 +952,7 @@ impl GuiApp {
                 if self.core_exiting_for_gui {
                     self.finish_gui_exit(cx);
                 } else {
-                    self.notice_warning(t("notices.core_shutting_down"), cx);
+                    self.notice_warning(t("notices.daemon_shutting_down"), cx);
                 }
             }
         }

@@ -140,7 +140,7 @@ impl GuiApp {
             self.on_quick_commands_profile_changed(cx);
             self.fail_quick_commands_actions(
                 actions,
-                &t("notices.core_offline_save_quick"),
+                &t("notices.daemon_offline_save_quick"),
                 cx,
             );
             return;

@@ -133,8 +133,8 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.failed_open = Some((profile_id.to_string(), t("notices.core_offline_open")));
-            self.notice_error(t("notices.core_offline_open"), cx);
+            self.failed_open = Some((profile_id.to_string(), t("notices.daemon_offline_open")));
+            self.notice_error(t("notices.daemon_offline_open"), cx);
             cx.notify();
             return;
         }
@@ -196,7 +196,7 @@ impl GuiApp {
             return;
         };
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_open"), cx);
+            self.notice_error(t("notices.daemon_offline_open"), cx);
             return;
         }
         if self.pending.values().any(|pending| {
@@ -643,7 +643,7 @@ impl GuiApp {
     /// their terminal history.
     pub(crate) fn reconnect_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_reconnect"), cx);
+            self.notice_error(t("notices.daemon_offline_reconnect"), cx);
             return;
         }
         let Some(session) = self.sessions.get(session_id) else {
@@ -674,7 +674,7 @@ impl GuiApp {
     /// Profiles).
     pub(crate) fn request_in_place_reconnect(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_reconnect"), cx);
+            self.notice_error(t("notices.daemon_offline_reconnect"), cx);
             return;
         }
         let rid = self.ipc.session_reconnect(session_id);
@@ -687,7 +687,7 @@ impl GuiApp {
     /// `source=gui`; the GUI never writes log files directly).
     pub(crate) fn toggle_session_logging(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_logging"), cx);
+            self.notice_error(t("notices.daemon_offline_logging"), cx);
             cx.notify();
             return;
         }

@@ -73,7 +73,7 @@ impl GuiApp {
             return;
         }
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_send"), cx);
+            self.notice_error(t("notices.daemon_offline_send"), cx);
             cx.notify();
             return;
         }

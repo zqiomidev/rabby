@@ -27,7 +27,7 @@ use super::util::{mono_font, rp, status_dot, tip, Palette};
 use crate::profile_parse::ProfileMeta;
 use super::widgets::{status_segment, StatusSegment};
 use super::GuiApp;
-use crate::i18n::t;
+use crate::i18n::{t, t_args};
 
 /// Sampled per-session counters plus derived byte rates (GUI-only view state).
 #[derive(Debug, Default)]
@@ -97,15 +97,15 @@ pub(super) fn format_rate(bytes_per_sec: f64) -> String {
     format!("{}/s", format_bytes(rounded))
 }
 
-fn state_label(state: &SessionState) -> &'static str {
-    match state {
-        SessionState::Starting => "连接中",
-        SessionState::Connected => "已连接",
-        SessionState::Disconnected => "已断开",
-        SessionState::Reconnecting => "重连中",
-        SessionState::Failed => "失败",
-        SessionState::Closed => "已关闭",
-    }
+fn state_label(state: &SessionState) -> String {
+    t(match state {
+        SessionState::Starting => "common.connecting",
+        SessionState::Connected => "common.connected",
+        SessionState::Disconnected => "common.disconnected",
+        SessionState::Reconnecting => "common.reconnecting",
+        SessionState::Failed => "common.failed",
+        SessionState::Closed => "common.closed",
+    })
 }
 
 fn shorten(text: &str, max_chars: usize) -> String {
@@ -326,7 +326,7 @@ impl GuiApp {
                         .text_size(p.text_metric(MetricsKey::TextDesc))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(state_color)
-                        .child(SharedString::from(label)),
+                        .child(SharedString::from(label.clone())),
                 ),
             format!("{label} · {raw_name} · {profile_id}"),
             &p,
@@ -336,7 +336,10 @@ impl GuiApp {
             (Some(user), Some(host)) if connection_type == ConnectionType::Ssh && !user.trim().is_empty() => {
                 format!("{user}@{host} · {profile_id}")
             }
-            _ => format!("连接信息：{target}（{profile_id}）"),
+            _ => t_args(
+                "statusbar.target_tip",
+                &[("target", target.clone()), ("id", profile_id.clone())],
+            ),
         };
         let target_seg = tip(
             div()
@@ -373,13 +376,15 @@ impl GuiApp {
                 .text_size(p.text_metric(MetricsKey::TextDesc))
                 .text_color(p.text_secondary)
                 .child(SharedString::from(stats_line)),
-            format!(
-                "上行/下行速率；累计输入 {} / 输出 {}；控制事件 {}；带外应答 {}（{} 字节）",
-                format_bytes(stats.input_bytes),
-                format_bytes(stats.output_bytes),
-                stats.control_events,
-                stats.oob_events,
-                stats.oob_bytes
+            t_args(
+                "statusbar.stats_tip",
+                &[
+                    ("input", format_bytes(stats.input_bytes)),
+                    ("output", format_bytes(stats.output_bytes)),
+                    ("control", stats.control_events.to_string()),
+                    ("oob", stats.oob_events.to_string()),
+                    ("oob_bytes", stats.oob_bytes.to_string()),
+                ],
             ),
             &p,
         );
@@ -471,16 +476,16 @@ impl GuiApp {
         let reconnect_color = if can_reconnect { p.text_primary } else { p.text_secondary };
         let reconnect_id = session_id.clone();
         let reconnect_tip = if can_reconnect {
-            "重新连接当前会话（保留标签与输出）"
+            t("statusbar.reconnect_tip_can")
         } else {
-            "重新连接当前会话"
+            t("statusbar.reconnect_tip")
         };
         let reconnect = status_segment(
             &p,
-            StatusSegment::new("status-reconnect", "重连")
+            StatusSegment::new("status-reconnect", t("statusbar.reconnect"))
                 .icon("rotate")
                 .color(reconnect_color)
-                .aria_label("重新连接")
+                .aria_label(t("statusbar.reconnect_aria"))
                 .tooltip(reconnect_tip)
                 .on_click(move |this, _window, cx| {
                     this.reconnect_session(&reconnect_id, cx);
@@ -521,7 +526,7 @@ impl GuiApp {
         let color = if visible { p.text_primary } else { p.text_secondary };
         status_segment(
             p,
-            StatusSegment::new("status-dock-toggle", "命令栏")
+            StatusSegment::new("status-dock-toggle", t("statusbar.command_bar"))
                 .icon("panel-bottom")
                 .color(color)
                 .aria_label(tooltip.clone())
@@ -544,9 +549,21 @@ impl GuiApp {
     ) -> AnyElement {
         let rec_id = session_id.to_string();
         let (rec_icon, rec_color, rec_tip, rec_label, rec_aria) = if recording {
-            ("pause", p.danger, "录制中：点击暂停录制", "暂停", "暂停录制")
+            (
+                "pause",
+                p.danger,
+                t("statusbar.recording_pause_tip"),
+                t("statusbar.recording_pause"),
+                t("statusbar.recording_pause_aria"),
+            )
         } else {
-            ("play", p.text_secondary, "点击开始录制会话输出", "录制", "开始录制")
+            (
+                "play",
+                p.text_secondary,
+                t("statusbar.recording_start_tip"),
+                t("statusbar.recording_start"),
+                t("statusbar.recording_start_aria"),
+            )
         };
         status_segment(
             p,
@@ -673,12 +690,14 @@ mod tests {
 
     #[test]
     fn state_labels_cover_all_session_states() {
-        assert_eq!(state_label(&SessionState::Starting), "连接中");
-        assert_eq!(state_label(&SessionState::Connected), "已连接");
-        assert_eq!(state_label(&SessionState::Disconnected), "已断开");
-        assert_eq!(state_label(&SessionState::Reconnecting), "重连中");
-        assert_eq!(state_label(&SessionState::Failed), "失败");
-        assert_eq!(state_label(&SessionState::Closed), "已关闭");
+        let _guard = crate::i18n::test_locale_guard();
+        crate::i18n::apply_locale(Some("zh-CN"));
+        assert_eq!(state_label(&SessionState::Starting), t("common.connecting"));
+        assert_eq!(state_label(&SessionState::Connected), t("common.connected"));
+        assert_eq!(state_label(&SessionState::Disconnected), t("common.disconnected"));
+        assert_eq!(state_label(&SessionState::Reconnecting), t("common.reconnecting"));
+        assert_eq!(state_label(&SessionState::Failed), t("common.failed"));
+        assert_eq!(state_label(&SessionState::Closed), t("common.closed"));
     }
 
     #[test]
@@ -833,6 +852,7 @@ mod tests {
         // Icons and segment chrome live in the shared status widget.
         let status_widget = include_str!("widgets/status.rs");
         assert!(status_widget.contains("ui_icon_inline("));
+        assert!(status_widget.contains("line_height(p.text_metric(MetricsKey::LineHeightDesc))"));
         assert!(status_widget.contains("p.metric_rem(MetricsKey::ListRowPaddingX)"));
         let topbar = include_str!("topbar.rs");
         assert!(topbar.contains("IconTier::Nav"));

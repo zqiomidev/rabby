@@ -92,7 +92,7 @@ impl GuiApp {
 
     pub(in crate::gpu_app) fn ui_open_edit_profile(&mut self, id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, crate::ipc_client::ConnectionStatus::Online { .. }) {
-            self.notice_error(t("connections.error.core_offline"), cx);
+            self.notice_error(t("connections.error.daemon_offline"), cx);
             return;
         }
         let rid = self.ipc.profile_read(id);
@@ -106,7 +106,7 @@ impl GuiApp {
 
     pub(in crate::gpu_app) fn ui_open_duplicate_profile(&mut self, id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, crate::ipc_client::ConnectionStatus::Online { .. }) {
-            self.notice_error(t("connections.error.core_offline"), cx);
+            self.notice_error(t("connections.error.daemon_offline"), cx);
             return;
         }
         let rid = self.ipc.profile_read(id);
@@ -147,7 +147,7 @@ impl GuiApp {
         };
         if !matches!(self.connection, crate::ipc_client::ConnectionStatus::Online { .. }) {
             self.connections_ui.delete_profile = Some(confirm);
-            self.notice_error(t("connections.error.core_offline"), cx);
+            self.notice_error(t("connections.error.daemon_offline"), cx);
             return;
         }
         let rid = self.ipc.profile_delete(&confirm.id);

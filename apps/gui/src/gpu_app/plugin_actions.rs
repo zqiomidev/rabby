@@ -76,7 +76,7 @@ impl GuiApp {
     ) {
         self.plugin_menu_open = false;
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_plugin"), cx);
+            self.notice_error(t("notices.daemon_offline_plugin"), cx);
             cx.notify();
             return;
         }

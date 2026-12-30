@@ -13,6 +13,7 @@ use rabby_theme::MetricsKey;
 use super::util::{rp, Palette};
 use super::widgets::{menu_panel, menu_row, MenuRow};
 use super::GuiApp;
+use crate::i18n::t;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TermMenuAction {
@@ -28,15 +29,16 @@ fn action_row(
     action: TermMenuAction,
     id: &'static str,
     icon_name: &'static str,
-    label: &'static str,
+    label: String,
     p: &Palette,
     cx: &mut Context<GuiApp>,
 ) -> AnyElement {
+    let tip_text = label.clone();
     menu_row(
         p,
         MenuRow::new(id, label)
             .icon(icon_name)
-            .tooltip(label)
+            .tooltip(tip_text)
             .on_click(move |this, window, cx| {
                 this.on_term_menu_action(action, window, cx);
             }),
@@ -76,15 +78,15 @@ impl GuiApp {
             + actions.len().saturating_sub(1) as f32 * gap_px;
         let mut rows: Vec<AnyElement> = Vec::with_capacity(actions.len());
         for action in actions {
-            let (id, icon_name, label) = match action {
-                TermMenuAction::Copy => ("term-menu-copy", "copy", "复制"),
-                TermMenuAction::Paste => ("term-menu-paste", "paste", "粘贴"),
-                TermMenuAction::SelectAll => ("term-menu-select-all", "select-all", "全选"),
-                TermMenuAction::Search => ("term-menu-search", "search", "查找"),
-                TermMenuAction::Clear => ("term-menu-clear", "clear", "清屏"),
-                TermMenuAction::Reconnect => ("term-menu-reconnect", "rotate", "重新连接"),
+            let (id, icon_name, label_key) = match action {
+                TermMenuAction::Copy => ("term-menu-copy", "copy", "term_menu.copy"),
+                TermMenuAction::Paste => ("term-menu-paste", "paste", "term_menu.paste"),
+                TermMenuAction::SelectAll => ("term-menu-select-all", "select-all", "term_menu.select_all"),
+                TermMenuAction::Search => ("term-menu-search", "search", "term_menu.search"),
+                TermMenuAction::Clear => ("term-menu-clear", "clear", "term_menu.clear"),
+                TermMenuAction::Reconnect => ("term-menu-reconnect", "rotate", "term_menu.reconnect"),
             };
-            rows.push(action_row(action, id, icon_name, label, &p, cx));
+            rows.push(action_row(action, id, icon_name, t(label_key), &p, cx));
         }
 
         let vw = self.viewport.0;

@@ -262,7 +262,7 @@ impl GuiApp {
         }
         if !matches!(self.connection, crate::ipc_client::ConnectionStatus::Online { .. }) {
             if let Some(active) = self.password_dialog.as_mut() {
-                active.error = Some(t("notices.core_offline_open"));
+                active.error = Some(t("notices.daemon_offline_open"));
             }
             cx.notify();
             return;
@@ -327,7 +327,7 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.connection, crate::ipc_client::ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_read_profile"), cx);
+            self.notice_error(t("notices.daemon_offline_read_profile"), cx);
             return;
         }
         let Some(session) = self.sessions.get(session_id) else {
@@ -403,7 +403,7 @@ impl GuiApp {
                 profile_id,
             } => {
                 if !matches!(self.connection, crate::ipc_client::ConnectionStatus::Online { .. }) {
-                    self.notice_error(t("notices.core_offline_read_profile"), cx);
+                    self.notice_error(t("notices.daemon_offline_read_profile"), cx);
                     self.pending_focus = Some(FocusTarget::Terminal);
                 } else {
                     let rid = self.ipc.profile_read(&profile_id);

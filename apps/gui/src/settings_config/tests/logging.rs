@@ -45,6 +45,53 @@ use serde_yaml::Value;
     }
 
     #[test]
+    fn logging_dir_target_uses_configured_or_default_sessions_dir() {
+        let default_target = logging_dir_target("");
+        assert!(default_target.ends_with("sessions"), "{default_target:?}");
+        assert_eq!(
+            logging_dir_target("   "),
+            default_target,
+            "blank config falls back to default sessions dir"
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let abs = tmp.path().join("custom-logs");
+        assert_eq!(
+            logging_dir_target(&abs.to_string_lossy()),
+            abs,
+            "absolute configured dir is used as-is"
+        );
+        let relative = logging_dir_target("logs/custom");
+        assert!(relative.is_absolute(), "{relative:?}");
+        assert!(relative.ends_with("logs/custom"), "{relative:?}");
+    }
+
+    #[test]
+    fn logging_form_round_trips_highlight_default_name_and_strip_ansi_and_rejects_environment() {
+        let base = "# keep global comment\nlogging:\n  highlight_default_name: 常用规则\n  sessions:\n    # keep sessions comment\n    format: text\n    strip_ansi: false\n";
+        let mut form = parse_logging_form(base);
+        assert_eq!(form.highlight_default_name, "常用规则");
+        assert!(!form.sessions_strip_ansi);
+        assert!(validate_logging_form(&form).is_empty());
+        form.highlight_default_name = "Ops".into();
+        form.sessions_strip_ansi = true;
+        let patched = patch_logging_form(base, &form);
+        assert!(patched.contains("# keep global comment"), "{patched}");
+        assert!(patched.contains("# keep sessions comment"), "{patched}");
+        let parsed: Value = serde_yaml::from_str(&patched).unwrap();
+        assert_eq!(parsed["logging"]["highlight_default_name"].as_str(), Some("Ops"));
+        assert_eq!(parsed["logging"]["sessions"]["strip_ansi"].as_bool(), Some(true));
+        assert!(parsed["logging"].get("environment").is_none());
+        let reparsed = parse_logging_form(&patched);
+        assert_eq!(reparsed.highlight_default_name, "Ops");
+        assert!(reparsed.sessions_strip_ansi);
+
+        form.highlight_default_name = "   ".into();
+        assert!(!validate_logging_form(&form).is_empty());
+        form.highlight_default_name = "x".repeat(rabby_logging::MAX_HIGHLIGHT_DEFAULT_NAME_LEN + 1);
+        assert!(!validate_logging_form(&form).is_empty());
+    }
+
+    #[test]
     fn patch_yaml_block_replaces_nested_section() {
         let base = "logging:\n  # keep\n  highlights:\n    - id: old\n      pattern: OLD\n  timezone: utc\n";
         let groups = std::collections::BTreeMap::from([(

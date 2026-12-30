@@ -716,7 +716,7 @@ connection:
             "read_only",
             "save_failed_code",
             "delete_failed",
-            "core_offline",
+            "daemon_offline",
             "unsupported_kind",
         ] {
             required.push(format!("connections.error.{key}"));

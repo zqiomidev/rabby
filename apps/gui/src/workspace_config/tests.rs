@@ -468,6 +468,12 @@ logging:
         let settings = parse_global_settings(yaml);
         assert_eq!(settings.highlight_default_group, "prod");
         assert_eq!(settings.named_default_highlight_group(), Some("prod"));
+        let named = parse_global_settings(
+            "logging:\n  highlight_default_name: \"常用规则\"\n  highlights: []\n",
+        );
+        assert_eq!(named.highlight_default_name, "常用规则");
+        let unnamed = parse_global_settings("logging:\n  highlights: []\n");
+        assert!(unnamed.highlight_default_name.is_empty());
         // Unbound sessions use the named default group's rules.
         assert_eq!(settings.resolve_highlight_rules("plain")[0].id, "prod");
         // Unknown or sentinel values normalize to the implicit default group.
