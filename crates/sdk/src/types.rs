@@ -678,6 +678,26 @@ pub struct CoreMetrics {
     pub hook_events_delivered: u64,
     pub hook_events_dropped: u64,
     pub hook_events_failed: u64,
+    #[serde(default)]
+    pub encode_p50_us: u64,
+    #[serde(default)]
+    pub encode_p95_us: u64,
+    #[serde(default)]
+    pub encode_p99_us: u64,
+    #[serde(default)]
+    pub decode_p50_us: u64,
+    #[serde(default)]
+    pub decode_p95_us: u64,
+    #[serde(default)]
+    pub decode_p99_us: u64,
+    #[serde(default)]
+    pub outbox_delta_queue_depth: u64,
+    #[serde(default)]
+    pub outbox_delta_queue_max: u64,
+    #[serde(default)]
+    pub shm_fallback_too_large: u64,
+    #[serde(default)]
+    pub shm_fallback_full: u64,
 }
 
 /// `system.hello` result (protocol version + capabilities).
@@ -961,6 +981,16 @@ impl From<rabby_protocol::CoreMetrics> for CoreMetrics {
             hook_events_delivered: value.hook_events_delivered,
             hook_events_dropped: value.hook_events_dropped,
             hook_events_failed: value.hook_events_failed,
+            encode_p50_us: value.encode_p50_us,
+            encode_p95_us: value.encode_p95_us,
+            encode_p99_us: value.encode_p99_us,
+            decode_p50_us: value.decode_p50_us,
+            decode_p95_us: value.decode_p95_us,
+            decode_p99_us: value.decode_p99_us,
+            outbox_delta_queue_depth: value.outbox_delta_queue_depth,
+            outbox_delta_queue_max: value.outbox_delta_queue_max,
+            shm_fallback_too_large: value.shm_fallback_too_large,
+            shm_fallback_full: value.shm_fallback_full,
         }
     }
 }

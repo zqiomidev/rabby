@@ -179,6 +179,7 @@ impl ClientOutbox {
             return;
         }
         state.deltas.push_back(delta);
+        self.metrics.record_outbox_depth(state.deltas.len() as u64);
         drop(state);
         self.notify.notify_one();
     }
