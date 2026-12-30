@@ -5,7 +5,7 @@ summary: "跨任务工程、流程、文档、Skill 与架构优化项的持续�
 type: process
 status: current
 order: 13
-updated: 2026-12-29
+updated: 2026-12-30
 tags: [process, ledger, improvement]
 ---
 
@@ -20,10 +20,10 @@ tags: [process, ledger, improvement]
 > 状态：`open` / `in-progress` / `done` / `deferred` / `needs-decision`
 > 优先级：`P0` 阻塞或规范冲突（立即修） / `P1` 基础设施与验证（近期修） / `P2` 工程优化（排期修） / `P3` 需产品/架构拍板或长期项
 
-- 最后更新：2026-12-29
+- 最后更新：2026-12-30
 - 本轮 P0/P1（已处理，见 §4）：AGENTS/docs 文档冲突收敛、优化账本与自我提升 Skill、测试/构建并发规范与脚本、GUI e2e 脚本向 UIA/新 UI 适配、locale 死 key 清理。
 - 兼容清理阶段 1–3 已完成并线性整合（见 §4 与 OPT-014）；`docs/PROGRESS.md`、`CHANGELOG.md`、`AGENTS.md` 已同步本轮无注释模板与 `local-default` 删除语义。
-- 待处理：P2 10 项 + P3 6 项（见 §2/§3；2026-12-29 新增 OPT-016 自动更新真机验证缺口、OPT-018 配置同步管理面、OPT-019 cargo-parallel 陈旧锁；OPT-017 优雅退出 RPC 去重已随合并完成），其中 OPT-003 部分已由 WT1 `refactor/ui-module-split` 与 2026-12-28 共享控件整合覆盖；2026-12-28 已落地方案 B/下拉交互/统一路径控件/高亮与快速命令布局/缓存行数/虚拟会话组/常规页增强/Windows 打包（见 §4）；2026-12-29 已合并 9 个功能/修复分支并统一 CLI/MCP/优雅退出/SFTP/设置/主题契约（见 §4），其余条目保持待处理。
+- 待处理：P2 11 项 + P3 6 项（见 §2/§3；2026-12-29 新增 OPT-016 自动更新真机验证缺口、OPT-018 配置同步管理面、OPT-019 cargo-parallel 陈旧锁；2026-12-30 新增 OPT-020 外观终端预览字重面能力提示缺失；OPT-017 优雅退出 RPC 去重已随合并完成），其中 OPT-003 部分已由 WT1 `refactor/ui-module-split` 与 2026-12-28 共享控件整合覆盖；2026-12-28 已落地方案 B/下拉交互/统一路径控件/高亮与快速命令布局/缓存行数/虚拟会话组/常规页增强/Windows 打包（见 §4）；2026-12-29 已合并 9 个功能/修复分支并统一 CLI/MCP/优雅退出/SFTP/设置/主题契约（见 §4），其余条目保持待处理。
 
 ## 2. 待处理优化项（P2-P3）
 
@@ -48,6 +48,7 @@ tags: [process, ledger, improvement]
 | OPT-017 | P2 | 流程协作/协议 | Issue #12 自动更新任务 | 并行分支同时实现“关闭 GUI 退出 Core daemon 的优雅退出 RPC”：本分支最小实现 `Request::SystemShutdown`（`system.shutdown`）+ `CoreState::shutdown_notify` + main loop select，与另一分支的 RPC/退出流程可能重名或语义重叠 | 合并时统一为单一协议方法与共享客户端 helper（`update::shutdown_core_gracefully` 可改为复用 `core-client` 方法），删除重复实现并同步 docs/02/09 | done |
 | OPT-018 | P3 | 架构/CLI/同步 | 配置同步收尾（WT1） | 配置同步已有 GUI + Core RPC（`sync.status`/`sync.run`/`sync.setPassword`），但 `core-client`/CLI 无 `sync` 子命令、MCP 无同步工具、SDK 仅暴露 `syncStatus` 事件；与“CLI/MCP 共用 core-client”的长期架构存在管理面缺口 | 产品/架构拍板是否增加 CLI `sync status/run`（不含密码读取，密码仅 `secret set` 或明确交互输入）及是否向 SDK 暴露只读状态；再扩展 `core-client` 与测试 | needs-decision |
 | OPT-019 | P2 | 流程协作/构建 | WT2 串口/终端修复任务 | `scripts/dev/cargo-parallel.sh` 的锁目录在 owner 进程异常退出后残留（本轮 wt-5 owner pid=187 已无进程，wt-2/wt-4 等待 10+ 分钟），只能人工删除或等 1800s 超时 | 在等锁循环中校验 owner pid 存活/锁 mtime，安全回收陈旧锁并记录日志；保留活跃构建互斥，补脚本自测/文档 | open |
+| OPT-020 | P2 | 架构/字体渲染 | 外观→终端预览任务 | 预览按字体要求的字重（如 400/700）渲染，但 GPUI 当前 API 未暴露字体实际提供的字重面；单字重字体（如仅 Regular 的 Cascadia 变体）下正常/粗体粗细细微调整可能映射到同一字面，界面无法提示“该字体未提供对应字重面”（当前仅在 docs/12 说明） | 评估通过字体系统/fontdb 查询可用字重面并在预览摘要/提示中显示能力限制（不伪造字重）；补充纯逻辑或 GPUI 测试 | open |
 
 ## 3. 需产品/架构拍板清单
 

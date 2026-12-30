@@ -5,7 +5,7 @@ summary: "居中分组卡片、图标按角色分档（主图标 24 / 侧栏导�
 type: spec
 status: current
 order: 12
-updated: 2026-12-29
+updated: 2026-12-30
 tags: [ui, design, tabby, tokens]
 ---
 
@@ -67,6 +67,7 @@ tags: [ui, design, tabby, tokens]
 ### 2.2 布局
 
 - 设置内容列**水平居中**：`max_w(metrics.content.max_width)` + 居中（`justify_center` 或等宽左右留白），不贴导航、不横向拉满窗口。
+- `PageShell` 支持可选 `pinned` 固定区：传入固定子项后，页面标题、可选说明与固定子项保持自然高度（`flex_shrink_0`，窗口较矮时不被挤压变形），其余内容进入独立的 `overflow_y_scroll` 垂直滚动区（`flex_1` + `min_h(0)`）；固定区与滚动区均保持 `content.max_width` 居中列宽。目前用于「外观 → 终端」固定预览卡布局。
 - 分组卡片：把同一语义块的配置收进一张圆角卡片（`section_card` 共享组件），卡片底色 `bg.card`、边框 `border.subtle`、行间细分隔线 `border.subtle`；卡片标题 `14px semibold`，卡片之间留 `metrics.card.gap`，卡片内边距 `metrics.card.padding_x/y`。不为每一行单独套卡片。
 - **设置页侧边栏采用方案 B（内嵌圆角面板，与内容区方案 A 并行）**：`settings-view` 外层以 `metrics.space.sm` 留白（背景 `bg.canvas`），左侧导航与右侧内容间保留 `metrics.space.sm` 间距；`settings-nav` 为独立圆角卡片（`bg.surface` + 四边 `border.subtle` + `radius.lg`），宽度 `metrics.nav.width`（默认 200）与标签宽度 190 解耦，条目无内部滚动条、无底部固定项与底部 spacer；选中态用柔和 `bg.active` + `text.primary`，不用满底 accent；**不渲染「返回工作区」入口，底部不渲染用户/头像/账户卡片**。设置下拉浮层无锚点兜底 x 偏移按「外边距 + 导航宽 + 间距」计算。
 - 页面标题 `metrics.text.title`（字重 600），页面说明可选、1 行、`13px muted`。
@@ -127,7 +128,7 @@ tags: [ui, design, tabby, tokens]
   - `常规` 顶部统一 `TabStrip` 分两页：`基础`（默认，id `settings-general-tab-basic`）与 `关于与帮助`（id `settings-general-tab-about`，完整承载原关于与帮助页内容，不重复嵌套 `PageShell` 标题；切换时释放隐藏输入焦点/下拉状态）。
     - `基础`：卡片「语言与系统」（语言、`settings-general-close-behavior` 关闭窗口时共享下拉（`app.close_behavior`：`tray` 最小化到托盘 / `exit` 退出程序，默认 `tray`，仅 Windows 显示，即时写回）、`settings-general-exit-daemon` 退出程序时关闭后台服务开关（`app.exit_daemon_on_gui_close`，默认 `true`，即时写回 `global.yaml` 并热生效）、Windows Shell 集成开关、`settings-general-autostart` 开机自启动开关；后两项仅 Windows，状态来自真实 HKCU 注册表）、卡片「启动与恢复」（`settings-window-restore-layout` 恢复上次布局、`settings-general-restore-sessions` 启动时恢复上次打开的会话 → `workspace.restore_sessions` 默认 `true`；`false` 时忽略已保存 `open_profiles`、Core 无存活会话时仅打开默认终端，Core 已存活会话仍附着）、卡片「重置」（`settings-general-reset` 恢复默认设置按钮，打开共享 `Dialog` 二次确认；将 `global.yaml` 写回无注释默认全局模板并把 `quick-commands` Profile 重置为内置默认（`clear`/`help`），保留用户创建的连接配置/用户主题与密钥链秘密，经 Core `profile.save`/`profile.create` 写入并刷新 GUI；不自动重启 Core 或关闭现有会话）。
     - 窗口/界面外观项移入「外观 → 界面」；外部编辑器配置项（`app.editor` / `RABBY_EDITOR` / `EDITOR`）已彻底移除，仅保留文件夹打开。
-  - `外观` 使用顶部 Tab 分三组：`界面`（`settings-appearance-tab-interface`，默认 Tab：界面字体 `settings-window-ui-font`、界面字号 `settings-window-ui-size`（显示 px 单位；仅调整 UI 文字与行高，不影响控件/图标/间距）、放大模式 `settings-window-ui-scale`（默认 100%；整体缩放控件/图标/间距/栏位/浮层，不影响终端网格与终端字体）、间隔/密度 `settings-window-density`）、`终端`（id `settings-appearance-tab-terminal`：终端字体、字号（显示 px 单位）、连字、正常/粗体字体粗细下拉、行间距、光标形状下拉（方块/竖线/下划线）、光标闪烁开关与实时预览；预览同步反映字体、行高、光标形状与闪烁）与 `配色方案`（`settings-appearance-tab-colors`：主题模式、当前配色预览、深色/浅色 Tab、主题卡片与「导入主题」入口，不重复页面标题）；切换外层 Tab 释放隐藏输入焦点并清理下拉/快捷键捕获状态。
+  - `外观` 使用顶部 Tab 分三组：`界面`（`settings-appearance-tab-interface`，默认 Tab：界面字体 `settings-window-ui-font`、界面字号 `settings-window-ui-size`（显示 px 单位；仅调整 UI 文字与行高，不影响控件/图标/间距）、放大模式 `settings-window-ui-scale`（默认 100%；整体缩放控件/图标/间距/栏位/浮层，不影响终端网格与终端字体）、间隔/密度 `settings-window-density`）、`终端`（id `settings-appearance-tab-terminal`：页面标题与 Tab 固定在顶部，预览卡紧接 Tab 下方固定显示（紧凑 6 行始终可见，`PageShell` 固定区不随控件滚动、不被压缩），下方「终端字体」「字体样式」「光标」三张卡片进入独立垂直滚动区，不改变 `content.max_width` 居中内容列宽；卡片内控件含终端字体、字号（显示 px 单位）、连字、正常/粗体字体粗细下拉、行间距、光标形状下拉（方块/竖线/下划线）、光标闪烁开关。预览与终端共用同一字体解析：`terminal_layout::terminal_font_spec`（`effective_terminal_font` + 回退链 + 连字 + 正常/粗体字重 + 行高）+ `TerminalMetrics::measure`（`resolve_mono_family` 的已安装且等宽校验与 Cascadia/Consolas 回退、CJK/emoji `FontFallbacks`，并按实际字体 shaping 计算 cell 宽/行高，不再使用裸字体族或近似宽度）；预览样例明确区分正常字重（`$ ls -la`、文件元信息、当前界面语言 i18n 样例句，zh-CN 中文 / en-US 英文）与粗体字重（用户名、高亮文件名、`> ` 提示符），固定保留中文 + 符号/emoji 回退与 `=>`/`!=` 连字样例行、ANSI 绿/黄/青/品红颜色与光标形状/闪烁；预览顶部摘要显示当前解析后的字体族、字号、正常字重、粗体字重与行高（中英文 locale，tokens 字号/颜色）。字体本身缺少对应字重面时按字体实际能力渲染，不伪造字重；修改字体/字号/行高/连字/字重/光标后经乐观更新立即反映到预览）与 `配色方案`（`settings-appearance-tab-colors`：主题模式、当前配色预览、深色/浅色 Tab、主题卡片与「导入主题」入口，不重复页面标题；配色预览同样使用终端字体解析与实测 cell/行高）；切换外层 Tab 释放隐藏输入焦点并清理下拉/快捷键捕获状态。
   - 字体下拉：终端字体与界面字体枚举系统已安装字体（Windows 读取 HKLM/HKCU `Fonts` 注册表项并缓存，去重排序；常见等宽/界面字体置前，当前配置值保留在首项/系统默认后，非 Windows 或读取失败回退内置精选列表），长列表在下拉面板内可滚动。
   - 主题导入：`配色方案` Tab 页头操作按钮 `settings-theme-import`（原生单文件选择器，支持 `.yaml`/`.yml`/`.json`；`gpui-pre 0.3.12` 无原生扩展名过滤 API，提示文本标注扩展名并在读取前做扩展名/文件名校验与规范化，严格校验/转换规则见 docs/07 §10）；与内置或已有配置冲突时显示共享 `Dialog`（id `theme-import-dialog`，含主题名与预览，按钮 `theme-import-overwrite` / `theme-import-rename` / `theme-import-cancel`），保存经 Core `profile.create`/`profile.save` 并立即热加载到主题列表；失败（含语法/schema 校验失败）以本地化明确错误提示且不写入 Core。
   - Shell 集成：资源管理器目录/目录背景右键「Open Rabby here」调用当前 GUI `--open-dir <目录>`；已有 GUI 窗口时经本地 GUI 握手 socket 在现有窗口新开终端并置前，未运行时启动 GUI 后在目录打开终端；Core 选择默认终端 Profile 时要求其为本地终端（local），若默认是 SSH/WSL/串口/Telnet 等则回退到检测到的本地 PowerShell/CMD，并仅对本次会话覆盖 `cwd` 为所选目录。
