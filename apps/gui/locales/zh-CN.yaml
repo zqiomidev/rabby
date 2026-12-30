@@ -577,7 +577,7 @@ settings:
     token:
       generate: "重新生成"
       eye: "显示 / 隐藏 Token"
-      desc: "默认生成 64 位安全 Token，仅显示首尾各 4 位"
+      desc: "默认生成 64 位安全 Token"
       regenerated: "Token 已重新生成"
     install_prompt_button: "复制配置"
     install_prompt_copied: "MCP 配置已复制（含完整 Token）"
@@ -681,7 +681,7 @@ settings:
       memory: "默认内存上限（MiB）"
       memory_desc: "单个 WASM 插件可使用的最大线性内存，范围 1–64 MiB"
       fuel: "默认 CPU 配额（Fuel）"
-      fuel_desc: "单次 WASM 动作可消耗的 Wasmtime fuel（CPU 预算），范围 1000–10000000000"
+      fuel_desc: "单次 WASM 动作可消耗的 CPU 配额，范围 1000–10000000000"
       timeout: "默认执行超时（毫秒）"
       timeout_desc: "单次 WASM 动作的最长执行时间，范围 100–60000 毫秒"
       error:
