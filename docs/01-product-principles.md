@@ -5,7 +5,7 @@ summary: "Rabby 定位、核心原则、范围边界与明确不做项"
 type: guide
 status: current
 order: 1
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # 产品原则与范围
@@ -50,7 +50,7 @@ updated: 2026-12-29
 - 顶栏「设置」胶囊打开内置设置主内容区视图（不占用标签位；Esc/Ctrl+W/点击终端返回），左侧 12 项分类：常规（基础 / 关于与帮助 Tab）、外观、配置和连接、终端、配置同步、快捷键、插件、配置文件、会话日志、高亮、快速命令、MCP。
 - 无传统独立设置窗口/侧边栏/内置代码编辑器；只保留主流程必需控件，次要操作放菜单/tooltip/hover。
 - 连接选择器、快速连接、SSH 密码框、串口波特率选择统一为 Tabby 顶部浮层风格；选择器无右键菜单。
-- 状态栏最右固定「重新连接」，左侧依次「日志录制」「命令栏显隐」（对应功能总开关关闭时该段不渲染），SSH 会话额外显示「SFTP 文件」按钮（打开右侧文件侧边栏）；日志录制调用 Core 原生 `session.logging`，底部快速命令/输入栏为 GUI 原生功能（快捷命令数据存于 Core 管理的 `kind: quick-commands` Profile，经 `profile.*` RPC 读写 `profiles/` YAML），SFTP 由 Core 统一后端、GUI 仅展示与请求（docs/15）。
+- 状态栏右侧操作段固定顺序为 `[插件更多（如有）] → [SFTP 文件（仅 SSH）] → [命令栏显隐] → [日志录制] → [外部插件状态段（如有）] → [修改波特率（仅串口）] → [重新连接（最右）]`（受功能总开关关闭而省略的原生段不占位，详见 docs/12 §4；SSH 会话通过「SFTP 文件」打开右侧文件侧边栏）；日志录制调用 Core 原生 `session.logging`，底部快速命令/输入栏为 GUI 原生功能（快捷命令数据存于 Core 管理的 `kind: quick-commands` Profile，经 `profile.*` RPC 读写 `profiles/` YAML），SFTP 由 Core 统一后端、GUI 仅展示与请求（docs/15）。
 - 秘密（Keychain、SSH 密码/passphrase、MCP Token、`secret://` 解析值）永远不进入界面明文、日志、错误、MCP/SDK/插件载荷。
 
 ## 3. 用户任务

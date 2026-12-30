@@ -24,7 +24,7 @@ tags: [ui, design, tabby, tokens]
 - **即时生效、无非必要「应用/保存」按钮（强制）**：设置项变更后立即写回 Core 并热更新，不要求用户点「应用」「保存」；页面不渲染常驻的应用/保存按钮与「已保存」静态提示，保存结果用短时 Toast。仅当某一块配置的多个字段必须联动编辑、需成组校验后一次性生效时（如编辑配置弹窗的多字段表单），才在该区块保留一个主操作按钮。
 - **全令牌化、零硬编码（强制）**：颜色走 `crates/theme` 语义 token（`tokens:` / `icons:`），尺寸走 `metrics:` 数值令牌（与颜色并列，同由 `kind: theme` / `global.yaml` 配置文件驱动）；UI 源码禁止裸 `rgb()`/`#RRGGBB`/散写 `px()` 尺寸。改一份配置文件即可整体改变配色与疏密。
 - **侧边栏不放「返回工作区」，底部不放用户/账户信息**：不渲染「返回工作区」入口，不渲染登录用户、头像、账号名或账户齿轮；「关于与帮助」已并入「常规」页作为分页 Tab，不再单独占据导航项。
-- **Tabby 控件形态参考**：设置页、配置和连接页/弹窗、连接选择器与浮层以 Tabby 截图和源码为准（参考 `D:\Workplace\Codes\tabby-ui-preview\preview\`）；只取「左文字 + 右控件 + 顶部分页 + anchored 下拉 + 紧凑弹窗头尾」的控件形态，不照搬其小图标与左对齐平铺密度。
+- **Tabby 控件形态参考**：设置页、配置和连接页/弹窗、连接选择器与浮层以 Tabby 截图和源码为准（参考 `D:\Workplace\Codes\tabby-ui-preview\preview\`，页面映射见 Skill `references/tabby-reference.md`）；只取「左文字 + 右控件 + 顶部分页 + anchored 下拉 + 紧凑弹窗头尾」的控件形态，不照搬其小图标/图标尺寸与左对齐平铺密度；图标统一遵循 Rabby 自有线性 SVG 分档规范（§2.3），不照搬 Tabby 图标。
 - **按实际功能组织页面，不逐页复刻 Tabby**：Tabby 的分类可作参考，但 Rabby 功能较少时应合并/裁剪页面，不为对齐 Tabby 保留空页、重复页或无效控件；导航以最终功能清单为准（见 `docs/PROGRESS.md` 待办）。
 - **清晰、克制、留白**：参考 Apple HIG（清晰、层次、一致性）与 Claude/Anthropic 的安静、高可读界面风格；减少装饰、减少说明文字、避免信息密度过高。
 - **Tabby 表单范式**：左侧标题 + 简短说明，右侧控件；同页所有行严格对齐；长页面按语义分 Tab。
@@ -111,6 +111,7 @@ tags: [ui, design, tabby, tokens]
 
 ### 3.5 按钮与操作
 - **默认不渲染「应用/保存」按钮**：设置项即时生效并写回 Core，结果以短时 Toast 提示；不显示常驻「已保存」状态文字。仅当某块配置的多个字段必须联动编辑、成组校验后一次性生效时（如编辑配置弹窗的多字段表单），才在该区块保留唯一主操作按钮（accent 填充，高 `metrics.control.height`），取消为次按钮、操作区右对齐。MCP 页「监听与认证」也已改为防抖校验即时写回，不保留保存按钮。
+- **短时 Toast 反馈**：操作结果使用紧凑、自动消失的共享 notice toast（信息/成功约 2s 自动关闭，警告约 4s 自动关闭，错误保留至用户手动关闭；样式走共享 `toast_surface` 与主题令牌）；不使用常驻状态文字替代反馈。
 - 图标按钮内图标按角色取 `metrics.icon.size.inline`（16×16，按钮内）或 `metrics.icon.size.nav`（24×24，独立操作），命中区 ≥ `32×32`。
 - 顶栏右侧应用操作为文字胶囊按钮（共享 `pill_button`）：`选择配置`（`open-profile-picker`，browsers 16px 图标 + 文案，无尾部箭头，tooltip/aria 说明 `Ctrl+Shift+P`）+ `设置`（`open-global`，gear 16px 图标 + 文案）；高度 `metrics.top_bar.pill_height`（32）、宽度 `metrics.top_bar.pill_picker_width/pill_settings_width`（128/96，全令牌化，中英文标签截断不溢出）、圆角 `radius.full`、`bg.surface` + `border.subtle`（active 用 `bg.active` + `text.primary`），两者与窗口控制按钮之间以 `border.subtle` 细竖线分隔；左侧只保留标签 + 溢出 + `+`，所有标签溢出与 `picker_button_rect` 使用同一组宽度令牌。
 - 危险操作（删除）需二次确认；确认弹窗与页面风格一致，不在页面塞重复入口。
@@ -124,6 +125,8 @@ tags: [ui, design, tabby, tokens]
 
 ## 4. 页面与分页
 
+- **配置读写边界**：设置页与配置和连接页的全部配置均经 Core `profile.*` RPC 读写 `global.yaml`/Profile，保存与行级 patch 保留用户已有 YAML 注释；内置/生成的最小 Profile 与 `global.yaml` 模板不带注释（详见 [03-profile-spec.md](03-profile-spec.md)、[04-config-system.md](04-config-system.md)）。
+- **原生能力边界**：日志录制是 Core 原生功能（`rabby_logging::SessionLogSink` + `session.logging` RPC + CLI `logs`），底部快速命令/输入栏是 GUI 原生功能，快捷命令数据存于 Core 管理的 `kind: quick-commands` Profile（内置 `id: quick-commands`，经 Core `profile.*` RPC 读写 `profiles/` YAML）；二者不受 `plugins.entries` 控制，不保留旧内置插件 ID/旧插件数据的迁移兼容。可安装插件仅保留 `kind: external`（独立进程）与 `kind: wasm`（Core 内嵌 Wasmtime 沙箱、无 UI 贡献）。详见 [08-logging.md](08-logging.md)、[10-plugin-sdk.md](10-plugin-sdk.md)、[03-profile-spec.md](03-profile-spec.md)。
 - **设置导航**（12 项，顺序固定）：常规、外观、配置和连接、终端、配置同步、快捷键、插件、配置文件、会话日志、高亮、快速命令、MCP；「会话日志」前设分组间隔；「关于与帮助」已并入「常规」页作为分页 Tab，不再单独占导航项。
   - `常规` 顶部统一 `TabStrip` 分两页：`基础`（默认，id `settings-general-tab-basic`）与 `关于与帮助`（id `settings-general-tab-about`，完整承载原关于与帮助页内容，不重复嵌套 `PageShell` 标题；切换时释放隐藏输入焦点/下拉状态）。
     - `基础`：卡片「语言与系统」（语言、`settings-general-close-behavior` 关闭窗口时共享下拉（`app.close_behavior`：`tray` 最小化到托盘 / `exit` 退出程序，默认 `tray`，仅 Windows 显示，即时写回）、`settings-general-exit-daemon` 退出程序时关闭后台服务开关（`app.exit_daemon_on_gui_close`，默认 `true`，即时写回 `global.yaml` 并热生效）、Windows Shell 集成开关、`settings-general-autostart` 开机自启动开关；后两项仅 Windows，状态来自真实 HKCU 注册表）、卡片「启动与恢复」（`settings-window-restore-layout` 恢复上次布局、`settings-general-restore-sessions` 启动时恢复上次打开的会话 → `workspace.restore_sessions` 默认 `true`；`false` 时忽略已保存 `open_profiles`、Core 无存活会话时仅打开默认终端，Core 已存活会话仍附着）、卡片「重置」（`settings-general-reset` 恢复默认设置按钮，打开共享 `Dialog` 二次确认；将 `global.yaml` 写回无注释默认全局模板并把 `quick-commands` Profile 重置为内置默认（`clear`/`help`），保留用户创建的连接配置/用户主题与密钥链秘密，经 Core `profile.save`/`profile.create` 写入并刷新 GUI；不自动重启 Core 或关闭现有会话）。
@@ -137,7 +140,7 @@ tags: [ui, design, tabby, tokens]
   - `会话日志`：页面顶部统一风格功能总开关卡片（「启用会话日志」，字段 `logging.sessions.feature_enabled`，稳定 id `settings-logging-enabled`；关闭后隐藏其下 Tab/卡片/会话绑定内容且状态栏录制段不渲染，保留原有 sessions 子配置，重新开启恢复）；开启时顶部 Tab 分页——`录制`（默认开启会话日志、时间戳、格式下拉、时区下拉、记录终端输入、记录环境变量）、`轮转与保留`（目录使用统一打开文件夹路径控件 `OpenFolderField`：只读路径 + 文件夹选择图标按钮 `log-sess-dir-choose`，轮转计划下拉、单文件上限、最多文件数、保留天数、压缩）、`会话绑定`（按用户分组/会话设置「默认录制」开关）；通过注释保留 patch 写回 `global.logging`，数字/枚举校验失败就地报错不落盘。
   - `高亮`：页面顶部统一风格功能总开关卡片（「启用高亮」，复用 `logging.highlights_enabled` 与稳定 id `settings-highlights-enabled`；关闭后隐藏其下 Tab 内容且终端高亮不生效）；开启时顶部 Tab 分页——`高亮组`（默认组默认包含常用规则：时间戳、IPv4/IPv6、MAC 地址、日志级别、URL、UUID，可直接编辑；多个命名高亮组、规则增删改与启停，规则支持 `regex`/`literal` 匹配模式、颜色/粗体/斜体/下划线样式、作用域、优先级；组/规则 ID 自动生成不展示；组行统一「左侧圆点+名称 / 中间规则数与绑定统计 / 右侧操作」布局，操作含默认星标（点击设为默认组，写回 `logging.highlight_default_group`，星标高亮表示当前默认）、编辑、删除；默认组与命名组使用一致的行样式；规则行统一「左侧色块+名称 / 中间匹配内容·模式·作用域摘要 / 右侧启用开关+编辑+删除」，启用开关固定在右侧操作区；组行不提供重复的每组启停开关，关闭特定分组/会话高亮统一在 `会话绑定` 中选择「关闭高亮」；当前默认的命名组不可删除并给出提示）与 `会话绑定`（按用户分组/会话选择默认高亮组、指定高亮组或关闭高亮）；新增/编辑规则弹窗校验失败就地报错，保存写回 `logging.highlights`、`logging.highlight_groups` 与 `logging.highlight_default_group`。
   - `快速命令`：页面顶部统一风格功能总开关卡片（「启用快速命令」，写回 Core 管理的 `kind: quick-commands` Profile（内置 `id: quick-commands`）的 `enabled` 字段，默认 `true`，稳定 id `settings-quick-commands-enabled`；关闭后隐藏底部命令 dock（覆盖所有会话的 per-session 显隐状态但不删除该状态）与状态栏命令栏段 `status-dock-toggle`，`Ctrl+L` 等打开命令栏行为安全无操作，保存的命令组保留，重新开启恢复）；开启时顶部 Tab 分页——`命令组`（多命令组新建/重命名/删除、默认星标、组内命令仅编辑「名称 + 命令模板」，命令/组 ID 自动生成不展示；组行统一「左侧圆点+名称 / 中间命令数与休眠数（默认组带「默认」标记）/ 右侧默认星标+重命名+删除」布局，任意组行点击星标即设为默认（当前默认星标高亮），默认组可重命名不可删除；命令行统一「左侧名称（休眠时淡化并显示「休眠中」徽标）/ 中间命令模板预览（过长省略）/ 右侧启用(休眠)开关+复制命令模板+编辑+删除」，休眠命令保留在设置页可见且可切换恢复、不出现在底部命令栏 chip；行内操作按钮统一 `metrics.icon.size.inline`（16×16）图标、命中区 ≥32 并带 tooltip）与 `会话绑定`（按用户分组/会话绑定命令组，不是单条命令；未命中回退默认组）；底部命令栏按当前会话 Profile/配置分组解析命令组（含内置与 SSH 导入 Profile 的手动绑定）并过滤休眠命令、未命中回退默认组（组内全部休眠时仍显示命令输入区）；设置页「添加命令/编辑命令」与底部命令栏共用同一个快速命令弹窗（大尺寸名称输入框+多行命令模板输入框，保存写入目标命令组且编辑不改变休眠状态），底部快速命令行命令 chip 之间保持 `space.sm` 间距，右侧加号添加按钮使用内联 16px 图标（`icon.size.inline`）与 36px 命中区。
-  - **四页功能总开关**：会话日志、高亮、快速命令、MCP 四页顶部共用同一 `feature_master_switch`（`section_card` + `FormRow` + `toggle_switch`，无卡片标题，左标题+一行精简说明、右开关）；关闭时页面除该卡片外不渲染子 Tab/卡片/列表；MCP 关闭时页面只显示总开关且 Core 停止监听；状态栏右侧操作段按开关省略被关闭的原生段（命令栏显隐、日志录制），剩余段顺序与右对齐不变；串口会话的「修改波特率」段位于右侧操作区、外部插件段之后与「重新连接」之前（「重新连接」始终最右），非串口会话不渲染。
+  - **四页功能总开关**：会话日志、高亮、快速命令、MCP 四页顶部共用同一 `feature_master_switch`（`section_card` + `FormRow` + `toggle_switch`，无卡片标题，左标题+一行精简说明、右开关）；关闭时页面除该卡片外不渲染子 Tab/卡片/列表；MCP 关闭时页面只显示总开关且 Core 停止监听；状态栏被关闭的原生段按固定顺序省略不占位（见「状态栏与底部命令 dock」）。
   - **统一会话绑定列表**：会话日志、高亮、快速命令、MCP 四页对应的 Tab 统一命名为「会话绑定」，共用 `panel_binding_list` 统一样式：顶部仅保留右对齐的控件列名（控件列统一 200px，不显示重复的「分组 / 会话」表头）；每个分组为独立圆角卡片（可点击左侧箭头折叠/展开分组，分组标题行含箭头 + 色点 + 加粗名称 + 右侧控件，子会话行与分组名称左对齐、无树状连接线、悬停底色）；所有可悬停行必须具备稳定元素 ID，确保鼠标移入/移出立即重绘高亮；下拉与开关在统一控件列内右对齐；独立全局开关（如 MCP 允许未分组/临时会话）使用同宽控件列的 `panel_binding_setting_row` 卡片行对齐。四个绑定页均显示用户分组、未分组以及**内置（`__builtin__`）与从 `~/.ssh/config` 导入（`__sshconfig__`）虚拟分组**及其中真实 Profile（不含合成模板行）；这两类虚拟分组默认不启用/不绑定（高亮/快速命令保持默认回退；日志与 MCP 开关默认关闭，不被全局默认录制/临时会话开关自动放行），必须用户手动开启或绑定后写入配置并生效。
   - `快捷键` 页：每行动作展示自定义绑定 chip（可添加、删除；删除写回 `keymap.bindings`）与内置默认 chip（可删除/禁用，写入 `keymap.disabled_bindings` 并隐藏，重新添加捕获同一默认键时恢复默认）；删除按钮命中区 ≥32px、图标使用 `metrics.icon.size.inline`（16×16），悬停呈 danger 色；写回 `global.yaml` 保留注释。
   - `配置文件` 原始 YAML 编辑页不显示页面说明与「显示默认值」按钮；YAML 编辑框随窗口可用高度自适应拉伸（标题/状态栏固定，编辑框占满剩余高度），加载时隐藏所有 YAML 注释（保留引号/块标量内的 `#`）；底部一行左侧为统一打开文件夹路径控件（`settings-config-open-folder`，显示并打开 global.yaml 所在配置目录），右侧为「保存并应用」。设置左侧导航栏不出现内部滚动条。
@@ -146,8 +149,9 @@ tags: [ui, design, tabby, tokens]
 - **顶部栏布局**：左侧为会话标签 + 溢出按钮 `tab-overflow` + `new-default-tab`（`+`）；右侧为「选择配置」胶囊（`open-profile-picker`）、「设置」胶囊（`open-global`）、细分隔线及 Windows 窗口控制按钮（`win-min`/`win-max`/`win-close`），空余标题区可拖拽窗口。标签溢出与选择器触发矩形均由同一套动作宽度/间距令牌计算。
 - **设置主视图（不占用标签位）**：设置页是主内容区的显式视图状态（`MainView::Terminal | MainView::Settings`），不渲染「设置」标签，不占标签栏宽度/溢出/切换/持久化/恢复逻辑（标签栏始终只包含会话标签）。顶栏「设置」胶囊打开设置视图替换主内容区；`Esc` / `Ctrl+W` / 点击任意终端标签返回原终端画面（会话不重连，布局、滚动位置与输入焦点保持；`Ctrl+W` 在设置视图只返回、不关闭终端标签）。设置视图内弹窗/下拉/焦点层/IME 仍按原层级逻辑处理。
 - **顶部栏配置选择器**：按配置页一致的分组展示（最近 / 未分组 / 用户分组父子路径 / 从 ~/.ssh/config 导入 / 内置）；内置分组包含四个只读模板入口（SSH 连接 / Telnet 会话 / 串口连接 / 原始套接字连接，选中后打开新建配置弹窗并预选对应模板，不会用空端点连接）；在设置页（含配置和连接页）打开时保持当前设置页不切换，选择器仅作为浮层叠加，取消后停留在原页面；选中任意配置后立即在标签栏新建会话标签并以「正在连接…」状态发起连接（同一配置连接中仅聚焦已有标签，禁止重复排队）；连接失败时错误、重试与「打开配置」直接显示在该新标签页内，成功后就地替换为真实会话。选择器不提供打开配置文件夹入口（也不保留底部操作栏；配置文件夹入口集中在设置→关于与帮助与配置文件页的统一路径控件）。
+- **连接选择器与浮层交互**：顶部居中「选择配置或输入地址」选择器为 Tabby 浮层风格，无全屏暗色遮罩、页面保持可见；选中行高亮 + `BACKSPACE` / `ENTER →` 键位徽标（允许该键位徽标与设置→快捷键页展示键位）；选择器不提供右键菜单。输入非空时追加快速连接行，支持 `ssh user@host[:port]` 等快速连接（解析与默认类型见 [03-profile-spec.md](03-profile-spec.md)）；SSH 缺密码时弹出顶部浮层密码框（可勾选记住密码写入系统 keychain，默认不记住；明文在提交/取消/关闭后销毁，不进入日志/错误），选择无波特率串口时弹出顶部浮层波特率选择（110–1500000，默认选中 115200）。「设为默认终端」入口在设置→配置和连接页顶部「新标签页的默认配置」下拉维护（写回 `workspace.default_profile`）。
 - **配置和连接页**（真实 Core 数据）：
-  - 顶部：`新标签页的默认配置` 下拉（写回 `workspace.default_profile`；未配置时显示实际选用的具体 Shell）、筛选框、`+ 新建` 下拉（新配置 / 新建分组）。顶部卡片中两行之间由 `section_card` 插入细分隔线，筛选/新建行自身使用与 `FormRow` 一致的上下 `row.padding_y`，分隔线与筛选输入框/新建按钮保持间距、不贴边也不遮挡。
+  - 顶部：`新标签页的默认配置`（即「设为默认终端」入口）下拉（写回 `workspace.default_profile`；未配置时显示实际选用的具体 Shell）、筛选框、`+ 新建` 下拉（新配置 / 新建分组）。顶部卡片中两行之间由 `section_card` 插入细分隔线，筛选/新建行自身使用与 `FormRow` 一致的上下 `row.padding_y`，分隔线与筛选输入框/新建按钮保持间距、不贴边也不遮挡。
   - 列表：未分组 / 用户分组（支持父子分组与折叠、编辑、删除）/ 从 `~/.ssh/config` 导入 / 内置；行内悬停直接显示启动、克隆、隐藏/显示（黑名单）、删除图标（只读项不显示编辑/删除）；隐藏项降低透明度但保留在列表，选择器/最近过滤。`内置` 分组另固定显示四个只读模板行（SSH 连接 / Telnet 会话 / 串口连接 / 原始套接字连接，无附加说明文案、可搜索、复用同一行控件），点击行或启动/克隆按钮都会打开「新建配置」弹窗并预选对应模板，不会直接用空端点连接；Windows 的 `Git Bash` 与 `Bash` 只保留 Git Bash 一项、非 Windows 只保留 Bash 一项。
   - `高级设置` 页：最近配置数量（`profiles.show_recent`）、显示内置配置（`profiles.show_builtin`）、Windows 终端标识（`profiles.terminal_identification`）、默认快速连接类型（`profiles.default_quick_connect`）、按连接类型的全局默认值；分组默认值在分组编辑弹窗中维护。
   - 新建弹窗：模板选择（SSH / Telnet / 串口 / 原始套接字，原始套接字复用 Telnet 连接类型）或复制已有配置；保存时校验命名并生成唯一 id。
@@ -162,7 +166,11 @@ tags: [ui, design, tabby, tokens]
   - 密码只通过`secret://`引用与系统钥匙串设置/忘记，明文字段使用掩码输入并在提交/取消/关闭后销毁，不进入日志或错误文案。
 - **常规设置页**：删除空分组/空说明块（如终端页仅说明的“渲染”区）；所有控件落入统一 FormRow。
 - **终端设置页**：键盘分组提供「输入时滚动」（`scroll_on_input`）与「有输出时滚动」（`scroll_on_output`）开关；关闭「有输出时滚动」后可在查看历史日志时保持当前位置，不被新输出拉到底部。缓存分组提供「单个终端缓存行数」（`terminal.scrollback_lines`，默认 `10000`，范围 `1000–100000`，整数校验、即时写回 `global.yaml` 保留注释；对新打开终端生效，已打开会话保持原容量；稳定 id `settings-terminal-scrollback`）。终端内容区右侧提供轻量垂直滚动条（参照 Tabby 约 10px 宽，使用 `metrics.scrollbar.width`，track/滑块贴内容区右边缘并覆盖内容区高度，滑块为浅灰矩形 `border.strong`、轨道为暗色 `border.subtle`；仅保留历史时显示，滑块位置反映 `offset / history_len`，支持点击轨道与拖动滑块跳转，颜色/尺寸全部走主题 tokens）；不渲染「已回滚 N 行 / 回到底部」浮动指示条。
-- **右侧 SFTP 文件侧边栏**（仅 SSH 会话，docs/15 §7）：与终端主列并排 dock（不遮挡终端、不遮挡全宽状态栏），可关闭、可拖拽水平分隔条调宽（走 `metrics.sftp.sidebar_width/min/max`，按会话记忆；开关不重连、不影响终端输入焦点），扣减宽度后重算终端 `cols` 与 `session.resize`。头部为可点击面包屑 + 可编辑路径输入（Enter 跳转 / Esc 取消）+ 刷新/新建目录/上传文件/上传文件夹/关闭（复用共享 `icon_button`）；列表目录优先 + 名称排序，展示名称/大小/修改时间/权限，行操作含下载/重命名/删除（共享 `Dialog` 二次确认，目录递归说明）与覆盖确认；底部有界传输队列（进度/取消/错误）。拖入上传走 `on_drop::<ExternalPaths>` 并高亮 drop 目标；拖出下载走 `on_drag` + `external_drag_payload` 提供 Core staging 的真实本地路径（需先 `sftp.stageDownload`），并提供「下载」按钮选目录作为可靠兜底。状态栏右侧操作段新增仅 SSH 显示的 `status-sftp` 段（位于 `[插件更多]` 之后、命令栏段之前，`重新连接` 保持最右），激活态 `bg.active`、tooltip/aria 与中英文齐全；全部颜色/尺寸/图标走令牌与共享控件，不私造控件或弹窗。
+- **状态栏与底部命令 dock**：
+  - 状态栏右侧操作段固定顺序：`[插件更多（有外部插件工具栏动作时）] → [SFTP 文件（仅 SSH，status-sftp）] → [命令栏显隐（快捷命令总开关开启）] → [日志录制（会话日志总开关开启）] → [外部插件状态段（按插件声明顺序）] → [修改波特率（仅串口）] → [重新连接（最右）]`；受功能总开关关闭而省略的原生段不占位，剩余段保持顺序与右对齐；非串口会话不渲染修改波特率段。
+  - 底部命令 dock（底部快速命令/输入栏）默认隐藏；显隐状态按会话独立记忆（切换标签随会话恢复，设置保存仍可写 `workspace.bottom_bar_hidden`，见 docs/03）；可拖拽高度 96–320px（默认 108px，双击分隔线恢复默认）并持久化 `global.yaml workspace.bottom_bar_height`。顶栏不提供底栏显隐按钮，显隐入口为状态栏「命令栏显隐」段与快捷键；快捷命令总开关关闭时隐藏 dock 与状态栏段但保留 per-session 状态。
+  - 状态栏 SFTP 按钮稳定 id `status-sftp`，激活态 `bg.active`、tooltip/aria 与中英文齐全；全部颜色/尺寸/图标走令牌与共享控件。
+- **右侧 SFTP 文件侧边栏**（仅 SSH 会话，docs/15 §7）：与终端主列并排 dock（不遮挡终端、不遮挡全宽状态栏），可关闭、可拖拽水平分隔条调宽（走 `metrics.sftp.sidebar_width/min/max`，按会话记忆；开关不重连、不影响终端输入焦点），扣减宽度后重算终端 `cols` 与 `session.resize`。头部为可点击面包屑 + 可编辑路径输入（Enter 跳转 / Esc 取消）+ 刷新/新建目录/上传文件/上传文件夹/关闭（复用共享 `icon_button`）；列表目录优先 + 名称排序，展示名称/大小/修改时间/权限，行操作含下载/重命名/删除（共享 `Dialog` 二次确认，目录递归说明）与覆盖确认；底部有界传输队列（进度/取消/错误）。拖入上传走 `on_drop::<ExternalPaths>` 并高亮 drop 目标；拖出下载走 `on_drag` + `external_drag_payload` 提供 Core staging 的真实本地路径（需先 `sftp.stageDownload`），并提供「下载」按钮选目录作为可靠兜底。SFTP 由 Core 以独立 SFTP SSH 连接与 `sftp.*` RPC/事件承载（GUI 不持有连接或秘密）；CLI（`rabby sftp` / `rabby scp`）与 MCP（`sftp_*` / `scp_*` 工具）均支持传输；SCP v1 仅 CLI/MCP、无 GUI；插件对 `sftp.*` / `scp.*` 一律拒绝（详见 docs/15）。
 - **插件页**：顶部仅页面标题 + 统一插件目录路径控件（`OpenFolderField`，id `settings-plugins-folder`：只读路径 + 文件夹图标按钮，显示并打开用户插件目录，作为插件安装入口）；下方依次为「WASM 资源限制」与「已安装的插件」两个栏目。WASM 资源限制用统一 FormRow 提供默认内存上限（MiB）、CPU 配额（Fuel）、执行超时（ms），每项带 1 行简短说明，写入 `global.yaml` `plugins.wasm.*` 并保留注释，非法值就地红框报错；「已安装的插件」栏目标题始终显示，标题下方始终显示容器框（无插件时为空框），有插件时每个插件在框内显示为独立卡片（名称/版本/类型/状态/诊断/启停开关）。删除过时的“日志/命令栏插件”“状态保存在 global.yaml”“本产品不提供 MCP Client”等提示语。
 
 ## 5. 文案与信息密度
@@ -170,6 +178,7 @@ tags: [ui, design, tabby, tokens]
 - label 简短明确（一般 ≤8 个汉字）；description 只在“不写会误解”时出现，最多 1–2 行/约 60 字；自明开关不加说明。
 - 禁止大段解释性小字、重复状态、把路径/ID/技术字段全部铺在界面上；必要细节放 tooltip、展开区、帮助或配置文件。
 - 页面不堆叠重复标题、徽标、计数与装饰小字；默认正文 ≥13px，不要用 10–12px 小字墙承载信息；紧凑徽标/键位徽标可使用 `metrics.badge.font_size`/`key_badge.font_size`（12px）作为明确例外，不得把 12px 用于普通说明或表单文案。
+- 交互优先「图标 + 正常字号文字」；纯图标按钮/图标操作必须带 tooltip 与可访问名称（aria label），图标不可单独承担不可推断的语义。
 - 术语统一：界面称「配置 / 配置和连接 / 配置文件」；不出现用户可见的 “Profile”。
 
 ## 6. 控件有效性（强制）
@@ -179,11 +188,7 @@ tags: [ui, design, tabby, tokens]
 - 每次 UI 变更需更新控件核验清单与对应单测/源码结构测试/真机 GUI e2e；不能只用“进程未崩溃”作为通过标准。
 - 所有控件验证使用真实 GUI 时需串行执行（避免多窗口抢焦点）；评测脚本应有明确效果断言与失败诊断。
 
-**改动后强制 Review（每次修改完毕、提交前必做）**：每轮 UI 改动完成后必须逐项审查并把结论写入自测报告，发现即改，不得只在口头声明：
-- **规范性**：是否存在裸色值/裸尺寸、斜体、图标档位误用（<16 图标、主图标档 <24、侧栏导航项档 <16、16 档用于导航项、20/24 档用于输入框内嵌、内联命中区 <32）、Emoji 图标、内容区非方案 A 布局或侧边栏非内嵌圆角面板、常驻「应用/保存」按钮或「已保存」静态文字、为表单行/标题新增图标等违规实现。
-- **共享控件复用**：所有页面/弹窗/浮层是否都使用共享 `FormRow`、`section_card`、`PageShell`、`TabStrip`、`SelectDropdown`（anchored dropdown）、`Toggle`、`Input`、`button`/`icon_button`、统一 `Dialog`（含 `segmented_control_with_ids`、`readonly_field_with_slot` 等已上提共享组件）等；有无按原生 GPUI 控件私自拼装弹窗/表单、页面专属控件接口或同类控件重复实现。
-- **基础控件提炼**：本次是否出现新的通用形态；同一形态在 ≥2 处出现时必须提炼/上提到 `gpu_app/widgets/`（或 `crates/ui-kit`）后复用，禁止复制粘贴；已废弃的旧包装、旧尺寸常量与死代码应删除。
-- **证据**：报告需列出已修复项、保留项及理由，以及对应的 grep/测试验证结果；顺带发现的所有权范围外问题记录到报告，不越界修改。
+**改动后强制 Review（每次修改完毕、提交前必做）**：每轮 UI 改动完成后必须按项目 Skill [`.agents/skills/ui-design/SKILL.md`](../.agents/skills/ui-design/SKILL.md) 与 [`references/ui-checklist.md`](../.agents/skills/ui-design/references/ui-checklist.md) §2b 逐项审查，并把结论（已修复项、保留项及理由、grep/测试验证证据）写入自测报告，发现即改，不得只在口头声明；顺带发现的所有权范围外问题记录到报告，不越界修改。
 
 ## 7. Mockup 与评审流程（按需）
 
@@ -215,3 +220,8 @@ GUI 代码按职责目录化，**单文件 ≤ 1200 行**（由源码守护测�
   - `connections_ui_tests/`：无头集成测试（`pages/`、`ssh/`、`types/` 目录化）。
 - `apps/gui/src/settings_config/`、`apps/gui/src/config_file_edit/`：设置 YAML 与配置表单纯逻辑目录。
 - 约束：保持模块名与公开 API 不变时可用 `foo/mod.rs` + `pub(super) use` 保持调用路径；拆分不得改变行为/UI/文案；新增功能按职责放入对应目录，不得把代码堆回 `gpu_app.rs`/`main.rs` 或新造大单文件；旧模块文件（`settings_widgets.rs`、`connections.rs`、`connections_ui.rs`、顶层 `settings.rs`/`settings_view.rs`/`config_panels.rs` 等）不得恢复。
+
+## 10. 保留能力与明确不做
+
+- **保留能力**：顶部标签栏；Profile/配置选择器（快捷键 `Ctrl+Shift+P`）；连接自动检测（本机 Shell / `~/.ssh/config` / WSL / 串口）；统一打开文件夹路径控件（只读路径 + tooltip + 图标按钮，见 §3.1/§3.3）；终端交互/主题/搜索/选区复制粘贴/IME/高 DPI/性能（终端渲染与输入约束见 [05-terminal-adapters.md](05-terminal-adapters.md)）；紧凑短时 toast；MCP 安全配置表单；SSH 会话的 SFTP 文件侧边栏（docs/15）。
+- **明确不做 / 已移除**：不再支持外部编辑器配置与右键编辑 Profile/外部编辑配置文件入口；分屏暂缓；不提供传统独立设置窗口/设置标签；设置侧边栏不显示「返回工作区」、底部无用户/账户卡片；已删除保险库（Vault）/Shell/SSH 占位页与无效控件（详见 §1、§4 与 [01-product-principles.md](01-product-principles.md)）。

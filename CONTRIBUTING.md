@@ -11,5 +11,5 @@
 - 文档优先：需求/设计变更先改 `docs/`，再改代码。文档规范见 [docs/00-index.md](docs/00-index.md)：新增/修改文档需补头部 YAML front matter，索引由脚本生成（`cargo run -p rabby-docs -- --write`），提交前运行 `cargo run -p rabby-docs -- --check`（启用上述 Git 钩子后自动执行）。
 - 代码结构：Core 为唯一事实来源；GUI/CLI/MCP Server 只做薄客户端；CLI/MCP Server 共用 `crates/core-client`；Profile 仅支持 YAML。
 - 安全：不提交密钥/密码/Token；日志与错误必须脱敏；MCP 不允许读取密钥值。
-- GUI：遵循 [AGENTS.md](AGENTS.md) §3（简洁、控件最小化、无小字堆叠、无快捷键串、无重复信息；底部栏可拖拽/隐藏）。
+- GUI：先读并遵循 [docs/12-ui-design.md](docs/12-ui-design.md)、[docs/07-theme-design.md](docs/07-theme-design.md) 与项目 Skill [.agents/skills/ui-design/SKILL.md](.agents/skills/ui-design/SKILL.md)（执行清单与强制 Review）；[AGENTS.md](AGENTS.md) §3 为摘要与入口（简洁、控件最小化、无小字堆叠、无重复信息；底部栏可拖拽/隐藏）。
 - 验证命令见 AGENTS.md §6。提交 PR 前确认：`cargo check --workspace --exclude rabby-gui`、`cargo test --workspace --exclude rabby-gui`、`cargo test -p rabby-gui --no-default-features`、`cargo check -p rabby-gui`（若改动涉及）通过，且进度文档由主智能体按规范处理。

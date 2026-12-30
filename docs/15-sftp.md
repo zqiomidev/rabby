@@ -5,7 +5,7 @@ summary: "仅 SSH 会话的 Core SFTP v3 与 SCP v1 后端、RPC/事件/错误�
 type: spec
 status: current
 order: 15
-updated: 2026-12-29
+updated: 2026-12-30
 tags: [sftp, scp, ssh, gui, cli, mcp, transfer]
 related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-design]
 ---
@@ -66,7 +66,7 @@ related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-de
 
 ## 7. GUI 侧边栏与拖拽交互
 
-- 状态栏右侧操作段顺序为 `[插件更多] → [SFTP 文件（仅 SSH）] → [命令栏显隐] → [日志录制] → [重新连接（最右）]`；按钮稳定 id `status-sftp`，激活态 `bg.active`，tooltip/aria 与中英文文案齐全。
+- 状态栏右侧操作段完整顺序为 `[插件更多（有外部插件工具栏动作时）] → [SFTP 文件（仅 SSH）] → [命令栏显隐（快捷命令总开关开启）] → [日志录制（会话日志总开关开启）] → [外部插件状态段（如有）] → [修改波特率（仅串口）] → [重新连接（最右）]`，省略的原生段不占位（详见 docs/12 §4）；SFTP 按钮稳定 id `status-sftp`，激活态 `bg.active`，tooltip/aria 与中英文文案齐全。
 - 右侧 dock 侧边栏（`apps/gui/src/gpu_app/sftp/`）与终端并排、不遮挡终端；宽度走 `metrics.sftp.sidebar_width/min/max`（默认 320 / 240 / 560），可拖拽调宽，按会话记忆；`sync_terminal_size` 扣除侧栏宽度并重发 `session.resize`，开关侧栏不影响终端输入输出。
 - 头部：面包屑路径 + 可编辑路径输入（Enter 跳转 / Esc 取消）+ 刷新 + 新建目录 + 上传文件/文件夹（`prompt_for_paths`）+ 关闭；列表：目录优先、名称/大小/修改时间/权限、进入目录/向上、下载/重命名/删除确认、传输队列进度与取消、错误提示。全部复用 `widgets/` 共享控件与 `Dialog`，颜色/尺寸/图标全令牌化。
 - **拖入上传**：侧边栏监听 gpui `on_drop::<ExternalPaths>`（由 `FileDropEvent::Entered` 合成），拖入时高亮提示，支持多文件与文件夹递归上传至当前远程目录。

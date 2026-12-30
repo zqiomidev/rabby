@@ -22,9 +22,9 @@ Rabby 是一个轻量、开源、以配置文件为控制面的本地终端工�
 
 | 编号 | 文档 | 摘要 | 状态 | 更新 |
 | --- | --- | --- | --- | --- |
-| 01 | [产品原则与范围](01-product-principles.md) | Rabby 定位、核心原则、范围边界与明确不做项 | 当前 | 2026-12-29 |
-| 02 | [架构与核心契约](02-architecture.md) | Core/GUI/CLI/MCP 进程边界、会话模型、IPC、性能与安全边界 | 当前 | 2026-12-29 |
-| 03 | [Profile / 配置规范](03-profile-spec.md) | YAML 配置结构、全局/终端/主题/同步/插件字段、继承、秘密引用与校验 | 当前 | 2026-12-29 |
+| 01 | [产品原则与范围](01-product-principles.md) | Rabby 定位、核心原则、范围边界与明确不做项 | 当前 | 2026-12-30 |
+| 02 | [架构与核心契约](02-architecture.md) | Core/GUI/CLI/MCP 进程边界、会话模型、IPC、性能与安全边界 | 当前 | 2026-12-30 |
+| 03 | [Profile / 配置规范](03-profile-spec.md) | YAML 配置结构、全局/终端/主题/同步/插件字段、继承、秘密引用与校验 | 当前 | 2026-12-30 |
 | 04 | [配置系统](04-config-system.md) | YAML 加载、合并、校验、热更新、保存、乐观锁与配置同步 | 当前 | 2026-12-29 |
 | 05 | [终端适配层](05-terminal-adapters.md) | Local PTY、SSH、WSL、Serial、Telnet 适配器契约与测试边界 | 当前 | 2026-12-29 |
 | 06 | [MCP Server](06-mcp-server.md) | 对外 MCP Server 的 28 个工具、stdio 与内嵌 HTTP、安全配置与权限审计 | 当前 | 2026-12-29 |
@@ -36,7 +36,7 @@ Rabby 是一个轻量、开源、以配置文件为控制面的本地终端工�
 | 12 | [UI 设计规范](12-ui-design.md) | 居中分组卡片、图标按角色分档（主图标 24 / 侧栏导航项 20 / 内联 16）、即时生效无冗余保存按钮、全令牌化零硬编码、表单行/控件/分页/信息密度与控件有效性规范 | 当前 | 2026-12-30 |
 | 13 | [Rabby 优化账本（Optimization Ledger）](13-optimization-ledger.md) | 跨任务工程、流程、文档、Skill 与架构优化项的持续记录与决策清单 | 当前 | 2026-12-30 |
 | 14 | [配置同步（文件夹与 WebDAV）](14-config-sync.md) | 用户 Profile YAML 的文件夹/WebDAV 双向同步：global.sync 配置、三方清单、冲突、密钥与 Core/GUI 契约 | 当前 | 2026-12-29 |
-| 15 | [SFTP 文件侧边栏与 SCP 文件复制](15-sftp.md) | 仅 SSH 会话的 Core SFTP v3 与 SCP v1 后端、RPC/事件/错误码、安全与传输边界，以及 GUI 侧边栏、CLI/MCP 命令 | 当前 | 2026-12-29 |
+| 15 | [SFTP 文件侧边栏与 SCP 文件复制](15-sftp.md) | 仅 SSH 会话的 Core SFTP v3 与 SCP v1 后端、RPC/事件/错误码、安全与传输边界，以及 GUI 侧边栏、CLI/MCP 命令 | 当前 | 2026-12-30 |
 | — | [开发进度](PROGRESS.md) | 当前开发快照、已完成模块、待办与验证命令（唯一进度真相源） | 当前 | 2026-12-29 |
 
 <!-- DOC_INDEX:END -->
