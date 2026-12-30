@@ -21,7 +21,8 @@ impl GuiApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let file = self.quick_commands_store.profile();
+        // Read-only Arc snapshot: no deep Profile clone per render (PERF-10).
+        let file = self.quick_commands_store.profile_arc();
         let enabled = file.enabled;
         let master_card = feature_master_switch(
             p,
@@ -55,17 +56,34 @@ impl GuiApp {
         let active_tab = self.settings_ui.config_panels.cmd_tab;
         let open_kind = self.settings_ui.config_panels.dropdown.clone();
         let binding_collapsed = self.settings_ui.config_panels.binding_collapsed.clone();
-        let file_groups: Vec<(String, String, bool, Vec<String>, Vec<String>)> = file
+        // Precompute row counts and binding indexes once (O(G + Σ items))
+        // instead of rescanning `file.groups` per row and per session.
+        struct FileGroupRow {
+            id: String,
+            name: String,
+            is_default: bool,
+            total: usize,
+            sleeping: usize,
+        }
+        let mut group_binding: HashMap<&str, &str> = HashMap::new();
+        let mut session_binding: HashMap<&str, &str> = HashMap::new();
+        let file_groups: Vec<FileGroupRow> = file
             .groups
             .iter()
             .map(|g| {
-                (
-                    g.id.clone(),
-                    g.name.clone(),
-                    g.id == file.default_group,
-                    g.groups.clone(),
-                    g.sessions.clone(),
-                )
+                for bound in &g.groups {
+                    group_binding.entry(bound.as_str()).or_insert(g.name.as_str());
+                }
+                for bound in &g.sessions {
+                    session_binding.entry(bound.as_str()).or_insert(g.name.as_str());
+                }
+                FileGroupRow {
+                    id: g.id.clone(),
+                    name: g.name.clone(),
+                    is_default: g.id == file.default_group,
+                    total: g.commands.len(),
+                    sleeping: g.commands.iter().filter(|c| !c.enabled).count(),
+                }
             })
             .collect();
 
@@ -111,19 +129,11 @@ impl GuiApp {
                     Some(add_group),
                 ));
                 let mut group_card = list_card(p);
-                for (idx, (gid, gname, is_default, _, _)) in file_groups.iter().enumerate() {
-                    let selected_row = *gid == selected;
-                    let (total, sleeping) = file
-                        .groups
-                        .iter()
-                        .find(|g| g.id == *gid)
-                        .map(|g| {
-                            (
-                                g.commands.len(),
-                                g.commands.iter().filter(|c| !c.enabled).count(),
-                            )
-                        })
-                        .unwrap_or_default();
+                for (idx, row) in file_groups.iter().enumerate() {
+                    let (gid, gname, is_default) =
+                        (row.id.clone(), row.name.clone(), row.is_default);
+                    let selected_row = gid == selected;
+                    let (total, sleeping) = (row.total, row.sleeping);
                     let counts = t_args(
                         "settings.quick_commands.commands_summary",
                         &[
@@ -131,7 +141,7 @@ impl GuiApp {
                             ("sleeping", sleeping.to_string()),
                         ],
                     );
-                    let description = if *is_default {
+                    let description = if is_default {
                         format!("{} · {counts}", t("settings.quick_commands.default_badge"))
                     } else {
                         counts
@@ -170,7 +180,7 @@ impl GuiApp {
                         },
                     );
                     let mut actions = vec![rename];
-                    if !*is_default {
+                    if !is_default {
                         actions.push(row_icon_button(
                             p,
                             SharedString::from(format!("cmd-group-delete-{idx}")),
@@ -197,7 +207,7 @@ impl GuiApp {
                             name: gname.clone(),
                             description,
                             first: idx == 0,
-                            is_default: *is_default,
+                            is_default,
                             star_id: format!("cmd-group-default-{idx}"),
                             default_label: t("settings.common.default_group"),
                             set_default_label: t("settings.common.set_default_group"),
@@ -368,12 +378,9 @@ impl GuiApp {
                 let ungrouped = self.panel_group_sessions(None);
                 let mut binding_groups: Vec<PanelBindingGroup> = Vec::new();
                 for (group, sessions) in group_rows {
-                    let label = file_groups
-                        .iter()
-                        .find(|(_, _, _, bound_groups, _)| {
-                            bound_groups.iter().any(|id| id == &group.id)
-                        })
-                        .map(|(_, name, _, _, _)| name.clone())
+                    let label = group_binding
+                        .get(group.id.as_str())
+                        .map(|name| (*name).to_string())
                         .unwrap_or_else(|| t("settings.common.default_group"));
                     let kind = PanelDropdown::CmdGroup(group.id.clone());
                     let select = self.panel_select(
@@ -386,12 +393,9 @@ impl GuiApp {
                     );
                     let mut children = Vec::new();
                     for (id, name) in sessions {
-                        let label = file_groups
-                            .iter()
-                            .find(|(_, _, _, _, bound_sessions)| {
-                                bound_sessions.iter().any(|sid| sid == &id)
-                            })
-                            .map(|(_, name, _, _, _)| name.clone())
+                        let label = session_binding
+                            .get(id.as_str())
+                            .map(|name| (*name).to_string())
                             .unwrap_or_else(|| t("settings.common.follow_group"));
                         let kind = PanelDropdown::CmdSession(id.clone());
                         let select = self.panel_select(
@@ -417,12 +421,9 @@ impl GuiApp {
                 }
                 let mut ungrouped_children = Vec::new();
                 for (id, name) in ungrouped {
-                    let label = file_groups
-                        .iter()
-                        .find(|(_, _, _, _, bound_sessions)| {
-                            bound_sessions.iter().any(|sid| sid == &id)
-                        })
-                        .map(|(_, name, _, _, _)| name.clone())
+                    let label = session_binding
+                        .get(id.as_str())
+                        .map(|name| (*name).to_string())
                         .unwrap_or_else(|| t("settings.common.default_group"));
                     let kind = PanelDropdown::CmdSession(id.clone());
                     let select = self.panel_select(

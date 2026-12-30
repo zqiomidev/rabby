@@ -11,8 +11,9 @@
 //! Missing keys fall back to `zh-CN` inside rust-i18n; if both locales miss
 //! the key we return the key itself and record it once for diagnostics.
 
-use std::collections::BTreeSet;
-use std::sync::{Mutex, OnceLock};
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Mutex, OnceLock, RwLock};
 
 // The `rust_i18n::i18n!("locales", ...)` macro is invoked at the crate root
 // (`lib.rs`) so generated lookup helpers live in `crate::_rust_i18n_t`.
@@ -25,6 +26,56 @@ pub const DEFAULT_LOCALE: &str = "zh-CN";
 fn missing_registry() -> &'static Mutex<BTreeSet<String>> {
     static MISSING: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
     MISSING.get_or_init(|| Mutex::new(BTreeSet::new()))
+}
+
+/// Resolved `(locale, key) -> &'static str` translation cache.
+///
+/// All embedded translations come from rust-i18n's static backend, so the
+/// values have `'static` lifetime. Keying by locale means hot `set_locale`
+/// switches (`apply_locale`) are visible immediately with no invalidation.
+fn translation_cache() -> &'static RwLock<HashMap<String, HashMap<String, &'static str>>> {
+    static CACHE: OnceLock<RwLock<HashMap<String, HashMap<String, &'static str>>>> = OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Translate `key` as a zero-allocation `&'static str` (cached by locale).
+/// Missing keys fall back to `zh-CN` inside rust-i18n; if still missing the
+/// key itself is returned and recorded once for diagnostics.
+pub fn t_static(key: &str) -> &'static str {
+    let locale = rust_i18n::locale();
+    let cache = translation_cache();
+    if let Ok(guard) = cache.read() {
+        if let Some(text) = guard.get(&*locale).and_then(|m| m.get(key)).copied() {
+            return text;
+        }
+    }
+    // `_rust_i18n_try_translate` borrows from the static embedded backend, so
+    // a hit is always `Cow::Borrowed(&'static str)`. The `Owned` arm handles
+    // any hypothetical custom backend value without leaking repeatedly (the
+    // leaked string is inserted in the cache below, bounded by key count).
+    // Type annotation fixes `'static` without a late-bound lifetime turbofish.
+    let resolved: Option<Cow<'static, str>> =
+        crate::_rust_i18n_try_translate(&locale, key);
+    let resolved = resolved.map(|cow| match cow {
+        Cow::Borrowed(s) => s,
+        Cow::Owned(s) => Box::leak(s.into_boxed_str()),
+    });
+    let missing = resolved.is_none();
+    let text = resolved.unwrap_or_else(|| Box::leak(key.to_string().into_boxed_str()));
+    if let Ok(mut guard) = cache.write() {
+        guard
+            .entry((*locale).to_string())
+            .or_default()
+            .insert(key.to_string(), text);
+    }
+    if missing {
+        if let Ok(mut missing_set) = missing_registry().lock() {
+            if missing_set.insert(key.to_string()) {
+                tracing::warn!(key, locale = %*locale, "i18n.missing_key");
+            }
+        }
+    }
+    text
 }
 
 /// Normalize a user/system locale tag (`zh`, `zh_CN`, `en-GB`, ...) to a
@@ -71,26 +122,47 @@ pub fn current_locale() -> String {
 
 /// Translate `key` in the active locale. Missing keys fall back to `zh-CN`
 /// inside rust-i18n and, if still missing, return `key` itself while recording
-/// a diagnostic once.
+/// a diagnostic once. Uses the `(locale, key)` cache to avoid repeated backend
+/// lookups on hot render paths.
 pub fn t(key: &str) -> String {
-    let text = rust_i18n::t!(key).to_string();
-    if text == key {
-        if let Ok(mut missing) = missing_registry().lock() {
-            if missing.insert(key.to_string()) {
-                tracing::warn!(key, locale = %current_locale(), "i18n.missing_key");
-            }
-        }
-    }
-    text
+    t_static(key).to_owned()
 }
 
 /// Translate `key` and interpolate `%{name}` placeholders with `args`.
+/// Single-pass substitution with one output allocation for common templates.
 pub fn t_args(key: &str, args: &[(&str, String)]) -> String {
-    let mut text = t(key);
-    for (name, value) in args {
-        text = text.replace(&format!("%{{{name}}}"), value);
+    let text = t_static(key);
+    if args.is_empty() || !text.contains("%{") {
+        return text.to_owned();
     }
-    text
+    // Values containing `%{` can introduce further placeholders under the
+    // original sequential-replace semantics; keep that behaviour for safety.
+    if args.iter().any(|(_, value)| value.contains("%{")) {
+        let mut text = text.to_owned();
+        for (name, value) in args {
+            text = text.replace(&format!("%{{{name}}}"), value);
+        }
+        return text;
+    }
+    let capacity = text.len() + args.iter().map(|(_, v)| v.len()).sum::<usize>();
+    let mut out = String::with_capacity(capacity);
+    let mut rest = text;
+    while let Some(start) = rest.find("%{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find('}') else { break };
+        let name = &after[..end];
+        if let Some((_, value)) = args.iter().find(|(n, _)| *n == name) {
+            out.push_str(value);
+        } else {
+            out.push_str("%{");
+            out.push_str(name);
+            out.push('}');
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Keys that were requested but missing in both locales (diagnostics/tests).
@@ -210,6 +282,19 @@ mod tests {
         assert_eq!(t("connections_ui.serial_options.parity_mark"), "Mark");
         assert_eq!(t("connections_ui.serial_options.parity_space"), "Space");
         apply_locale(Some("zh-CN"));
+    }
+
+    #[test]
+    fn static_cache_follows_locale_hot_switch() {
+        let _guard = locale_guard();
+        apply_locale(Some("zh-CN"));
+        assert_eq!(t_static("common.retry"), "重试");
+        assert_eq!(t("common.retry"), "重试");
+        apply_locale(Some("en-US"));
+        assert_eq!(t_static("common.retry"), "Retry");
+        assert_eq!(t("common.retry"), "Retry");
+        apply_locale(Some("zh-CN"));
+        assert_eq!(t_static("common.retry"), "重试");
     }
 
     #[test]

@@ -12,9 +12,9 @@ fn delta_text(delta: &TerminalDelta) -> String {
 }
 
 async fn recv_until(
-    rx: &mut broadcast::Receiver<TerminalDelta>,
+    rx: &mut broadcast::Receiver<Arc<TerminalDelta>>,
     needle: &str,
-) -> Vec<TerminalDelta> {
+) -> Vec<Arc<TerminalDelta>> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     let mut seen = Vec::new();
     loop {
@@ -158,6 +158,34 @@ async fn bounded_ring_replay_and_resize() {
     let snap = handle.snapshot().await.unwrap();
     assert_eq!(snap.cols, 80);
     assert_eq!(snap.rows, 24);
+    handle.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn shared_delta_ring_replay_matches_broadcast_sequence() {
+    let handle = spawn_actor_with_options(
+        "s-shared".into(),
+        1,
+        Box::new(MockIo::new(vec![b"alpha\r\nbeta\r\ngamma\r\n".to_vec()])),
+        10,
+        8,
+        8,
+        5,
+    );
+    let mut rx = handle.subscribe();
+    let seen = recv_until(&mut rx, "gamma").await;
+    assert!(!seen.is_empty());
+    let (replayed, needs_snapshot) = handle.deltas_since(0).await.unwrap();
+    assert!(!needs_snapshot);
+    assert_eq!(replayed.len(), seen.len());
+    for (i, (from_ring, from_broadcast)) in replayed.iter().zip(seen.iter()).enumerate() {
+        assert_eq!(from_ring.seq, (i + 1) as u64);
+        assert_eq!(
+            serde_json::to_value(&**from_broadcast).unwrap(),
+            serde_json::to_value(from_ring).unwrap(),
+            "ring and broadcast delta {i} must be equal"
+        );
+    }
     handle.close().await.unwrap();
 }
 

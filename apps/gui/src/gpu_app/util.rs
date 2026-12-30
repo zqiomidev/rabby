@@ -1,5 +1,9 @@
 //! Shared palette conversion and small widgets for the GPUI views.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::{Mutex, OnceLock};
+
 use gpui::{
     div, rgb, AppContext as _, Div, IntoElement, ParentElement,
     Render, Rgba, SharedString, StatefulInteractiveElement, Styled, Window,
@@ -112,10 +116,58 @@ pub(crate) struct Palette {
     metrics: [f32; MetricsKey::COUNT],
 }
 
+/// Fingerprint of everything `Palette::from_theme` reads from a theme.
+/// BTreeMap iteration is deterministic, so identical themes hash identically;
+/// any token/metric/density edit or theme hot-swap produces a new value.
+fn theme_fingerprint(theme: &ResolvedTheme) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    theme.id.hash(&mut hasher);
+    match theme.mode {
+        rabby_theme::ThemeMode::Dark => 0u8.hash(&mut hasher),
+        rabby_theme::ThemeMode::Light => 1u8.hash(&mut hasher),
+    }
+    theme.tokens.hash(&mut hasher);
+    for (&key, &value) in &theme.metrics {
+        key.hash(&mut hasher);
+        value.to_bits().hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// Small bounded cache of base palettes (`text_scale = 1.0`). Most renders
+/// alternate between a handful of themes; caching avoids 127 metric HashMap
+/// lookups plus ~30 token lookups per `palette()` call (~36 per render).
+fn palette_cache() -> &'static Mutex<Vec<(String, u64, Palette)>> {
+    static CACHE: OnceLock<Mutex<Vec<(String, u64, Palette)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
 impl Palette {
     /// Theme palette with the default 1.0 text scale (used by tests and
     /// standalone helpers); [`super::GuiApp::palette`] applies the live scale.
     pub fn from_theme(theme: &ResolvedTheme) -> Self {
+        let fingerprint = theme_fingerprint(theme);
+        let cache = palette_cache();
+        if let Ok(guard) = cache.lock() {
+            if let Some((_, _, palette)) = guard
+                .iter()
+                .find(|(id, hash, _)| id == &theme.id && *hash == fingerprint)
+            {
+                return *palette;
+            }
+        }
+        let palette = Self::build_from_theme(theme);
+        if let Ok(mut guard) = cache.lock() {
+            guard.retain(|(id, hash, _)| id != &theme.id || *hash != fingerprint);
+            if guard.len() >= 8 {
+                guard.remove(0);
+            }
+            guard.push((theme.id.clone(), fingerprint, palette));
+        }
+        palette
+    }
+
+    fn build_from_theme(theme: &ResolvedTheme) -> Self {
         let token = |key: TokenKey| to_gpui(theme.token(key));
         let metrics = std::array::from_fn(|idx| theme.metric(MetricsKey::ALL[idx]));
         let accent = token(TokenKey::AccentPrimary);
@@ -314,5 +366,43 @@ pub(super) fn type_label(badge: &str) -> String {
         "LOCAL" => crate::i18n::t("common.local_terminal"),
         "TERM" => crate::i18n::t("common.terminal"),
         _ => crate::i18n::t("common.terminal"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rabby_theme::ThemeRegistry;
+
+    #[test]
+    fn palette_cache_follows_theme_switch_and_metric_change() {
+        let registry = ThemeRegistry::with_builtins();
+        let dark = registry.resolve("graphite-dark").unwrap();
+        let light = registry.resolve("paper-light").unwrap();
+
+        let first = Palette::from_theme(&dark);
+        let cached = Palette::from_theme(&dark);
+        assert_eq!(first.bg_canvas, cached.bg_canvas);
+        assert_eq!(first.metric(MetricsKey::TopBarHeight), cached.metric(MetricsKey::TopBarHeight));
+        assert_eq!(first.text_scale, 1.0);
+
+        let light_palette = Palette::from_theme(&light);
+        assert_ne!(first.bg_canvas, light_palette.bg_canvas, "theme switch must invalidate cache");
+        let dark_again = Palette::from_theme(&dark);
+        assert_eq!(first.bg_canvas, dark_again.bg_canvas);
+
+        // Same id but changed metrics (density / custom theme edit) must refresh.
+        let mut mutated = dark.clone();
+        let original = mutated.metric(MetricsKey::TopBarHeight);
+        mutated.metrics.insert(MetricsKey::TopBarHeight, original + 6.0);
+        let updated = Palette::from_theme(&mutated);
+        assert_eq!(updated.metric(MetricsKey::TopBarHeight), original + 6.0);
+        assert_eq!(Palette::from_theme(&dark).metric(MetricsKey::TopBarHeight), original);
+
+        // Text scale is applied on the returned Copy value without mutating cache.
+        let mut scaled = Palette::from_theme(&dark);
+        scaled.text_scale = 1.25;
+        assert_eq!(scaled.text(16.0), gpui::px(20.0));
+        assert_eq!(Palette::from_theme(&dark).text_scale, 1.0);
     }
 }

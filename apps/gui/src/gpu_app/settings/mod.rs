@@ -34,7 +34,7 @@ use crate::settings_config::{
     binding_disabled, bindings_for_action, capture_restores_disabled_default, combo_conflicts,
     config_text_is_valid, format_float, format_hotkey_combo, format_wasm_memory_mib,
     mcp_field_candidate, mcp_service_toggle_candidate, mcp_stdio_config_json,
-    mcp_tab_for_issue_field, parse_extra_settings, parse_mcp_settings,
+    mcp_tab_for_issue_field, parse_extra_settings, parse_extra_settings_from_value, parse_mcp_settings,
     parse_wasm_memory_mib, patch_app_close_behavior, patch_app_density,
     patch_app_exit_daemon_on_gui_close, patch_app_locale, patch_app_theme,
     patch_app_theme_light, patch_app_theme_mode, patch_app_ui_scale,
@@ -65,7 +65,7 @@ use crate::settings_config::{
     MIN_WASM_MAX_FUEL, MIN_WASM_TIMEOUT_MS,
 };
 use crate::workspace_config::{
-    parse_global_settings, GuiSettings,
+    parse_global_settings, parse_global_settings_from_value, GuiSettings,
 };
 
 mod actions;

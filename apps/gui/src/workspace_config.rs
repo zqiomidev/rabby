@@ -192,6 +192,11 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
     let Ok(value) = serde_yaml::from_str::<Value>(yaml) else {
         return GuiSettings::default();
     };
+    parse_global_settings_from_value(&value)
+}
+
+/// Parse `GuiSettings` from an already-parsed `global.yaml` document.
+pub fn parse_global_settings_from_value(value: &Value) -> GuiSettings {
     let mut settings = GuiSettings::default();
 
     let app = value.get("app");

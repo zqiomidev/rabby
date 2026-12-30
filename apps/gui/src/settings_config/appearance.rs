@@ -161,6 +161,12 @@ pub fn parse_extra_settings(yaml: &str) -> ExtraSettings {
     let Ok(value) = serde_yaml::from_str::<Value>(yaml) else {
         return ExtraSettings::default();
     };
+    parse_extra_settings_from_value(&value, yaml)
+}
+
+/// Parse `ExtraSettings` from an already-parsed `global.yaml` document.
+/// `yaml` is still needed by the wasm defaults sub-parser.
+pub fn parse_extra_settings_from_value(value: &Value, yaml: &str) -> ExtraSettings {
     let mut extra = ExtraSettings::default();
     if let Some(app) = value.get("app") {
         extra.theme_light = app

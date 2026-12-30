@@ -10,6 +10,7 @@ use std::{
     future::Future,
     io,
     pin::pin,
+    sync::Arc,
     task::{Context, Poll},
     time::Duration,
 };
@@ -119,7 +120,7 @@ pub enum ActorCommand {
 pub struct ActorHandle {
     pub session_id: String,
     cmd_tx: mpsc::Sender<ActorCommand>,
-    delta_tx: broadcast::Sender<TerminalDelta>,
+    delta_tx: broadcast::Sender<Arc<TerminalDelta>>,
     /// Latest OSC title (`None` = reset/no title). A watch channel keeps the
     /// current value readable even if the subscriber attaches after output.
     title_tx: watch::Sender<Option<String>>,
@@ -212,7 +213,7 @@ impl ActorHandle {
         rx.await.map_err(|_| SessionError::ActorStopped(self.session_id.clone()))
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<TerminalDelta> {
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<TerminalDelta>> {
         self.delta_tx.subscribe()
     }
 
@@ -344,9 +345,11 @@ impl ActorHandle {
 struct ActorState {
     session_id: String,
     terminal: Terminal,
-    ring: VecDeque<TerminalDelta>,
+    /// Shared delta history: `Arc` avoids one deep `TerminalDelta` clone per
+    /// emitted delta when storing into the bounded ring.
+    ring: VecDeque<Arc<TerminalDelta>>,
     ring_capacity: usize,
-    delta_tx: broadcast::Sender<TerminalDelta>,
+    delta_tx: broadcast::Sender<Arc<TerminalDelta>>,
     /// Pending terminal mutation (output chunk, resize, resync). The terminal
     /// model always reports the cursor cell as damaged, so polling `delta()`
     /// without this guard would emit redundant cursor-only deltas every
@@ -391,8 +394,12 @@ impl ActorState {
         if self.ring.len() >= self.ring_capacity {
             self.ring.pop_front();
         }
-        self.ring.push_back(delta.clone());
-        let _ = self.delta_tx.send(delta);
+        // One deep copy total for ring + broadcast subscribers (previously two
+        // even with a single subscriber). When no subscriber exists, Arc keeps
+        // the delta in the ring without cloning its lines/runs at all.
+        let shared = Arc::new(delta);
+        self.ring.push_back(Arc::clone(&shared));
+        let _ = self.delta_tx.send(shared);
     }
 
     /// Emit the next delta (single serial task owns the terminal, `seq` and grid).
@@ -1247,11 +1254,11 @@ impl TerminalActor {
                     .front()
                     .map(|first| first.seq > last_seq.saturating_add(1))
                     .unwrap_or(false);
-                let deltas = state
+                let deltas: Vec<TerminalDelta> = state
                     .ring
                     .iter()
                     .filter(|d| d.seq > last_seq)
-                    .cloned()
+                    .map(|d| (**d).clone())
                     .collect();
                 let _ = reply.send((deltas, needs_snapshot));
                 if matches!(drained, Drained::Eof) {

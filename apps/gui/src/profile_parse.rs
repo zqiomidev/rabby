@@ -390,6 +390,11 @@ pub fn parse_global_profiles_ui(yaml: &str) -> GlobalProfilesUi {
     let Ok(value) = serde_yaml::from_str::<Value>(yaml) else {
         return GlobalProfilesUi::default();
     };
+    parse_global_profiles_ui_from_value(&value)
+}
+
+/// Extract the UI profile preferences from an already-parsed `global.yaml`.
+pub fn parse_global_profiles_ui_from_value(value: &Value) -> GlobalProfilesUi {
     let Some(profiles) = value.get("profiles") else {
         return GlobalProfilesUi::default();
     };
