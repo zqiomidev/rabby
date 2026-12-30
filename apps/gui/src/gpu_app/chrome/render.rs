@@ -24,6 +24,22 @@ impl GuiApp {
         !self.terminal_ui.cursor_blink || self.cursor_blink_visible
     }
 
+    /// Whether the 530ms cursor blink timer should toggle and request a
+    /// repaint. Skips surfaces where no blinking cursor is shown (no active
+    /// session, pending-open placeholder, settings pages without the terminal
+    /// preview) so hidden/idle states do not schedule full-window renders.
+    /// The Appearance → Terminal font preview keeps animating its cursor.
+    pub(crate) fn cursor_blink_should_animate(&self) -> bool {
+        if self.settings_ui.is_open() {
+            return self.settings_ui.page == crate::gpu_app::settings::SettingsPage::Appearance
+                && self.settings_ui.appearance_tab
+                    == crate::gpu_app::settings::AppearanceTab::Terminal;
+        }
+        self.active_session_id()
+            .and_then(|id| self.sessions.get(&id))
+            .is_some_and(|session| !session.pending_open)
+    }
+
     pub(crate) fn active_appearance(&self) -> Option<Appearance> {
         let profile_id = self.active_profile_id()?;
         let meta = self.profile_meta.get(&profile_id)?;
@@ -65,16 +81,7 @@ impl GuiApp {
     pub(crate) fn measure_metrics(&mut self, window: &mut Window) -> TerminalMetrics {
         let spec = self.terminal_font_spec();
         let scale = window.scale_factor();
-        let key = format!(
-            "{}|{}|{}|{}|{}|{}|{:.3}",
-            spec.family,
-            spec.size,
-            spec.line_height_ratio,
-            spec.fallbacks.join(","),
-            spec.font_weight,
-            spec.font_weight_bold,
-            scale
-        );
+        let key = crate::terminal_layout::font_spec_cache_key(&spec, scale);
         if let Some(cached) = &self.cached_metrics {
             if cached.key == key {
                 return cached.metrics.clone();
@@ -195,5 +202,26 @@ impl GuiApp {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpu_app::settings::{AppearanceTab, SettingsPage};
+
+    #[test]
+    fn cursor_blink_only_animates_when_a_terminal_cursor_is_visible() {
+        let mut app = GuiApp::new();
+        assert!(!app.cursor_blink_should_animate(), "no active session: no blink repaint");
+
+        app.settings_ui.show();
+        app.settings_ui.page = SettingsPage::General;
+        assert!(!app.cursor_blink_should_animate(), "settings without preview skips blink");
+        app.settings_ui.page = SettingsPage::Appearance;
+        app.settings_ui.appearance_tab = AppearanceTab::Interface;
+        assert!(!app.cursor_blink_should_animate());
+        app.settings_ui.appearance_tab = AppearanceTab::Terminal;
+        assert!(app.cursor_blink_should_animate(), "font preview cursor keeps blinking");
     }
 }

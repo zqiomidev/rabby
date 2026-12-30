@@ -567,3 +567,32 @@ fn tab_rename_and_per_session_dock_state_use_shared_controls_and_session_ids() {
     assert!(persistence.contains("pub recording: bool"));
     assert!(persistence.contains("pub alias: Option<String>"));
 }
+
+#[test]
+fn perf_hot_path_caches_and_notify_gating_stay_wired() {
+    // PERF-05: blink/stats/delta/IPC notify gating.
+    let app = source("gpu_app");
+    assert!(app.contains("cursor_blink_should_animate"));
+    assert!(app.contains("if active_changed || non_active_state_changed"));
+    assert!(app.contains("delta_event"));
+    assert!(app.contains("notify = self"));
+    // PERF-12: preview metrics cache replaces per-render measurement.
+    let preview = source("gpu_app/settings_view/preview.rs");
+    assert!(preview.contains("PREVIEW_METRICS_CACHE"));
+    assert!(preview.contains("get_or_measure"));
+    assert!(!preview.contains("TerminalMetrics::measure(window, &spec)"));
+    assert!(source("gpu_app/chrome/render.rs").contains("font_spec_cache_key"));
+    // PERF-03/04: frame sharing, no dead glyph keys, highlight row cache.
+    let element = source("terminal_element.rs");
+    assert!(element.contains("cached_highlighted_line"));
+    assert!(!element.contains("glyph_keys"));
+    let render_lib = file("../../crates/terminal-render/src/lib.rs");
+    assert!(!render_lib.contains("glyph_keys"));
+    assert!(render_lib.contains("frame_lines: Option<Rc<[DrawLine]>>"));
+    assert!(render_lib.contains("MAX_HISTORY_BYTES"));
+    assert!(render_lib.contains("MAX_STYLE_ENTRIES"));
+    // PERF-08: coalescer bounds.
+    let pipeline = source("frame_pipeline.rs");
+    assert!(pipeline.contains("MAX_PENDING_DELTAS_PER_SESSION"));
+    assert!(pipeline.contains("deltas_dropped"));
+}

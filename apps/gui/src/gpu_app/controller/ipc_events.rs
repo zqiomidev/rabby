@@ -8,7 +8,7 @@ use gpui::{
     Context,
 };
 use rabby_protocol::{
-    Response, SessionState,
+    Event, Response, SessionState,
 };
 
 use crate::i18n::{t, t_args};
@@ -25,6 +25,14 @@ impl GuiApp {
         // Responses that only acknowledge a side-effect-free request (input
         // bytes, focus/visibility sync) do not change the UI; notifying here
         // would schedule an extra pre-echo paint and double input latency.
+        // Delta events are applied through the frame coalescer which schedules
+        // its own single notify per flush, so the catch-all notify below is
+        // suppressed for them (PERF-05).
+        let delta_event = matches!(
+            &event,
+            ClientEvent::Event(Event::TerminalDelta(_))
+                | ClientEvent::Event(Event::TerminalDeltaShm { .. })
+        );
         let silent_ack = match &event {
             ClientEvent::Response { id, body: Response::Ok } => matches!(
                 self.pending.get(id),
@@ -73,7 +81,11 @@ impl GuiApp {
                     self.notice_error(message, cx);
                 }
             }
-            ClientEvent::Response { id, body } => self.handle_response(id, body, cx),
+            ClientEvent::Response { id, body } => {
+                if !self.handle_response(id, body, cx) {
+                    return;
+                }
+            }
             ClientEvent::Event(event) => self.handle_core_event(event, cx),
             ClientEvent::CoreLaunch(_) => {}
         }
@@ -84,6 +96,9 @@ impl GuiApp {
             return;
         }
         self.sync_visible_sessions(cx);
+        if delta_event {
+            return;
+        }
         cx.notify();
     }
 
@@ -218,12 +233,16 @@ impl GuiApp {
         }
     }
 
-    pub(crate) fn handle_response(&mut self, id: u64, body: Response, cx: &mut Context<Self>) {
+    /// Apply a Core response. Returns false when the response produced no
+    /// visible UI change (e.g. an unchanged stats sample) so the caller can
+    /// skip the catch-all repaint notify.
+    pub(crate) fn handle_response(&mut self, id: u64, body: Response, cx: &mut Context<Self>) -> bool {
         let pending = self.pending.remove(&id).unwrap_or(Pending::Ignore);
         if Self::is_sftp_pending(&pending) {
             self.sftp_handle_response(pending, body, cx);
-            return;
+            return true;
         }
+        let mut notify = true;
         match body {
             Response::Ok => match pending {
                 Pending::SessionSubscribe { session_id } => {
@@ -325,7 +344,8 @@ impl GuiApp {
             }
             Response::SessionStats { session_id, stats } => {
                 self.stats_in_flight = false;
-                self.session_stats
+                notify = self
+                    .session_stats
                     .entry(session_id)
                     .or_default()
                     .apply_sample(stats, Instant::now());
@@ -378,6 +398,7 @@ impl GuiApp {
             | Response::SftpStaged { .. }
             | Response::SftpTransfers { .. } => {}
         }
+        notify
     }
 
     fn is_sftp_pending(pending: &Pending) -> bool {

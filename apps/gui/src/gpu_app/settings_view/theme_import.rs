@@ -17,7 +17,7 @@ impl GuiApp {
         let (vw, vh) = self.viewport;
         let cursor_shape = self.terminal_ui.cursor_shape;
         let font_spec = self.terminal_font_spec();
-        let font_metrics = crate::terminal_element::TerminalMetrics::measure(window, &font_spec);
+        let font_metrics = cached_terminal_metrics(window, &font_spec);
         let preview =
             render_theme_preview(&font_metrics, &dialog.theme.resolved, cursor_shape, p);
         let conflict_name = dialog

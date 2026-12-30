@@ -59,21 +59,16 @@ fn merge_adjacent_same_style_spans() {
         run(6, "world", 2),
     ]
     .into_iter()
-    .map(|r| {
-        let keys = r.text.chars().map(|c| glyph_key(c, r.style)).collect();
-        DrawSpan {
-            column: r.column,
-            text: r.text,
-            style: r.style,
-            resolved: ResolvedStyle::default(),
-            glyph_keys: keys,
-        }
+    .map(|r| DrawSpan {
+        column: r.column,
+        text: r.text,
+        style: r.style,
+        resolved: ResolvedStyle::default(),
     })
     .collect::<Vec<_>>();
     let merged = merge_spans(&spans);
     assert_eq!(merged.len(), 3);
     assert_eq!(merged[0].text, "hello");
-    assert_eq!(merged[0].glyph_keys.len(), 5);
     assert_eq!(merged[1].text, " ");
     assert_eq!(merged[2].text, "world");
 }
@@ -103,6 +98,7 @@ fn snapshot_and_delta_produce_visible_frame() {
     assert_eq!(frame.lines[0].spans[1].text, "cdef");
     assert_eq!(frame.lines[0].spans[1].style, 1);
 }
+
 
 #[test]
 fn frame_rebuilds_only_damaged_rows_and_invalidates_on_style_overwrite() {
@@ -292,7 +288,6 @@ fn wide_chars_and_combining_marks() {
     let frame = grid.frame();
     let span = &frame.lines[0].spans[0];
     assert_eq!(span.text, "中e\u{0301}");
-    assert_eq!(span.glyph_keys.len(), 2); // combining mark does not get its own glyph key
     assert_eq!(span.width(), 3);
     let clusters = cell_clusters(&span.text);
     assert_eq!(
@@ -314,9 +309,9 @@ fn wide_chars_and_combining_marks() {
 fn clips_out_of_visible_rows_and_rejects_non_monotonic_seq() {
     let clipped = clip_to_visible(
         &[
-            DrawLine { row: 0, spans: vec![] },
-            DrawLine { row: 2, spans: vec![] },
-            DrawLine { row: 5, spans: vec![] },
+            DrawLine { row: 0, spans: Vec::new().into() },
+            DrawLine { row: 2, spans: Vec::new().into() },
+            DrawLine { row: 5, spans: Vec::new().into() },
         ],
         3,
     );
@@ -452,6 +447,7 @@ fn absurd_start_ids_are_ignored_instead_of_allocating() {
     assert_eq!(table.get(MAX_STYLE_ID + 1), None);
     assert_eq!(table.len(), MAX_STYLE_ID as usize);
 }
+
 
 #[test]
 fn inline_color_and_attribute_resolution() {

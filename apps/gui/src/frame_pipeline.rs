@@ -29,15 +29,46 @@ pub fn flush_delay(elapsed_since_last_flush: Duration, interval: Duration) -> Op
 /// Max frame-time samples retained for p95/p99 (ring buffer).
 pub const MAX_TIMING_SAMPLES: usize = 4096;
 
+/// Hard caps for the pending coalescer queue (PERF-08). Per-session excess
+/// drops the oldest deltas (the newest suffix is kept, preserving per-session
+/// order); the GUI then detects the seq gap and requests a snapshot resync.
+pub const MAX_PENDING_DELTAS_PER_SESSION: usize = 256;
+/// Cap across all sessions.
+pub const MAX_PENDING_DELTAS_TOTAL: usize = 1024;
+/// Approximate payload budget across all pending deltas. A single newest
+/// delta is always retained even if it alone exceeds the budget.
+pub const MAX_PENDING_BYTES: usize = 8 * 1024 * 1024;
+
+fn delta_estimated_bytes(delta: &TerminalDelta) -> usize {
+    let lines = delta.lines.iter().map(|line| {
+        let runs: usize = line
+            .runs
+            .iter()
+            .map(|run| 24usize.saturating_add(run.text.len()))
+            .sum();
+        24usize.saturating_add(runs)
+    });
+    delta
+        .session_id
+        .len()
+        .saturating_add(128)
+        .saturating_add(lines.sum::<usize>())
+        .saturating_add(delta.styles.entries.len().saturating_mul(16))
+}
+
 /// Buffers incoming deltas per session until the next flush.
 #[derive(Debug, Default)]
 pub struct FrameCoalescer {
-    pending: HashMap<String, Vec<TerminalDelta>>,
+    pending: HashMap<String, VecDeque<TerminalDelta>>,
     order: Vec<String>,
+    pending_total: usize,
+    pending_bytes: usize,
     deltas_received: u64,
     deltas_flushed: u64,
     batches_flushed: u64,
     merged_batches: u64,
+    deltas_dropped: u64,
+    overflow_events: u64,
 }
 
 impl FrameCoalescer {
@@ -51,19 +82,96 @@ impl FrameCoalescer {
         let was_empty = self.pending.is_empty();
         self.deltas_received += 1;
         let sid = delta.session_id.clone();
+        let delta_bytes = delta_estimated_bytes(&delta);
         if !self.pending.contains_key(&sid) {
             self.order.push(sid.clone());
         }
-        self.pending.entry(sid).or_default().push(delta);
+        let queue = self.pending.entry(sid).or_default();
+        queue.push_back(delta);
+        self.pending_total += 1;
+        self.pending_bytes = self.pending_bytes.saturating_add(delta_bytes);
+        let mut overflowed = false;
+        while queue.len() > MAX_PENDING_DELTAS_PER_SESSION {
+            if let Some(old) = queue.pop_front() {
+                self.pending_bytes =
+                    self.pending_bytes.saturating_sub(delta_estimated_bytes(&old));
+                self.pending_total = self.pending_total.saturating_sub(1);
+                self.deltas_dropped += 1;
+                overflowed = true;
+            }
+        }
+        while self.pending_total > MAX_PENDING_DELTAS_TOTAL {
+            if !self.drop_oldest_pending(false) {
+                break;
+            }
+            overflowed = true;
+        }
+        while self.pending_bytes > MAX_PENDING_BYTES && self.pending_total > 1 {
+            // Prefer stripping older deltas from sessions that still have a
+            // newer delta queued, so every session keeps its latest state.
+            if !self.drop_oldest_pending(true) {
+                break;
+            }
+            overflowed = true;
+        }
+        if overflowed {
+            self.overflow_events += 1;
+        }
         was_empty
     }
 
+    /// Drop one oldest pending delta. With `prefer_multi` sessions holding
+    /// more than one delta are drained first; otherwise the oldest session
+    /// (in first-arrival order) yields its oldest delta.
+    fn drop_oldest_pending(&mut self, prefer_multi: bool) -> bool {
+        let find_victim = |pending: &HashMap<String, VecDeque<TerminalDelta>>,
+                           order: &[String],
+                           min_len: usize| {
+            order
+                .iter()
+                .find(|sid| {
+                    pending
+                        .get(sid.as_str())
+                        .is_some_and(|queue| queue.len() >= min_len)
+                })
+                .cloned()
+        };
+        let victim = if prefer_multi {
+            find_victim(&self.pending, &self.order, 2)
+                .or_else(|| find_victim(&self.pending, &self.order, 1))
+        } else {
+            find_victim(&self.pending, &self.order, 1)
+        };
+        let Some(sid) = victim else {
+            return false;
+        };
+        let mut became_empty = false;
+        if let Some(queue) = self.pending.get_mut(&sid) {
+            if let Some(old) = queue.pop_front() {
+                self.pending_bytes =
+                    self.pending_bytes.saturating_sub(delta_estimated_bytes(&old));
+                self.pending_total = self.pending_total.saturating_sub(1);
+                self.deltas_dropped += 1;
+            }
+            became_empty = queue.is_empty();
+        }
+        if became_empty {
+            self.pending.remove(&sid);
+            self.order.retain(|existing| existing != &sid);
+        }
+        true
+    }
+
     pub fn has_pending(&self) -> bool {
-        !self.pending.is_empty()
+        self.pending_total > 0
     }
 
     pub fn pending_deltas(&self) -> usize {
-        self.pending.values().map(Vec::len).sum()
+        self.pending_total
+    }
+
+    pub fn pending_bytes(&self) -> usize {
+        self.pending_bytes
     }
 
     /// Take every queued delta grouped by session (in arrival order).
@@ -76,6 +184,10 @@ impl FrameCoalescer {
                 if deltas.is_empty() {
                     continue;
                 }
+                let deltas: Vec<TerminalDelta> = deltas.into_iter().collect();
+                let bytes: usize = deltas.iter().map(delta_estimated_bytes).sum();
+                self.pending_bytes = self.pending_bytes.saturating_sub(bytes);
+                self.pending_total = self.pending_total.saturating_sub(deltas.len());
                 self.batches_flushed += 1;
                 self.deltas_flushed += deltas.len() as u64;
                 if deltas.len() > 1 {
@@ -93,6 +205,8 @@ impl FrameCoalescer {
             deltas_flushed: self.deltas_flushed,
             batches_flushed: self.batches_flushed,
             merged_batches: self.merged_batches,
+            deltas_dropped: self.deltas_dropped,
+            overflow_events: self.overflow_events,
         }
     }
 }
@@ -103,6 +217,10 @@ pub struct CoalescerMetrics {
     pub deltas_flushed: u64,
     pub batches_flushed: u64,
     pub merged_batches: u64,
+    /// Deltas dropped from pending queues by the hard caps/byte budget.
+    pub deltas_dropped: u64,
+    /// Push calls that had to drop at least one pending delta.
+    pub overflow_events: u64,
 }
 
 impl CoalescerMetrics {
@@ -232,6 +350,48 @@ mod tests {
         assert!(c.push(delta("a", 4)));
         assert_eq!(c.drain().len(), 1);
         assert_eq!(c.metrics().batches_flushed, 3);
+    }
+
+    #[test]
+    fn pending_queue_caps_drop_oldest_deltas_and_keep_newest_suffix_in_order() {
+        // Per-session cap: oldest deltas are dropped, newest suffix remains
+        // ordered so the GUI observes a seq gap and requests a resync snapshot.
+        let mut c = FrameCoalescer::new();
+        let extra = 5usize;
+        for seq in 1..=(MAX_PENDING_DELTAS_PER_SESSION + extra) as u64 {
+            c.push(delta("a", seq));
+        }
+        assert_eq!(c.pending_deltas(), MAX_PENDING_DELTAS_PER_SESSION);
+        let metrics = c.metrics();
+        assert_eq!(metrics.deltas_dropped, extra as u64);
+        assert_eq!(metrics.overflow_events, extra as u64);
+        let drained = c.drain();
+        assert_eq!(drained.len(), 1);
+        let seqs: Vec<u64> = drained[0].1.iter().map(|d| d.seq).collect();
+        assert_eq!(seqs.first().copied(), Some(extra as u64 + 1), "oldest dropped → resync gap");
+        assert_eq!(seqs.last().copied(), Some((MAX_PENDING_DELTAS_PER_SESSION + extra) as u64));
+        assert!(seqs.windows(2).all(|w| w[1] == w[0] + 1), "newest suffix order preserved");
+        assert!(!c.has_pending());
+        assert_eq!(c.pending_bytes(), 0);
+
+        // Global byte budget: keeps the latest state and drains older pending
+        // deltas first rather than exceeding the cap.
+        let mut big = FrameCoalescer::new();
+        let text = "x".repeat(3 * 1024 * 1024);
+        for seq in 1..=3u64 {
+            let mut d = delta("big", seq);
+            d.lines[0].runs[0].text = format!("{seq}:{text}");
+            big.push(d);
+        }
+        assert!(big.pending_bytes() <= MAX_PENDING_BYTES);
+        assert!(big.has_pending());
+        let metrics = big.metrics();
+        assert_eq!(metrics.deltas_dropped, 1);
+        assert_eq!(metrics.overflow_events, 1);
+        let drained = big.drain();
+        let seqs: Vec<u64> = drained[0].1.iter().map(|d| d.seq).collect();
+        assert_eq!(seqs, vec![2, 3], "newest delta kept, order preserved");
+        assert_eq!(big.pending_bytes(), 0);
     }
 
     #[test]

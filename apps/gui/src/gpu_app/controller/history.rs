@@ -138,5 +138,8 @@ pub(super) fn apply_history_snapshot(session: &mut SessionView, history: Termina
     }
     let capacity = session.scrollback_lines.max(history.lines.len()).max(1);
     session.grid.set_max_history(capacity);
+    // Drop the previous scrollback before building the new draw lines so the
+    // replacement peak does not hold both generations at once (PERF-06).
+    session.grid.clear_history();
     let _ = session.grid.seed_history(&history);
 }

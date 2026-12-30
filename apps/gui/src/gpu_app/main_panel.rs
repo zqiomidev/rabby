@@ -87,12 +87,11 @@ impl GuiApp {
         // then compile/cache by rule fingerprint (multiple groups coexist).
         let profile_id = session.info.profile_id.clone();
         let profile_group = self.profile_binding_group(&profile_id);
-        let resolved = self
-            .settings
-            .resolve_highlight_rules_for(&profile_id, profile_group.as_deref());
-        let highlight_rules = self
-            .highlight_cache
-            .get(&resolved, rabby_logging::HighlightScopeKind::TerminalOutput);
+        let highlight_rules = self.highlight_cache.resolve(
+            &self.settings,
+            &profile_id,
+            profile_group.as_deref(),
+        );
         let state = session.info.state.clone();
         let frame = session.grid.frame();
         let selection = session.selection;
@@ -112,7 +111,7 @@ impl GuiApp {
                 .as_ref()
                 .map(|c| c.key.as_str())
                 .hash(&mut epoch_hasher);
-            (std::sync::Arc::as_ptr(&highlight_rules) as usize).hash(&mut epoch_hasher);
+            highlight_rules.fingerprint().hash(&mut epoch_hasher);
             session.shape_generation.hash(&mut epoch_hasher);
         }
         let shape_epoch = std::hash::Hasher::finish(&epoch_hasher);

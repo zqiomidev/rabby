@@ -535,9 +535,10 @@ impl GuiApp {
                     .timer(Duration::from_millis(900))
                     .await;
                 let alive = this
-                    .update(cx, |app, cx| {
+                    .update(cx, |app, _cx| {
+                        // Notify is driven by the SessionStats response only
+                        // when the displayed values actually change (PERF-05).
                         app.poll_active_session_stats();
-                        cx.notify();
                     })
                     .is_ok();
                 if !alive {
@@ -1062,45 +1063,59 @@ impl GuiApp {
         self.delta_last_flush = Some(Instant::now());
         let started = Instant::now();
         let active = self.active_session_id();
-        let active_changed = {
-            let mut active_changed = false;
-            for (session_id, deltas) in batches {
-                let mut needs_snapshot = false;
-                let mut last_seq = 0u64;
-                for delta in &deltas {
-                    last_seq = delta.seq;
-                    match self.apply_delta_inner(delta) {
-                        DeltaOutcome::Applied => {
-                            if active.as_deref() == Some(session_id.as_str()) {
-                                active_changed = true;
-                            }
+        let mut active_changed = false;
+        let mut non_active_state_changed = false;
+        for (session_id, deltas) in batches {
+            let mut needs_snapshot = false;
+            let mut last_seq = 0u64;
+            let was_pending = self
+                .sessions
+                .get(&session_id)
+                .is_some_and(|session| session.pending_open);
+            for delta in &deltas {
+                last_seq = delta.seq;
+                match self.apply_delta_inner(delta) {
+                    DeltaOutcome::Applied => {
+                        if active.as_deref() == Some(session_id.as_str()) {
+                            active_changed = true;
                         }
-                        DeltaOutcome::NeedSnapshot => {
-                            needs_snapshot = true;
-                            break;
-                        }
-                        DeltaOutcome::Skipped => {}
                     }
-                }
-                if needs_snapshot {
-                    self.request_snapshot(&session_id);
-                } else if last_seq > 0 {
-                    self.probe.delta_applied(
-                        &session_id,
-                        last_seq,
-                        deltas.len(),
-                        started.elapsed().as_secs_f64() * 1000.0,
-                    );
+                    DeltaOutcome::NeedSnapshot => {
+                        needs_snapshot = true;
+                        break;
+                    }
+                    DeltaOutcome::Skipped => {}
                 }
             }
-            active_changed
-        };
+            let is_pending = self
+                .sessions
+                .get(&session_id)
+                .is_some_and(|session| session.pending_open);
+            if was_pending != is_pending {
+                non_active_state_changed = true;
+            }
+            if needs_snapshot {
+                self.request_snapshot(&session_id);
+            } else if last_seq > 0 {
+                self.probe.delta_applied(
+                    &session_id,
+                    last_seq,
+                    deltas.len(),
+                    started.elapsed().as_secs_f64() * 1000.0,
+                );
+            }
+        }
         if active_changed {
             self.refresh_term_search_keep_query();
         }
         self.apply_timing
             .record_ms(started.elapsed().as_secs_f64() * 1000.0);
-        cx.notify();
+        // Non-active session grid updates do not affect the visible UI (tabs
+        // only show name/state, updated via SessionStateChanged events); avoid
+        // a full-window repaint unless the active session or its state changed.
+        if active_changed || non_active_state_changed {
+            cx.notify();
+        }
     }
 
     /// Tell Core which session is visible; when a hidden session becomes

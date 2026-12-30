@@ -1,9 +1,17 @@
 //! Settings view rendering — preview.
 
 use super::*;
-use crate::terminal_element::TerminalMetrics;
+use std::cell::RefCell;
+use crate::terminal_element::{TerminalMetrics, TerminalMetricsCache};
 use crate::terminal_layout::{terminal_font_spec, TerminalFontSpec};
 use crate::workspace_config::Appearance;
+
+std::thread_local! {
+    /// Font metrics cache for the live preview keyed by `(TerminalFontSpec,
+    /// scale)`; bounded and invalidated automatically by key changes (PERF-12).
+    static PREVIEW_METRICS_CACHE: RefCell<TerminalMetricsCache> =
+        RefCell::new(TerminalMetricsCache::new());
+}
 
 // Terminal previews / theme swatches
 // ---------------------------------------------------------------------------
@@ -243,6 +251,16 @@ pub(super) fn preview_font_spec(
     terminal_font_spec(settings, appearance)
 }
 
+/// Measure (or reuse cached) terminal metrics for preview surfaces, keyed by
+/// `(TerminalFontSpec, scale)` so repeated timer-driven repaints and theme
+/// previews do not re-measure fonts.
+pub(super) fn cached_terminal_metrics(
+    window: &Window,
+    spec: &TerminalFontSpec,
+) -> TerminalMetrics {
+    PREVIEW_METRICS_CACHE.with(|cache| cache.borrow_mut().get_or_measure(window, spec))
+}
+
 pub(super) fn render_font_preview(
     settings: &GuiSettings,
     appearance: Option<&Appearance>,
@@ -254,7 +272,7 @@ pub(super) fn render_font_preview(
     p: &Palette,
 ) -> AnyElement {
     let spec = preview_font_spec(settings, appearance);
-    let metrics = TerminalMetrics::measure(window, &spec);
+    let metrics = cached_terminal_metrics(window, &spec);
     let style = PreviewStyle::from_metrics(
         &metrics,
         cursor_shape,
@@ -473,5 +491,37 @@ mod tests {
         assert!(en_summary.contains("Font") && en_summary.contains("Normal") && en_summary.contains("Bold"));
         assert_eq!(en_summary.matches("Consolas").count(), 1);
         apply_locale(Some("zh-CN"));
+    }
+
+    #[test]
+    fn preview_metrics_cache_key_changes_on_font_size_line_height_and_scale() {
+        let mut settings = preview_settings();
+        let key = |settings: &GuiSettings, scale: f32| {
+            crate::terminal_layout::font_spec_cache_key(
+                &preview_font_spec(settings, None),
+                scale,
+            )
+        };
+        let base = key(&settings, 1.0);
+        assert_eq!(base, key(&settings, 1.0), "unchanged settings reuse the cached metrics");
+        assert_ne!(base, key(&settings, 1.5), "scale change measures again");
+        settings.mono_size += 1.0;
+        assert_ne!(base, key(&settings, 1.0), "font size change invalidates preview cache");
+        settings.mono_size -= 1.0;
+        settings.line_height = 1.6;
+        assert_ne!(base, key(&settings, 1.0), "line height change invalidates preview cache");
+        settings.line_height = 1.4;
+        settings.ligatures = !settings.ligatures;
+        assert_ne!(base, key(&settings, 1.0), "ligature toggle invalidates cached font features");
+        // Appearance profile override participates in the same key.
+        let appearance = Appearance {
+            font_size: Some(18.0),
+            ..Default::default()
+        };
+        let overridden = crate::terminal_layout::font_spec_cache_key(
+            &preview_font_spec(&preview_settings(), Some(&appearance)),
+            1.0,
+        );
+        assert_ne!(base, overridden);
     }
 }

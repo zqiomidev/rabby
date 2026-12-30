@@ -13,10 +13,13 @@ use gpui::{
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::time::Instant;
 use rabby_logging::HighlightRuleSet;
-use rabby_terminal_render::{highlighted_line, Frame, SearchMatch, Selection};
+use rabby_terminal_render::{
+    highlighted_line, DrawLine, Frame, HighlightOverlay, SearchMatch, Selection,
+};
 use rabby_theme::{Color, ResolvedTheme, TokenKey};
 
 use crate::frame_pipeline::FrameTiming;
@@ -140,6 +143,44 @@ impl TerminalMetrics {
     }
 }
 
+/// Bounded cache of measured terminal metrics keyed by `(TerminalFontSpec,
+/// scale)`. The settings font preview reuses this so its periodic repaint
+/// (cursor blink and stats timers) does not re-measure fonts or rebuild the
+/// shaped sample; any font/size/line-height/weight/ligature/scale change
+/// produces a different key and measures freshly (PERF-12).
+#[derive(Default)]
+pub struct TerminalMetricsCache {
+    entries: Vec<(String, TerminalMetrics)>,
+}
+
+impl TerminalMetricsCache {
+    const MAX_ENTRIES: usize = 8;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn get_or_measure(
+        &mut self,
+        window: &Window,
+        spec: &TerminalFontSpec,
+    ) -> TerminalMetrics {
+        let key = crate::terminal_layout::font_spec_cache_key(spec, window.scale_factor());
+        if let Some(index) = self.entries.iter().position(|(cached, _)| *cached == key) {
+            let entry = self.entries.remove(index);
+            let metrics = entry.1.clone();
+            self.entries.push(entry);
+            return metrics;
+        }
+        let metrics = TerminalMetrics::measure(window, spec);
+        if self.entries.len() >= Self::MAX_ENTRIES {
+            self.entries.remove(0);
+        }
+        self.entries.push((key, metrics.clone()));
+        metrics
+    }
+}
+
 /// Cached shaped glyph runs for unchanged terminal rows (P0 performance):
 /// a terminal delta only damages some rows, so re-shaping every visible row
 /// each frame wastes several milliseconds per paint. Entries are keyed by the
@@ -168,6 +209,12 @@ struct ClusterShapeKey {
 pub struct TerminalShapeCache {
     epoch: Option<u64>,
     rows: Vec<Option<CachedShapedRow>>,
+    /// Paint-time highlight overlay cache keyed by the same style epoch as the
+    /// shaped rows, invalidated together when theme/font/rules change.
+    highlight_epoch: Option<u64>,
+    highlight_rows: Vec<Option<CachedHighlightRow>>,
+    highlight_content: HashMap<u64, CachedHighlightContent>,
+    highlight_content_order: Vec<u64>,
     clusters: HashMap<ClusterShapeKey, ShapedLine>,
 }
 
@@ -185,6 +232,20 @@ impl ClusterShapeKey {
         }
     }
 }
+
+struct CachedHighlightRow {
+    version: u64,
+    line: DrawLine,
+}
+
+struct CachedHighlightContent {
+    source: DrawLine,
+    line: DrawLine,
+}
+
+/// Bound for the content-addressed highlight cache used when row versions are
+/// unavailable (e.g. viewing local scrollback history).
+const MAX_HIGHLIGHT_CONTENT_ENTRIES: usize = 256;
 
 struct CachedShapedRow {
     version: u64,
@@ -222,6 +283,118 @@ impl TerminalShapeCache {
             *slot = Some(CachedShapedRow { version, spans });
         }
     }
+
+    fn prepare_highlight(&mut self, epoch: u64, rows: usize) {
+        if self.highlight_epoch != Some(epoch) {
+            self.highlight_epoch = Some(epoch);
+            self.highlight_rows.clear();
+            self.highlight_content.clear();
+            self.highlight_content_order.clear();
+        }
+        if self.highlight_rows.len() != rows {
+            self.highlight_rows.resize_with(rows, || None);
+        }
+    }
+
+    fn lookup_highlight(
+        &self,
+        row: usize,
+        version: Option<u64>,
+        source: &DrawLine,
+    ) -> Option<DrawLine> {
+        match version {
+            Some(version) => self
+                .highlight_rows
+                .get(row)
+                .and_then(|slot| slot.as_ref())
+                .filter(|entry| entry.version == version)
+                .map(|entry| entry.line.clone()),
+            None => {
+                let key = highlight_line_key(source);
+                self.highlight_content
+                    .get(&key)
+                    .filter(|entry| entry.source == *source)
+                    .map(|entry| entry.line.clone())
+            }
+        }
+    }
+
+    fn store_highlight(
+        &mut self,
+        row: usize,
+        version: Option<u64>,
+        source: &DrawLine,
+        line: &DrawLine,
+    ) {
+        match version {
+            Some(version) => {
+                if let Some(slot) = self.highlight_rows.get_mut(row) {
+                    *slot = Some(CachedHighlightRow { version, line: line.clone() });
+                }
+            }
+            None => {
+                let key = highlight_line_key(source);
+                if !self.highlight_content.contains_key(&key) {
+                    if self.highlight_content.len() >= MAX_HIGHLIGHT_CONTENT_ENTRIES {
+                        if let Some(oldest) = self.highlight_content_order.first().copied() {
+                            self.highlight_content_order.remove(0);
+                            self.highlight_content.remove(&oldest);
+                        }
+                    }
+                    self.highlight_content_order.push(key);
+                }
+                self.highlight_content.insert(
+                    key,
+                    CachedHighlightContent { source: source.clone(), line: line.clone() },
+                );
+            }
+        }
+    }
+}
+
+fn highlight_line_key(line: &DrawLine) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    line.row.hash(&mut hasher);
+    line.spans.len().hash(&mut hasher);
+    for span in line.spans.iter() {
+        span.column.hash(&mut hasher);
+        span.style.hash(&mut hasher);
+        span.resolved.hash(&mut hasher);
+        span.text.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// Lookup or compute the highlighted draw line for one visible row. Cache hits
+/// skip regex/layout and overlay resolution; misses resolve overlays lazily once
+/// per frame and store the result under the row version (or line content hash
+/// for scrollback rows without versions).
+fn cached_highlighted_line(
+    original_line: &DrawLine,
+    rules: &HighlightRuleSet,
+    theme: &ResolvedTheme,
+    overlays: &mut Option<Vec<HighlightOverlay>>,
+    shape_cache: &Option<Rc<RefCell<TerminalShapeCache>>>,
+    row: usize,
+    version: Option<u64>,
+) -> DrawLine {
+    if let Some(cache) = shape_cache {
+        if let Some(line) = cache.borrow().lookup_highlight(row, version, original_line) {
+            return line;
+        }
+    }
+    let overlays = overlays.get_or_insert_with(|| {
+        rules
+            .rules()
+            .iter()
+            .map(|rule| resolve_highlight_overlay(&rule.style, theme))
+            .collect()
+    });
+    let line = highlighted_line(original_line, rules, overlays);
+    if let Some(cache) = shape_cache {
+        cache.borrow_mut().store_highlight(row, version, original_line, &line);
+    }
+    line
 }
 
 /// Everything the element needs to paint one frame.
@@ -502,35 +675,19 @@ impl Element for TerminalElement {
         push_spans(&mut search_quads, &normal_hits, search_color, 0.28);
         push_spans(&mut current_search_quads, &current_hits, current_color, 0.45);
 
-        // Resolve rule styles once per frame against the active theme.
-        let highlight_overlays = self.highlight_rules.as_ref().map(|rules| {
-            rules
-                .rules()
-                .iter()
-                .map(|rule| resolve_highlight_overlay(&rule.style, &self.theme))
-                .collect::<Vec<_>>()
-        });
-
         let cache_enabled = self.shape_cache.is_some() && !self.row_versions.is_empty();
-        if cache_enabled {
-            if let Some(cache) = &self.shape_cache {
-                cache
-                    .borrow_mut()
-                    .prepare(self.shape_epoch, self.row_versions.len());
+        if let Some(cache) = &self.shape_cache {
+            let mut cache = cache.borrow_mut();
+            if cache_enabled {
+                cache.prepare(self.shape_epoch, self.row_versions.len());
             }
+            let highlight_rows = if cache_enabled { self.row_versions.len() } else { 0 };
+            cache.prepare_highlight(self.shape_epoch, highlight_rows);
         }
+        let mut highlight_overlays: Option<Vec<HighlightOverlay>> = None;
 
         for original_line in self.frame.lines.iter().take(visible_rows) {
-            // Highlights are a paint-time overlay on visible rows only.
-            let highlighted;
-            let draw_line = match (&self.highlight_rules, &highlight_overlays) {
-                (Some(rules), Some(overlays)) => {
-                    highlighted = highlighted_line(original_line, rules, overlays);
-                    &highlighted
-                }
-                _ => original_line,
-            };
-            let row = draw_line.row;
+            let row = original_line.row;
             if (row as usize) >= visible_rows {
                 continue;
             }
@@ -541,7 +698,9 @@ impl Element for TerminalElement {
                 None
             };
 
-            // Fast path: reuse shaped glyphs for an unchanged row.
+            // Fast path: reuse shaped glyphs for an unchanged row. This runs
+            // before highlight matching so clean rows skip both regex and
+            // shaping work (PERF-04).
             let mut cache_hit = false;
             if let (Some(cache), Some(version)) = (&self.shape_cache, version) {
                 let cache_ref = cache.borrow();
@@ -580,8 +739,26 @@ impl Element for TerminalElement {
                 continue;
             }
 
+            // Highlights are a paint-time overlay on visible rows only and are
+            // resolved/cached lazily on the shape-cache miss path.
+            let highlighted;
+            let draw_line = if let Some(rules) = &self.highlight_rules {
+                highlighted = cached_highlighted_line(
+                    original_line,
+                    rules,
+                    &self.theme,
+                    &mut highlight_overlays,
+                    &self.shape_cache,
+                    row as usize,
+                    version,
+                );
+                &highlighted
+            } else {
+                original_line
+            };
+
             let mut shaped_spans: Vec<CachedShapedSpan> = Vec::new();
-            for span in &draw_line.spans {
+            for span in draw_line.spans.iter() {
                 if span.text.is_empty() {
                     continue;
                 }
@@ -856,5 +1033,62 @@ impl Element for TerminalElement {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rabby_terminal_render::{DrawSpan, ResolvedStyle};
+
+    fn line(row: u16, text: &str) -> DrawLine {
+        DrawLine {
+            row,
+            spans: vec![DrawSpan {
+                column: 0,
+                text: text.into(),
+                style: 0,
+                resolved: ResolvedStyle::default(),
+            }]
+            .into(),
+        }
+    }
+
+    #[test]
+    fn shape_cache_reuses_highlighted_rows_by_version_and_invalidates_on_epoch() {
+        let mut cache = TerminalShapeCache::default();
+        cache.prepare_highlight(7, 2);
+        let source = line(0, "ERROR one");
+        let highlighted = line(0, "ERROR one");
+        assert!(cache.lookup_highlight(0, Some(3), &source).is_none());
+        cache.store_highlight(0, Some(3), &source, &highlighted);
+        assert_eq!(cache.lookup_highlight(0, Some(3), &source), Some(highlighted.clone()));
+        assert!(cache.lookup_highlight(0, Some(4), &source).is_none(), "row version mismatch misses");
+        assert!(cache.lookup_highlight(1, Some(3), &source).is_none());
+
+        // A style/rule/theme epoch change clears cached highlighted rows.
+        cache.prepare_highlight(8, 2);
+        assert!(cache.lookup_highlight(0, Some(3), &source).is_none());
+        cache.store_highlight(0, Some(3), &source, &highlighted);
+        assert!(cache.lookup_highlight(0, Some(3), &source).is_some());
+        cache.prepare_highlight(8, 2);
+        assert!(cache.lookup_highlight(0, Some(3), &source).is_some(), "same epoch retains cache");
+    }
+
+    #[test]
+    fn shape_cache_reuses_scrollback_highlights_by_content_and_rejects_stale_source() {
+        let mut cache = TerminalShapeCache::default();
+        cache.prepare_highlight(1, 0);
+        let source = line(2, "WARN two");
+        let highlighted = line(2, "WARN two");
+        assert!(cache.lookup_highlight(2, None, &source).is_none());
+        cache.store_highlight(2, None, &source, &highlighted);
+        assert_eq!(cache.lookup_highlight(2, None, &source), Some(highlighted.clone()));
+        let changed = line(2, "WARN three");
+        assert!(cache.lookup_highlight(2, None, &changed).is_none());
+
+        // Epoch change clears content entries as well.
+        cache.prepare_highlight(2, 0);
+        assert!(cache.lookup_highlight(2, None, &source).is_none());
     }
 }

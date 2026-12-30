@@ -280,6 +280,64 @@ fn fit_history_frame_truncates_oversized_history_to_newest_lines() {
     assert_eq!(last_kept, count - 1);
 }
 
+#[test]
+fn fit_history_frame_to_budget_keeps_exact_suffix_and_clears_oversized_styles() {
+    use rabby_protocol::{CellStyle, GlyphRun, LineDelta, StyleColor, StyleTableUpdate, TerminalHistory};
+    let line = |row: usize, width: usize| LineDelta {
+        row: row as u16,
+        runs: vec![GlyphRun {
+            column: 0,
+            text: format!("{row:03}-{}", "z".repeat(width)),
+            style: 0,
+        }],
+    };
+    let base = TerminalHistory {
+        session_id: "s".into(),
+        seq: 4,
+        revision: 1,
+        cols: 80,
+        lines: vec![line(0, 10), line(1, 10), line(2, 10), line(3, 10)],
+        styles: StyleTableUpdate::default(),
+        total_lines: 4,
+        truncated: false,
+    };
+    let mut expected = base.clone();
+    expected.lines = base.lines[2..].to_vec();
+    expected.truncated = true;
+    let budget = serde_json::to_vec(&expected).unwrap().len();
+
+    let fitted = fit_history_frame_to_budget(base.clone(), budget);
+    assert_eq!(fitted.lines, expected.lines);
+    assert!(fitted.truncated);
+    assert_eq!(serde_json::to_vec(&fitted).unwrap().len(), budget);
+    assert_eq!(fitted.total_lines, 4);
+
+    // One byte tighter drops the next-oldest retained line.
+    let tighter = fit_history_frame_to_budget(base.clone(), budget - 1);
+    assert_eq!(tighter.lines.len(), 1);
+    assert!(tighter.truncated);
+
+    // An oversized style table that cannot fit even with zero lines clears
+    // both lines and styles rather than emitting an over-budget frame.
+    let styled = TerminalHistory {
+        styles: StyleTableUpdate {
+            start_id: 1,
+            entries: (0..8)
+                .map(|i| CellStyle {
+                    fg: StyleColor::Rgb(i, i, i),
+                    bg: StyleColor::Default,
+                    flags: 0,
+                })
+                .collect(),
+        },
+        ..base
+    };
+    let cleared = fit_history_frame_to_budget(styled, 16);
+    assert!(cleared.lines.is_empty());
+    assert!(cleared.styles.entries.is_empty());
+    assert!(cleared.truncated);
+}
+
 
 /// Ten concurrent SSH sessions with heavy output + bounded ring/backpressure
 /// acceptance. Requires the WSL sshd environment from
