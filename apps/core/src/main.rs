@@ -468,7 +468,7 @@ async fn serve_client(conn: rabby_ipc::IpcConnection, state: Arc<CoreState>) {
                                         map.remove(&delta.session_id);
                                         shm_active.fetch_sub(1, Ordering::Relaxed);
                                         drop(map);
-                                        state.metrics.record_shm_fallback();
+                                        state.metrics.record_shm_fallback(outcome == PublishOutcome::TooLarge);
                                         // Degrade this session to JSON IPC + snapshot
                                         // recovery; subsequent deltas go through JSON.
                                         outbox.push_control(Message::Event(Event::TerminalResync {

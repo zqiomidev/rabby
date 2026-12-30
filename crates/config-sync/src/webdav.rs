@@ -260,7 +260,51 @@ fn mkcol_success(status: StatusCode) -> bool {
     matches!(status.as_u16(), 200 | 201 | 204 | 405)
 }
 
+/// Maximum concurrent WebDAV GET requests during a batch read. Bounds socket
+/// and server load while collapsing N serial RTTs into ~N/4 RTTs.
+const READ_CONCURRENCY: usize = 4;
+
+/// Read `names` with bounded concurrency, returning results in input order.
+/// On failure, the first error in input order is returned (deterministic).
+fn concurrent_read<F, T>(names: &[String], read: F) -> Result<Vec<(String, T)>, SyncError>
+where
+    F: Fn(&str) -> Result<T, SyncError> + Sync,
+    T: Send,
+{
+    let mut slots: Vec<Option<Result<T, SyncError>>> = (0..names.len()).map(|_| None).collect();
+    let stride = names.len().div_ceil(READ_CONCURRENCY).max(1);
+    std::thread::scope(|scope| {
+        // `chunks_mut` yields disjoint slices, so each worker owns its output
+        // range and no mutex is needed on the results.
+        for (name_chunk, out_chunk) in names.chunks(stride).zip(slots.chunks_mut(stride)) {
+            let read = &read;
+            scope.spawn(move || {
+                for (i, name) in name_chunk.iter().enumerate() {
+                    out_chunk[i] = Some(read(name));
+                }
+            });
+        }
+    });
+    slots
+        .into_iter()
+        .enumerate()
+        .map(|(i, slot)| {
+            slot.unwrap_or_else(|| {
+                Err(SyncError::new(
+                    "sync_network_error",
+                    "concurrent WebDAV read did not complete",
+                ))
+            })
+            .map(|value| (names[i].clone(), value))
+        })
+        .collect()
+}
+
 impl RemoteBackend for WebDavBackend {
+    fn read_many(&self, names: &[String]) -> Result<Vec<(String, Option<Vec<u8>>)>, SyncError> {
+        concurrent_read(names, |name| self.read(name))
+    }
+
     fn list_files(&self) -> Result<BTreeSet<String>, SyncError> {
         let response = self.list_response()?;
         let status = response.status();
@@ -570,5 +614,38 @@ mod tests {
             assert_eq!(err.code, "sync_invalid_config", "remote_path={bad}");
             assert!(!err.message.contains("127.0.0.1"));
         }
+    }
+
+    #[test]
+    fn concurrent_read_preserves_order_and_first_error() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let names: Vec<String> = (0..9).map(|i| format!("f{i}.yaml")).collect();
+
+        let active = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let out = concurrent_read(&names, |name| {
+            let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(cur, Ordering::SeqCst);
+            let result: Result<u64, SyncError> = Ok(name.len() as u64);
+            active.fetch_sub(1, Ordering::SeqCst);
+            result
+        })
+        .unwrap();
+        assert_eq!(
+            out.iter().map(|(n, len)| (n.as_str(), *len)).collect::<Vec<_>>(),
+            names.iter().map(|n| (n.as_str(), n.len() as u64)).collect::<Vec<_>>()
+        );
+        assert!(peak.load(Ordering::SeqCst) <= READ_CONCURRENCY);
+
+        // Two failures: the earlier name's error wins deterministically.
+        let err = concurrent_read(&names, |name| -> Result<(), SyncError> {
+            if name == "f2.yaml" || name == "f6.yaml" {
+                Err(SyncError::new("sync_network_error", format!("fail {name}")))
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap_err();
+        assert_eq!(err.message, "fail f2.yaml");
     }
 }

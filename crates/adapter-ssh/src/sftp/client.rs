@@ -9,6 +9,7 @@ use russh::client::Msg;
 use russh::ChannelStream;
 use tokio::sync::Mutex;
 
+use super::pipeline::{assemble_window, WindowResponse, DEFAULT_READ_WINDOW};
 use super::protocol::*;
 use crate::AdapterError;
 
@@ -75,6 +76,11 @@ impl SftpClient {
 
     fn alloc_id(&self) -> u32 {
         self.next_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Reserve `n` consecutive request ids, returning the first one.
+    fn alloc_ids(&self, n: u32) -> u32 {
+        self.next_id.fetch_add(n, Ordering::Relaxed)
     }
 
     /// Send one request and wait for the matching response packet. Any status
@@ -289,6 +295,41 @@ impl SftpClient {
                 "unexpected packet for read",
             )),
         }
+    }
+
+    /// Send `count` ordered `SSH_FXP_READ` requests in one mutex acquisition
+    /// and collect all responses, returning data in request order. This hides
+    /// per-chunk RTT behind a bounded in-flight window (memory cap:
+    /// `count * len` bytes). An EOF status is represented by an empty `Vec<u8>`
+    /// at that slot; callers stop writing on the first empty chunk.
+    pub async fn read_window(
+        &self,
+        handle: &str,
+        offset: u64,
+        len: u32,
+        count: usize,
+    ) -> Result<Vec<Vec<u8>>, AdapterError> {
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        let count = count.clamp(1, DEFAULT_READ_WINDOW);
+        let base_id = self.alloc_ids(count as u32);
+        let mut guard = self.stream.lock().await;
+        for i in 0..count {
+            let mut body = Vec::with_capacity(4 + handle.len() + 8 + 4);
+            put_u32(&mut body, base_id.wrapping_add(i as u32));
+            put_str(&mut body, handle);
+            put_u64(&mut body, offset.saturating_add((i as u64) * u64::from(len)));
+            put_u32(&mut body, len);
+            write_packet(&mut *guard, SSH_FXP_READ, &body).await?;
+        }
+        let mut responses = Vec::with_capacity(count);
+        for _ in 0..count {
+            let (kind, payload) = read_packet(&mut *guard).await?;
+            responses.push(WindowResponse { kind, payload });
+        }
+        drop(guard);
+        assemble_window(base_id, count, responses)
     }
 
     pub async fn write(

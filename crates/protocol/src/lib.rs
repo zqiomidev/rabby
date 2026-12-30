@@ -541,6 +541,30 @@ pub struct CoreMetrics {
     /// Hook deliveries that could not be queued (subscriber gone/closed).
     #[serde(default)]
     pub hook_events_failed: u64,
+    /// Rolling-window IPC frame encode latency percentiles (microseconds).
+    #[serde(default)]
+    pub encode_p50_us: u64,
+    #[serde(default)]
+    pub encode_p95_us: u64,
+    #[serde(default)]
+    pub encode_p99_us: u64,
+    /// Rolling-window IPC frame decode latency percentiles (microseconds).
+    #[serde(default)]
+    pub decode_p50_us: u64,
+    #[serde(default)]
+    pub decode_p95_us: u64,
+    #[serde(default)]
+    pub decode_p99_us: u64,
+    /// Current / peak per-client bounded delta queue depth.
+    #[serde(default)]
+    pub outbox_delta_queue_depth: u64,
+    #[serde(default)]
+    pub outbox_delta_queue_max: u64,
+    /// Shared-memory publish fallbacks decomposed by reason.
+    #[serde(default)]
+    pub shm_fallback_too_large: u64,
+    #[serde(default)]
+    pub shm_fallback_full: u64,
 }
 
 /// MCP server lifecycle state (docs/06 §9). `Degraded` is reserved for the
