@@ -1,3 +1,4 @@
+use super::*;
 
     #[test]
     fn valid_yaml_profile_passes_all_layers() {
