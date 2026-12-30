@@ -437,8 +437,6 @@ pub enum ConnectionConfig {
         flow_control: Option<String>,
         #[serde(default)]
         encoding: Option<String>,
-        #[serde(default)]
-        line_ending: Option<String>,
         /// Send terminal input one byte at a time (Tabby "Slow feed").
         #[serde(default)]
         slow_send: Option<bool>,
@@ -496,16 +494,6 @@ impl ConnectionConfig {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum LineEnding {
-    #[default]
-    Auto,
-    Lf,
-    Crlf,
-    Cr,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
 pub enum CursorShape {
     #[default]
     Block,
@@ -545,10 +533,6 @@ pub struct TerminalConfig {
     #[serde(default = "default_encoding")]
     pub encoding: String,
     #[serde(default)]
-    pub local_echo: bool,
-    #[serde(default)]
-    pub line_ending: LineEnding,
-    #[serde(default)]
     pub cursor_shape: CursorShape,
     #[serde(default = "default_true")]
     pub cursor_blink: bool,
@@ -566,6 +550,13 @@ pub struct TerminalConfig {
     /// Paste the clipboard on middle mouse button click (GUI; default false).
     #[serde(default)]
     pub paste_on_middle_click: bool,
+    /// Ask before pasting multiple lines into the terminal (GUI; default true).
+    #[serde(default = "default_true")]
+    pub warn_on_multiline_paste: bool,
+    /// Trim surrounding whitespace / a single trailing newline when pasting
+    /// (GUI; default true).
+    #[serde(default = "default_true")]
+    pub trim_whitespace_on_paste: bool,
     /// Scroll the terminal to the bottom on user input (GUI; default true).
     #[serde(default = "default_true")]
     pub scroll_on_input: bool,
@@ -607,8 +598,6 @@ impl Default for TerminalConfig {
             env: BTreeMap::new(),
             scrollback_lines: None,
             encoding: default_encoding(),
-            local_echo: false,
-            line_ending: LineEnding::Auto,
             cursor_shape: CursorShape::Block,
             cursor_blink: true,
             bracketed_paste: true,
@@ -617,6 +606,8 @@ impl Default for TerminalConfig {
             copy_on_select: false,
             right_click: TerminalRightClick::Menu,
             paste_on_middle_click: false,
+            warn_on_multiline_paste: true,
+            trim_whitespace_on_paste: true,
             scroll_on_input: true,
             scroll_on_output: true,
         }
@@ -1770,6 +1761,7 @@ pub const KEYMAP_ACTIONS: &[&str] = &[
     "terminal.search",
     "terminal.copy",
     "terminal.paste",
+    "terminal.ctrl_c",
     "theme.toggle",
     "session.retry",
     "ui.cancel",

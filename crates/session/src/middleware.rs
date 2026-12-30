@@ -51,8 +51,17 @@ impl SessionMiddlewareConfig {
                 scripts,
                 input,
                 ..
-            }
-            | ConnectionConfig::Telnet {
+            } => Self {
+                input_mode: input_mode.unwrap_or_default(),
+                input_newlines: input_newlines.unwrap_or_default(),
+                output_mode: output_mode.unwrap_or_default(),
+                output_newlines: output_newlines.unwrap_or_default(),
+                backspace: input.as_ref().map(|i| i.backspace).unwrap_or_default(),
+                scripts: scripts.clone(),
+            },
+            // Telnet matches Tabby/GUI defaults: local-echo input and CRLF
+            // output when the Profile leaves the stream fields omitted.
+            ConnectionConfig::Telnet {
                 input_mode,
                 input_newlines,
                 output_mode,
@@ -61,10 +70,10 @@ impl SessionMiddlewareConfig {
                 input,
                 ..
             } => Self {
-                input_mode: input_mode.unwrap_or_default(),
+                input_mode: input_mode.unwrap_or(StreamInputMode::LocalEcho),
                 input_newlines: input_newlines.unwrap_or_default(),
                 output_mode: output_mode.unwrap_or_default(),
-                output_newlines: output_newlines.unwrap_or_default(),
+                output_newlines: output_newlines.unwrap_or(NewlineMode::Crlf),
                 backspace: input.as_ref().map(|i| i.backspace).unwrap_or_default(),
                 scripts: scripts.clone(),
             },
@@ -950,5 +959,92 @@ mod tests {
             run_as_administrator: false,
         });
         assert_eq!(SessionMiddlewareConfig::from_profile(&profile), cfg());
+    }
+
+    #[test]
+    fn telnet_profile_defaults_match_gui_and_serial_stays_noop() {
+        let telnet: Profile = serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "id": "sw",
+            "kind": "terminal",
+            "name": "Switch",
+            "connection": { "type": "telnet", "host": "10.0.0.2" }
+        }))
+        .unwrap();
+        let mw = SessionMiddlewareConfig::from_profile(&telnet);
+        assert_eq!(mw.input_mode, StreamInputMode::LocalEcho);
+        assert_eq!(mw.output_newlines, NewlineMode::Crlf);
+        assert_eq!(mw.input_newlines, NewlineMode::Keep);
+        assert_eq!(mw.output_mode, StreamOutputMode::Normal);
+
+        // Explicit Telnet values still win over defaults.
+        let explicit: Profile = serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "id": "sw2",
+            "kind": "terminal",
+            "name": "Switch",
+            "connection": {
+                "type": "telnet",
+                "host": "10.0.0.2",
+                "input_mode": "readline",
+                "output_newlines": "lf"
+            }
+        }))
+        .unwrap();
+        let mw = SessionMiddlewareConfig::from_profile(&explicit);
+        assert_eq!(mw.input_mode, StreamInputMode::Readline);
+        assert_eq!(mw.output_newlines, NewlineMode::Lf);
+
+        let serial: Profile = serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "id": "serial",
+            "kind": "terminal",
+            "name": "Serial",
+            "connection": { "type": "serial", "device": "COM3", "baud_rate": 115200 }
+        }))
+        .unwrap();
+        assert_eq!(SessionMiddlewareConfig::from_profile(&serial), cfg());
+    }
+
+    #[test]
+    fn serial_newlines_convert_once_and_hex_binary_bytes_survive() {
+        // Text input: CR -> CRLF once in middleware; the serial adapter is
+        // byte-transparent (no second conversion).
+        let mut mw = SessionMiddleware::new(SessionMiddlewareConfig {
+            input_newlines: NewlineMode::Crlf,
+            ..cfg()
+        });
+        let out = mw.on_terminal_input(b"help\r");
+        assert_eq!(out.sends, b"help\r\n");
+        assert_eq!(out.sends, mw_passthrough(b"help\r\n"));
+
+        // readline-hex decodes arbitrary bytes (including 0xFF) which must pass
+        // through middleware unchanged when input_newlines is Keep.
+        let mut mw = SessionMiddleware::new(SessionMiddlewareConfig {
+            input_mode: StreamInputMode::ReadlineHex,
+            ..cfg()
+        });
+        let _ = mw.on_terminal_input(b"ff 00 fe");
+        let out = mw.on_terminal_input(b"\r");
+        assert_eq!(out.sends, vec![0xff, 0x00, 0xfe]);
+
+        // Hex output dumps raw binary bytes without UTF-8 lossy replacement.
+        let mut mw = SessionMiddleware::new(SessionMiddlewareConfig {
+            output_mode: StreamOutputMode::Hex,
+            ..cfg()
+        });
+        let out = mw.on_session_output(&[0xff, 0x00, b'\r', b'\n']);
+        let text = String::from_utf8(out.display).unwrap();
+        assert!(text.contains("ff 00 0d 0a"), "{text:?}");
+        assert!(!text.contains('\u{fffd}'));
+    }
+
+    fn mw_passthrough(data: &[u8]) -> Vec<u8> {
+        let mut mw = SessionMiddleware::new(SessionMiddlewareConfig {
+            input_newlines: NewlineMode::Crlf,
+            ..cfg()
+        });
+        // Full chunk already CRLF: middleware normalises once, never doubles.
+        mw.on_terminal_input(data).sends
     }
 }

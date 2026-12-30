@@ -15,8 +15,10 @@ pub const DEFAULT_CONNECT_TIMEOUT_SECONDS: u32 = 10;
 pub const DEFAULT_TERMINAL_TYPE: &str = "xterm-256color";
 pub const DEFAULT_ENCODING: &str = "utf-8";
 
-/// Text-mode encoding; docs/05 §7.3 / phase-2 convention: non-UTF-8 bytes use
-/// the `lossy` replacement strategy.
+/// Text-mode encoding declaration (docs/05 §8). Only `utf-8` is accepted;
+/// Telnet NVT traffic stays byte-preserving apart from NVT newline
+/// normalization and IAC (0xFF) escaping, so arbitrary bytes are never replaced
+/// lossily.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TelnetEncoding {
     Utf8,
@@ -35,17 +37,9 @@ impl FromStr for TelnetEncoding {
         match normalized.as_str() {
             "utf8" => Ok(Self::Utf8),
             _ => Err(format!(
-                "unsupported encoding '{}': telnet phase-2 text mode only supports utf-8",
+                "unsupported encoding '{}': telnet text mode only supports utf-8",
                 raw.trim()
             )),
-        }
-    }
-}
-
-impl TelnetEncoding {
-    pub fn decode_lossy<'a>(self, bytes: &'a [u8]) -> std::borrow::Cow<'a, str> {
-        match self {
-            Self::Utf8 => String::from_utf8_lossy(bytes),
         }
     }
 }
@@ -61,8 +55,6 @@ pub struct TelnetSpawnSpec {
     pub terminal_type: String,
     /// Advertise and honour NAWS window size negotiation.
     pub naws: bool,
-    /// Request binary mode (default false: NVT line ending handling).
-    pub binary: bool,
     pub cols: u16,
     pub rows: u16,
 }
@@ -125,7 +117,6 @@ impl TelnetSpawnSpec {
             encoding,
             terminal_type: DEFAULT_TERMINAL_TYPE.to_string(),
             naws: true,
-            binary: false,
             cols: cols.max(1),
             rows: rows.max(1),
         })
@@ -158,7 +149,6 @@ mod tests {
         assert_eq!(spec.encoding, TelnetEncoding::Utf8);
         assert_eq!(spec.terminal_type, DEFAULT_TERMINAL_TYPE);
         assert!(spec.naws);
-        assert!(!spec.binary);
         assert_eq!(spec.cols, 100);
         assert_eq!(spec.rows, 30);
     }
@@ -212,7 +202,9 @@ mod tests {
     }
 
     #[test]
-    fn lossy_decode_replaces_invalid_utf8() {
-        assert_eq!(TelnetEncoding::Utf8.decode_lossy(&[b'a', 0xff]), "a\u{fffd}");
+    fn encoding_parser_accepts_utf8_aliases() {
+        assert_eq!("UTF-8".parse::<TelnetEncoding>().unwrap(), TelnetEncoding::Utf8);
+        assert_eq!("utf8".parse::<TelnetEncoding>().unwrap(), TelnetEncoding::Utf8);
+        assert!("latin1".parse::<TelnetEncoding>().is_err());
     }
 }

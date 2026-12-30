@@ -36,7 +36,6 @@ pub enum FormField {
     StopBits,
     FlowControl,
     Encoding,
-    LineEnding,
     ShellPreset,
     ShellProgram,
     ShellArgs,
@@ -69,7 +68,6 @@ impl FormField {
         FormField::StopBits,
         FormField::FlowControl,
         FormField::Encoding,
-        FormField::LineEnding,
         FormField::ShellPreset,
         FormField::ShellProgram,
         FormField::ShellArgs,
@@ -112,7 +110,6 @@ impl FormField {
                 | FormField::Parity
                 | FormField::StopBits
                 | FormField::FlowControl
-                | FormField::LineEnding
                 | FormField::ShellPreset
         )
     }
@@ -144,7 +141,6 @@ impl FormField {
             FormField::StopBits => "connections.field.stop_bits",
             FormField::FlowControl => "connections.field.flow_control",
             FormField::Encoding => "connections.field.encoding",
-            FormField::LineEnding => "connections.field.line_ending",
             FormField::ShellPreset => "connections.field.shell_preset",
             FormField::ShellProgram => "connections.field.shell_program",
             FormField::ShellArgs => "connections.field.shell_args",
@@ -287,7 +283,6 @@ pub fn fields_for_tab(kind: ConnectionKind, tab: ConnectionTab) -> &'static [For
             FormField::StopBits,
             FormField::FlowControl,
             FormField::Encoding,
-            FormField::LineEnding,
         ],
         (ConnectionKind::Telnet, General) => &[FormField::Host, FormField::Port],
         (ConnectionKind::Telnet, Connection) => &[FormField::Encoding],
@@ -352,7 +347,6 @@ pub struct ConnectionForm {
     pub stop_bits: String,
     pub flow_control: String,
     pub encoding: String,
-    pub line_ending: String,
     pub shell_preset: String,
     pub shell_program: String,
     pub shell_args: String,
@@ -497,7 +491,6 @@ impl ConnectionForm {
             stop_bits: default_text(conn_str("stop_bits"), "one"),
             flow_control: default_text(conn_str("flow_control"), "none"),
             encoding: default_text(conn_str("encoding"), "utf-8"),
-            line_ending: default_text(conn_str("line_ending"), "auto"),
             shell_preset,
             shell_program,
             shell_args,
@@ -540,7 +533,6 @@ impl ConnectionForm {
             FormField::StopBits => self.stop_bits.clone(),
             FormField::FlowControl => self.flow_control.clone(),
             FormField::Encoding => self.encoding.clone(),
-            FormField::LineEnding => self.line_ending.clone(),
             FormField::ShellPreset => self.shell_preset.clone(),
             FormField::ShellProgram => self.shell_program.clone(),
             FormField::ShellArgs => self.shell_args.clone(),
@@ -573,7 +565,6 @@ impl ConnectionForm {
             FormField::StopBits => self.stop_bits = value,
             FormField::FlowControl => self.flow_control = value,
             FormField::Encoding => self.encoding = value,
-            FormField::LineEnding => self.line_ending = value,
             FormField::ShellPreset => self.shell_preset = value,
             FormField::ShellProgram => self.shell_program = value,
             FormField::ShellArgs => self.shell_args = value,
@@ -659,7 +650,6 @@ impl ConnectionForm {
                 push_optional_scalar(&mut out, "connection.stop_bits", &self.stop_bits);
                 push_optional_scalar(&mut out, "connection.flow_control", &self.flow_control);
                 push_optional_scalar(&mut out, "connection.encoding", &self.encoding);
-                push_optional_scalar(&mut out, "connection.line_ending", &self.line_ending);
             }
             ConnectionKind::Telnet => {
                 out.push(FieldPatch::scalar("connection.host", self.host.trim()));
@@ -809,12 +799,6 @@ impl ConnectionForm {
                 &self.flow_control,
                 FLOW_CONTROLS,
                 "connections.error.flow_control_invalid",
-            ),
-            (
-                FormField::LineEnding,
-                &self.line_ending,
-                LINE_ENDINGS,
-                "connections.error.line_ending_invalid",
             ),
         ] {
             let raw = raw.trim();

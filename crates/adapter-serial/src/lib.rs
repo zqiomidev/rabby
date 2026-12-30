@@ -2,14 +2,14 @@
 //!
 //! Implements [`rabby_session::TerminalIo`] so the Terminal Actor stays transport
 //! agnostic. Serial ports have no child process: `read_bytes` streams chunks
-//! until the device reports EOF / is unplugged, `write_bytes` applies the
-//! printable-text policy (UTF-8 with lossy replacement + line-ending
-//! normalisation), `resize` is a no-op (serial has no window size) and
-//! `close` releases the exclusive device handle idempotently.
+//! until the device reports EOF / is unplugged, `write_bytes` forwards bytes
+//! unchanged (byte-transparent; newline policy belongs to the session stream
+//! middleware), `resize` is a no-op (serial has no window size) and `close`
+//! releases the exclusive device handle idempotently.
 //!
-//! Phase-2 scope: printable text mode only (docs/05 §7.3). Raw reads are
-//! handed to the terminal model unchanged so multi-byte UTF-8 sequences split
-//! across reads are not corrupted; the model replaces invalid bytes.
+//! Binary/hex safety (docs/05 §7.3): reads and writes never pass through a
+//! UTF-8 lossy conversion, so arbitrary bytes (e.g. `0xFF`) survive in both
+//! directions. The terminal model performs display decoding only.
 
 mod config;
 
@@ -21,9 +21,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_serial::SerialPortBuilderExt;
 
 pub use config::{
-    apply_line_ending, encode_outgoing, DataBits, FlowControl, LineEndingPolicy, Parity,
-    SerialEncoding, SerialSpawnSpec, StopBits, DEFAULT_DATA_BITS, DEFAULT_ENCODING,
-    DEFAULT_FLOW_CONTROL, DEFAULT_PARITY, DEFAULT_STOP_BITS,
+    encode_outgoing, DataBits, FlowControl, Parity, SerialEncoding, SerialSpawnSpec, StopBits,
+    DEFAULT_DATA_BITS, DEFAULT_ENCODING, DEFAULT_FLOW_CONTROL, DEFAULT_PARITY, DEFAULT_STOP_BITS,
 };
 
 /// Read buffer size for a single serial chunk.
@@ -105,8 +104,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> SerialStream for T {}
 /// Serial adapter implementing [`TerminalIo`].
 pub struct SerialAdapter {
     stream: Option<Box<dyn SerialStream>>,
-    encoding: SerialEncoding,
-    line_ending: LineEndingPolicy,
     slow_send: bool,
     closed: bool,
     status: TransportStatus,
@@ -144,8 +141,6 @@ impl SerialAdapter {
     {
         Self {
             stream: Some(Box::new(stream)),
-            encoding: spec.encoding,
-            line_ending: spec.line_ending,
             slow_send: spec.slow_send,
             closed: false,
             status: TransportStatus::Connected,
@@ -287,7 +282,7 @@ impl TerminalIo for SerialAdapter {
                 "serial port is not open",
             ));
         };
-        let bytes = encode_outgoing(data, self.encoding, self.line_ending);
+        let bytes = encode_outgoing(data);
         if bytes.is_empty() {
             return Ok(());
         }
@@ -362,7 +357,6 @@ mod tests {
             stop_bits: StopBits::One,
             flow_control: FlowControl::None,
             encoding: SerialEncoding::Utf8,
-            line_ending: LineEndingPolicy::Crlf,
             slow_send: false,
             xon: false,
             xoff: false,
@@ -425,24 +419,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stream_read_write_line_ending_eof_close() {
+    async fn stream_read_write_preserves_raw_bytes_eof_close() {
         let (adapter_side, mut device_side) = tokio::io::duplex(1024);
-        let mut s = spec();
-        s.line_ending = LineEndingPolicy::Crlf;
+        let s = spec();
         let mut adapter = SerialAdapter::from_stream(adapter_side, &s);
         assert_eq!(adapter.status(), TransportStatus::Connected);
         assert!(adapter.is_open());
 
-        // Device -> terminal: raw bytes are forwarded unchanged.
-        device_side.write_all(b"ready\r\n").await.unwrap();
+        // Device -> terminal: raw bytes (including CR/LF and 0xFF) are forwarded
+        // unchanged; no adapter-side newline rewriting or lossy decoding.
+        device_side.write_all(b"ready\r\n\xff").await.unwrap();
         let chunk = adapter.read_bytes().await.unwrap().unwrap();
-        assert_eq!(chunk, b"ready\r\n");
+        assert_eq!(chunk, b"ready\r\n\xff");
 
-        // Terminal -> device: Enter (CR) becomes CRLF under line_ending=crlf.
-        adapter.write_bytes(b"help\r").await.unwrap();
+        // Terminal -> device: bytes are written unchanged (no line-ending
+        // conversion, binary 0xFF intact). Middleware owns newline translation.
+        adapter.write_bytes(&[0xff, b'h', b'e', b'l', b'p', b'\r']).await.unwrap();
         let mut buf = [0u8; 32];
         let n = device_side.read(&mut buf).await.unwrap();
-        assert_eq!(&buf[..n], b"help\r\n");
+        assert_eq!(&buf[..n], &[0xff, b'h', b'e', b'l', b'p', b'\r']);
 
         // Resize is a no-op and never errors.
         adapter.resize(120, 40, 0, 0).await.unwrap();
@@ -463,15 +458,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn write_applies_auto_and_lossy_policy() {
+    async fn write_preserves_binary_0xff_and_slow_send() {
         let (adapter_side, mut device_side) = tokio::io::duplex(1024);
         let mut s = spec();
-        s.line_ending = LineEndingPolicy::Auto;
+        s.slow_send = true;
         let mut adapter = SerialAdapter::from_stream(adapter_side, &s);
-        adapter.write_bytes(&[0xff, b'a', b'\r']).await.unwrap();
+        adapter.write_bytes(&[0xff, 0x00, 0xfe, b'\n']).await.unwrap();
         let mut buf = [0u8; 32];
-        let n = device_side.read(&mut buf).await.unwrap();
-        let received = std::str::from_utf8(&buf[..n]).unwrap();
-        assert_eq!(received, "\u{fffd}a\r");
+        let mut total = 0;
+        while total < 4 {
+            let n = device_side.read(&mut buf[total..]).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            total += n;
+        }
+        assert_eq!(&buf[..total], &[0xff, 0x00, 0xfe, b'\n']);
     }
 }

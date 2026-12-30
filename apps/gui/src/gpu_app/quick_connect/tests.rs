@@ -157,6 +157,8 @@ use std::collections::HashSet;
         assert!(telnet_yaml.contains("type: telnet"));
         assert!(telnet_yaml.contains("host: \"switch.local\""));
         assert!(telnet_yaml.contains("port: 2323"));
+        assert!(telnet_yaml.contains("input_mode: readline"));
+        assert!(telnet_yaml.contains("output_newlines: crlf"));
 
         let serial = parse("COM3@9600").unwrap();
         let serial_yaml = build_profile_yaml(&serial, "serial-com3");
@@ -164,8 +166,7 @@ use std::collections::HashSet;
         assert!(serial_yaml.contains("type: serial"));
         assert!(serial_yaml.contains("device: \"COM3\""));
         assert!(serial_yaml.contains("baud_rate: 9600"));
-        assert!(serial_yaml.contains("line_ending: auto"));
-        assert!(!serial_yaml.contains("line_ending: crlf"));
+        assert!(!serial_yaml.contains("line_ending"));
 
         // Parsing the generated YAML round-trips connection metadata.
         let conn = parse_profile_connection(&ssh_yaml);

@@ -30,7 +30,6 @@ pub const KNOWN_HOSTS_POLICIES: &[&str] = &["accept-new", "strict", "ask"];
 pub const PARITIES: &[&str] = &["none", "odd", "even"];
 pub const STOP_BITS: &[&str] = &["one", "two"];
 pub const FLOW_CONTROLS: &[&str] = &["none", "software", "hardware"];
-pub const LINE_ENDINGS: &[&str] = &["auto", "lf", "crlf", "cr"];
 
 /// Static built-in terminal Profile ids (`profile-store` `BUILTIN_PROFILES`).
 /// Only used as a fallback before `ProfileDocument.path` arrives; a user

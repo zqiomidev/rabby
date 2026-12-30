@@ -24,7 +24,7 @@ pub use model::{
     parse_mcp_host_pattern, AppearanceConfig, AppConfig, AuthMethod, BehaviorOnSessionEnd, BellMode,
     ConnectionConfig, CursorShape, DynamicForwardConfig, GlobalLoggingConfig,
     GlobalProfilesConfig, IpCidr, JumpHostConfig, KeepaliveConfig, KeyBinding, KeymapConfig,
-    KnownHostsConfig, KnownHostsPolicy, LineEnding, BackspaceMode, InputProcessingConfig,
+    KnownHostsConfig, KnownHostsPolicy, BackspaceMode, InputProcessingConfig,
     LoginScriptConfig, NewlineMode, StreamInputMode, StreamOutputMode,
     KEYMAP_ACTIONS,
     LogLevel, McpHostPattern, McpHttpAccessConfig, McpHttpAuthConfig, McpHttpConfig,

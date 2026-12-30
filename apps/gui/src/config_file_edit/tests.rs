@@ -322,7 +322,6 @@ connection:
         form.stop_bits = "two".into();
         form.flow_control = "hardware".into();
         form.encoding = "utf-8".into();
-        form.line_ending = "lf".into();
         let out = form.apply_to_existing(yaml);
         let value: Value = serde_yaml::from_str(&out).unwrap();
         assert_eq!(value["connection"]["device"], "COM9");
@@ -331,7 +330,6 @@ connection:
         assert_eq!(value["connection"]["parity"], "even");
         assert_eq!(value["connection"]["stop_bits"], "two");
         assert_eq!(value["connection"]["flow_control"], "hardware");
-        assert_eq!(value["connection"]["line_ending"], "lf");
         assert!(out.contains("# serial header"));
 
         // Local shell args/env list+map patching.
@@ -649,9 +647,6 @@ connection:
         for flow in FLOW_CONTROLS {
             required.push(format!("connections.option.flow_{flow}"));
         }
-        for ending in LINE_ENDINGS {
-            required.push(format!("connections.option.line_ending_{ending}"));
-        }
         for preset in LOCAL_SHELL_PRESETS.iter().chain(WSL_SHELL_PRESETS) {
             required.push(format!("connections.option.shell_{}", preset.replace('-', "_")));
         }
@@ -710,7 +705,6 @@ connection:
             "parity_invalid",
             "stop_bits_invalid",
             "flow_control_invalid",
-            "line_ending_invalid",
             "encoding_invalid",
             "shell_preset_invalid",
             "shell_required",
@@ -775,7 +769,6 @@ connection:
                 form.stop_bits = "two".into();
                 form.flow_control = "hardware".into();
                 form.encoding = "utf-8".into();
-                form.line_ending = "lf".into();
             }
             ConnectionKind::Telnet => {
                 form.host = "10.0.0.9".into();
@@ -852,7 +845,6 @@ connection:
         assert_eq!(tab_for_field(ConnectionKind::Wsl, FormField::Device), None);
         assert_eq!(tab_for_field(ConnectionKind::Serial, FormField::Host), None);
         assert_eq!(tab_for_field(ConnectionKind::Telnet, FormField::Username), None);
-        assert_eq!(tab_for_field(ConnectionKind::Telnet, FormField::LineEnding), None);
         assert_eq!(
             tab_for_field(ConnectionKind::Telnet, FormField::KnownHostsPolicy),
             None
@@ -1008,7 +1000,6 @@ connection:
                     assert_eq!(conn["stop_bits"], "two");
                     assert_eq!(conn["flow_control"], "hardware");
                     assert_eq!(conn["encoding"], "utf-8");
-                    assert_eq!(conn["line_ending"], "lf");
                 }
                 ConnectionKind::Telnet => {
                     assert_eq!(conn["host"], "10.0.0.9");
@@ -1023,18 +1014,15 @@ connection:
     fn unsupported_telnet_fields_are_never_written() {
         let mut form = populated_form(ConnectionKind::Telnet);
         form.username = "ignored".into();
-        form.line_ending = "crlf".into();
         form.known_hosts_policy = "strict".into();
         form.validate().unwrap();
         let yaml = form.to_yaml_new("rt-telnet");
         let value: Value = serde_yaml::from_str(&yaml).unwrap();
         let conn = &value["connection"];
         assert!(conn.get("username").is_none());
-        assert!(conn.get("line_ending").is_none());
         assert!(conn.get("known_hosts").is_none());
         let parsed = ConnectionForm::from_yaml(ConnectionKind::Telnet, &yaml);
         assert!(parsed.username.is_empty());
-        assert_eq!(parsed.line_ending, "auto");
         assert_eq!(parsed.known_hosts_policy, "accept-new");
     }
 
@@ -1077,12 +1065,11 @@ connection:
         form.stop_bits.clear();
         form.flow_control.clear();
         form.encoding.clear();
-        form.line_ending.clear();
         let out = form.apply_to_existing(&yaml);
         assert_schema_valid(&out, "rt-serial-cleared.yaml");
         let value: Value = serde_yaml::from_str(&out).unwrap();
         assert_eq!(value["connection"]["baud_rate"], 115200);
-        for key in ["data_bits", "parity", "stop_bits", "flow_control", "encoding", "line_ending"] {
+        for key in ["data_bits", "parity", "stop_bits", "flow_control", "encoding"] {
             assert!(value["connection"].get(key).is_none(), "{key} removed");
         }
 

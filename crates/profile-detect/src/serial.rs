@@ -346,7 +346,6 @@ pub fn serial_profiles_from_devices(devices: &[SerialDevice]) -> Vec<AutoProfile
         yaml.push_str("  stop_bits: one\n");
         yaml.push_str("  flow_control: none\n");
         yaml.push_str("  encoding: utf-8\n");
-        yaml.push_str("  line_ending: auto\n");
         yaml.push_str("terminal:\n  encoding: utf-8\n");
         out.push(AutoProfile {
             id,
@@ -413,7 +412,6 @@ mod tests {
             assert!(p.content.contains("stop_bits: one"));
             assert!(p.content.contains("flow_control: none"));
             assert!(p.content.contains("encoding: utf-8"));
-            assert!(p.content.contains("line_ending: auto"));
         }
         assert!(profiles[0].content.contains("device: \"COM3\""));
     }

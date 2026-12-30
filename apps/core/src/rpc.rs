@@ -3176,7 +3176,7 @@ mod tests {
         let resolved = state.store.resolve("serial-board").unwrap();
         let fallback = SerialSpawnSpec::from_profile(&resolved.profile).unwrap();
         assert_eq!(fallback.baud_rate, 115_200);
-        assert_eq!(fallback.line_ending, rabby_adapter_serial::LineEndingPolicy::Auto);
+        assert_eq!(fallback.encoding, rabby_adapter_serial::SerialEncoding::Utf8);
 
         let revision = state.store.entry("serial-board").unwrap().revision;
         let updated = yaml.replace("baud_rate: 115200", "baud_rate: 9600");

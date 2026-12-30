@@ -84,7 +84,6 @@ pub struct SerialTransportConfig {
     pub stop_bits: String,
     pub flow_control: String,
     pub encoding: String,
-    pub line_ending: String,
     pub slow_send: bool,
     pub input_mode: String,
     pub input_newlines: String,
@@ -92,7 +91,6 @@ pub struct SerialTransportConfig {
     pub output_newlines: String,
     pub xoff: bool,
     pub xany: bool,
-    pub local_echo: bool,
 }
 
 impl ProfileMeta {
@@ -306,9 +304,6 @@ pub fn parse_serial_transport_config_from_value(value: &Value) -> Option<SerialT
     let encoding = yaml_enum_text(connection.get("encoding"))
         .or_else(|| yaml_enum_text(terminal.and_then(|t| t.get("encoding"))))
         .unwrap_or_else(|| "utf-8".to_string());
-    let line_ending = yaml_enum_text(connection.get("line_ending"))
-        .or_else(|| yaml_enum_text(terminal.and_then(|t| t.get("line_ending"))))
-        .unwrap_or_else(|| "auto".to_string());
     let slow_send = connection
         .get("slow_send")
         .and_then(Value::as_bool)
@@ -323,10 +318,6 @@ pub fn parse_serial_transport_config_from_value(value: &Value) -> Option<SerialT
         .unwrap_or_else(|| "keep".to_string());
     let xoff = connection.get("xoff").and_then(Value::as_bool).unwrap_or(false);
     let xany = connection.get("xany").and_then(Value::as_bool).unwrap_or(false);
-    let local_echo = terminal
-        .and_then(|t| t.get("local_echo"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     Some(SerialTransportConfig {
         device,
         baud_rate,
@@ -335,7 +326,6 @@ pub fn parse_serial_transport_config_from_value(value: &Value) -> Option<SerialT
         stop_bits,
         flow_control,
         encoding,
-        line_ending,
         slow_send,
         input_mode,
         input_newlines,
@@ -343,7 +333,6 @@ pub fn parse_serial_transport_config_from_value(value: &Value) -> Option<SerialT
         output_newlines,
         xoff,
         xany,
-        local_echo,
     })
 }
 
@@ -587,17 +576,16 @@ quick_commands:
         assert_eq!(cfg.stop_bits, "one");
         assert_eq!(cfg.flow_control, "none");
         assert_eq!(cfg.encoding, "utf-8");
-        assert_eq!(cfg.line_ending, "auto");
         assert_eq!(cfg.input_mode, "normal");
         assert_eq!(cfg.input_newlines, "keep");
         assert_eq!(cfg.output_mode, "normal");
         assert_eq!(cfg.output_newlines, "keep");
-        assert!(!cfg.slow_send && !cfg.xoff && !cfg.xany && !cfg.local_echo);
+        assert!(!cfg.slow_send && !cfg.xoff && !cfg.xany);
 
         let renamed = base.replace("name: Board", "name: Renamed");
         assert_eq!(parse_serial_transport_config(&renamed), Some(cfg.clone()));
         let explicit = format!(
-            "{base}  data_bits: 8\n  parity: none\n  stop_bits: one\n  flow_control: none\n  encoding: utf-8\n  line_ending: auto\n  input_newlines: keep\n  slow_send: false\n"
+            "{base}  data_bits: 8\n  parity: none\n  stop_bits: one\n  flow_control: none\n  encoding: utf-8\n  input_newlines: keep\n  slow_send: false\n"
         );
         assert_eq!(parse_serial_transport_config(&explicit), Some(cfg.clone()));
         let changed = base.replace("115200", "9600");

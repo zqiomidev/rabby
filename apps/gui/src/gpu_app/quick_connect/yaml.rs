@@ -49,7 +49,9 @@ icon: \"telnet\"\n\
 connection:\n\
 \x20 type: telnet\n\
 \x20 host: {host_yaml}\n\
-\x20 port: {port}\n",
+\x20 port: {port}\n\
+\x20 input_mode: readline\n\
+\x20 output_newlines: crlf\n",
                 id_yaml = yaml_quote(id),
                 name_yaml = yaml_quote(&name),
                 host_yaml = yaml_quote(host),
@@ -74,8 +76,7 @@ connection:\n\
 \x20 parity: none\n\
 \x20 stop_bits: one\n\
 \x20 flow_control: none\n\
-\x20 encoding: utf-8\n\
-\x20 line_ending: auto\n",
+\x20 encoding: utf-8\n",
                 id_yaml = yaml_quote(id),
                 name_yaml = yaml_quote(&name),
                 device_yaml = yaml_quote(device),
