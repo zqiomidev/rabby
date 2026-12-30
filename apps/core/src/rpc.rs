@@ -27,9 +27,9 @@ use rabby_protocol::{
     SESSION_READ_MAX_BYTES, SESSION_READ_MAX_LINES,
 };
 use rabby_session::{
-    IoConnectFuture, PersistedRuntimeState, PersistedScrollback, ReconnectPolicy, ReconnectSetup,
-    RuntimeStateStore, SessionCreateOptions, SessionMiddleware, SessionSupervisor, SupervisorEvent,
-    TerminalIo,
+    IoConnectFuture, PersistedRuntimeState, PersistedScrollback, PersistedSession, ReconnectPolicy,
+    ReconnectSetup, RuntimeStateStore, SessionCreateOptions, SessionMiddleware, SessionSupervisor,
+    SupervisorEvent, TerminalIo,
 };
 use tokio::sync::{broadcast, mpsc};
 use tracing::{info, warn};
@@ -257,6 +257,7 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         Request::SessionLogging { .. } => PluginDecision::Operation("session.logging"),
         Request::HooksSubscribe { .. } => PluginDecision::Operation("hooks.subscribe"),
         Request::ProfileList => PluginDecision::Denied("profile.list"),
+        Request::ProfileRevision { .. } => PluginDecision::Denied("profile.revision"),
         Request::ProfileRead { .. } => PluginDecision::Denied("profile.read"),
         Request::ProfileValidate { .. } => PluginDecision::Denied("profile.validate"),
         Request::ProfileSave { .. } => PluginDecision::Denied("profile.save"),
@@ -310,6 +311,7 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::SystemStatus => "system.status",
         Request::SystemShutdown => "system.shutdown",
         Request::ProfileList => "profile.list",
+        Request::ProfileRevision { .. } => "profile.revision",
         Request::ProfileRead { .. } => "profile.read",
         Request::ProfileValidate { .. } => "profile.validate",
         Request::ProfileSave { .. } => "profile.save",
@@ -436,6 +438,13 @@ pub struct RestoreSummary {
     pub restored: usize,
     pub skipped: usize,
     pub failed: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RestoreOutcome {
+    Restored,
+    Skipped,
+    Failed,
 }
 
 impl CoreState {
@@ -622,6 +631,8 @@ impl CoreState {
     /// restored session's terminal history (bounded by `max_scrollback_mb`,
     /// hard-capped at 16 MiB). Layout is never restored by Core.
     pub async fn restore_from_state_store(self: &Arc<Self>) -> RestoreSummary {
+        use futures::stream::{self, StreamExt};
+        const RESTORE_CONCURRENCY: usize = 4;
         let mut summary = RestoreSummary::default();
         let Some(store) = &self.runtime_state else {
             return summary;
@@ -634,120 +645,151 @@ impl CoreState {
                 return summary;
             }
         };
-        for persisted in state.sessions {
-            if persisted.state == rabby_protocol::SessionState::Closed {
-                summary.skipped += 1;
-                continue;
-            }
-            let resolved = match self.store.resolve(&persisted.profile_id) {
-                Ok(r) => r,
-                Err(e) => {
-                    warn!(profile = %persisted.profile_id, error = %e, "restore skipped: profile unavailable");
-                    summary.skipped += 1;
-                    continue;
-                }
-            };
-            let restore_cfg = resolved
-                .profile
-                .runtime
-                .as_ref()
-                .and_then(|r| r.restore.as_ref());
-            let restore_enabled = restore_cfg.map(|r| r.enabled).unwrap_or(false);
-            if !restore_enabled {
-                info!(profile = %persisted.profile_id, "restore skipped: runtime.restore.enabled is false");
-                summary.skipped += 1;
-                continue;
-            }
-            let scrollback_text = restore_cfg
-                .filter(|r| r.include_scrollback)
-                .and_then(|_| persisted.scrollback.as_ref())
-                .map(|s| s.text.as_str())
-                .filter(|text| !text.is_empty())
-                .map(|text| {
-                    let max_bytes = Self::restore_scrollback_limit_bytes(&resolved.profile);
-                    let (bounded, dropped) = truncate_utf8_tail(text, max_bytes);
-                    if dropped {
-                        warn!(
-                            profile = %persisted.profile_id,
-                            max_bytes,
-                            kept_bytes = bounded.len(),
-                            "persisted scrollback exceeded max_scrollback_mb; restoring newest bytes only"
-                        );
-                    }
-                    bounded.to_string()
-                });
-            match self
-                .session_open_with_options(
-                    &persisted.profile_id,
-                    OpenSessionOptions {
-                        explicit_id: Some(persisted.id.clone()),
-                        alias: persisted.alias.clone(),
-                    },
-                )
-                .await
-            {
-                Response::Session(info) => {
-                    // ISSUE-003: per-session log recording state survives
-                    // restart along with the restored session (keyed by the
-                    // reused session id, never by display name).
-                    let current_recording = self
-                        .supervisor
-                        .logging_status(&info.id)
-                        .await
-                        .unwrap_or(info.recording);
-                    if current_recording != persisted.recording {
-                        match self
-                            .session_logging(&info.id, Some(persisted.recording))
-                            .await
-                        {
-                            Ok(recording) => info!(
-                                session = %info.id,
-                                recording,
-                                "restored session logging state"
-                            ),
-                            Err(resp) => warn!(
-                                session = %info.id,
-                                requested = persisted.recording,
-                                response = ?resp,
-                                "failed to restore session logging state"
-                            ),
-                        }
-                    }
-                    if let Some(text) = scrollback_text {
-                        let bytes = text.len();
-                        match self.supervisor.seed_scrollback(&info.id, text).await {
-                            Ok(()) => info!(
-                                profile = %persisted.profile_id,
-                                session = %info.id,
-                                bytes,
-                                "restored scrollback into session history"
-                            ),
-                            Err(e) => warn!(
-                                profile = %persisted.profile_id,
-                                session = %info.id,
-                                error = %e,
-                                "failed to seed restored scrollback"
-                            ),
-                        }
-                    }
-                    info!(
-                        profile = %persisted.profile_id,
-                        session = %info.id,
-                        restored_id = %persisted.id,
-                        recording = persisted.recording,
-                        alias_present = persisted.alias.is_some(),
-                        "restored session metadata"
-                    );
-                    summary.restored += 1;
-                }
-                other => {
-                    warn!(profile = %persisted.profile_id, response = ?other, "restore failed to open session");
-                    summary.failed += 1;
-                }
+        // Restore sessions with bounded concurrency: each open may include a
+        // network handshake or large scrollback seed; serial restoring made
+        // startup O(n × connect/seed latency).
+        let outcomes: Vec<RestoreOutcome> = stream::iter(state.sessions)
+            .map(|persisted| {
+                let this = Arc::clone(self);
+                async move { this.restore_persisted_session(persisted).await }
+            })
+            .buffer_unordered(RESTORE_CONCURRENCY)
+            .collect()
+            .await;
+        for outcome in outcomes {
+            match outcome {
+                RestoreOutcome::Restored => summary.restored += 1,
+                RestoreOutcome::Skipped => summary.skipped += 1,
+                RestoreOutcome::Failed => summary.failed += 1,
             }
         }
         self.persist_runtime_state();
         summary
+    }
+
+    /// Restore one persisted session (see [`Self::restore_from_state_store`]).
+    /// WSL sessions are deferred: startup never invokes `wsl.exe`/waits for a
+    /// distro, so the persisted session is skipped and the user reconnects
+    /// explicitly (manual reconnect still follows the normal open path).
+    async fn restore_persisted_session(
+        self: &Arc<Self>,
+        persisted: PersistedSession,
+    ) -> RestoreOutcome {
+        if persisted.state == rabby_protocol::SessionState::Closed {
+            return RestoreOutcome::Skipped;
+        }
+        let resolved = match self.store.resolve(&persisted.profile_id) {
+            Ok(r) => r,
+            Err(e) => {
+                warn!(profile = %persisted.profile_id, error = %e, "restore skipped: profile unavailable");
+                return RestoreOutcome::Skipped;
+            }
+        };
+        let restore_cfg = resolved
+            .profile
+            .runtime
+            .as_ref()
+            .and_then(|r| r.restore.as_ref());
+        let restore_enabled = restore_cfg.map(|r| r.enabled).unwrap_or(false);
+        if !restore_enabled {
+            info!(profile = %persisted.profile_id, "restore skipped: runtime.restore.enabled is false");
+            return RestoreOutcome::Skipped;
+        }
+        if matches!(resolved.profile.connection, Some(ConnectionConfig::Wsl { .. })) {
+            warn!(
+                profile = %persisted.profile_id,
+                session = %persisted.id,
+                "restore deferred: WSL session requires manual reconnect (startup never waits for WSL)"
+            );
+            return RestoreOutcome::Skipped;
+        }
+        let scrollback_text = restore_cfg
+            .filter(|r| r.include_scrollback)
+            .and_then(|_| persisted.scrollback.as_ref())
+            .map(|s| s.text.as_str())
+            .filter(|text| !text.is_empty())
+            .map(|text| {
+                let max_bytes = Self::restore_scrollback_limit_bytes(&resolved.profile);
+                let (bounded, dropped) = truncate_utf8_tail(text, max_bytes);
+                if dropped {
+                    warn!(
+                        profile = %persisted.profile_id,
+                        max_bytes,
+                        kept_bytes = bounded.len(),
+                        "persisted scrollback exceeded max_scrollback_mb; restoring newest bytes only"
+                    );
+                }
+                bounded.to_string()
+            });
+        match self
+            .session_open_with_options(
+                &persisted.profile_id,
+                OpenSessionOptions {
+                    explicit_id: Some(persisted.id.clone()),
+                    alias: persisted.alias.clone(),
+                },
+            )
+            .await
+        {
+            Response::Session(info) => {
+                // ISSUE-003: per-session log recording state survives
+                // restart along with the restored session (keyed by the
+                // reused session id, never by display name).
+                let current_recording = self
+                    .supervisor
+                    .logging_status(&info.id)
+                    .await
+                    .unwrap_or(info.recording);
+                if current_recording != persisted.recording {
+                    match self
+                        .session_logging(&info.id, Some(persisted.recording))
+                        .await
+                    {
+                        Ok(recording) => info!(
+                            session = %info.id,
+                            recording,
+                            "restored session logging state"
+                        ),
+                        Err(resp) => warn!(
+                            session = %info.id,
+                            requested = persisted.recording,
+                            response = ?resp,
+                            "failed to restore session logging state"
+                        ),
+                    }
+                }
+                if let Some(text) = scrollback_text {
+                    let bytes = text.len();
+                    match self.supervisor.seed_scrollback(&info.id, text).await {
+                        Ok(()) => info!(
+                            profile = %persisted.profile_id,
+                            session = %info.id,
+                            bytes,
+                            "restored scrollback into session history"
+                        ),
+                        Err(e) => warn!(
+                            profile = %persisted.profile_id,
+                            session = %info.id,
+                            error = %e,
+                            "failed to seed restored scrollback"
+                        ),
+                    }
+                }
+                info!(
+                    profile = %persisted.profile_id,
+                    session = %info.id,
+                    restored_id = %persisted.id,
+                    recording = persisted.recording,
+                    alias_present = persisted.alias.is_some(),
+                    "restored session metadata"
+                );
+                RestoreOutcome::Restored
+            }
+            other => {
+                warn!(profile = %persisted.profile_id, response = ?other, "restore failed to open session");
+                RestoreOutcome::Failed
+            }
+        }
     }
 
     /// Graceful shutdown: announce `core.shutdown`, give clients a short
@@ -759,9 +801,10 @@ impl CoreState {
         self.shutting_down
             .store(true, std::sync::atomic::Ordering::SeqCst);
         let _ = self.events.send(Event::CoreShutdown);
-        // Stop accepting MCP HTTP requests before tearing down sessions; in-flight
-        // requests are bounded by the listener's shutdown timeout and cannot keep
-        // the daemon alive.
+        // Stop accepting MCP HTTP requests before tearing down sessions. The
+        // listener is bounded by MCP_HTTP_SHUTDOWN_TIMEOUT (2s): on timeout its
+        // task is aborted and the socket released, so in-flight/stuck HTTP
+        // requests can never keep the daemon alive.
         self.mcp_http.stop().await;
         if !client_grace.is_zero() {
             tokio::time::sleep(client_grace).await;
@@ -1188,6 +1231,10 @@ impl CoreState {
                 Response::Ok
             }
             Request::ProfileList => Response::Profiles(self.store.list_summaries()),
+            Request::ProfileRevision { id: pid } => match self.store.entry(&pid) {
+                Some(entry) => Response::ProfileRevision { revision: entry.revision },
+                None => error("not_found", format!("Profile '{pid}' not found")),
+            },
             Request::ProfileRead { id: pid } => match self.store.read_document(&pid) {
                 Ok(doc) => Response::Profile(doc),
                 Err(e) => rpc_err(e),

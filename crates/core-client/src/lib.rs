@@ -8,6 +8,8 @@
 //!   (MCP Server must never call it).
 //! - Permission policy evaluation shared with `mcp-server`.
 
+mod async_connection;
+mod async_shared;
 pub mod client_async;
 pub mod client_blocking;
 pub mod dto;
@@ -39,8 +41,9 @@ pub use events::AsyncEventConnection;
 pub use input::{encode_base64, encode_session_input};
 pub use launch::{
     ensure_core_endpoint, ensure_core_endpoint_with, ensure_core_running, ensure_core_running_with,
-    locate_core_binary, probe_core, resolve_endpoint, CoreStartOutcome, EndpointSource,
-    EnsureOptions, ResolvedEndpoint, CORE_ENV_VAR, DEFAULT_START_POLL_MS, DEFAULT_START_TIMEOUT_MS,
+    locate_core_binary, probe_core, probe_core_with_timeout, resolve_endpoint,
+    CoreStartOutcome, EndpointSource, EnsureOptions, ResolvedEndpoint, CORE_ENV_VAR,
+    DEFAULT_START_POLL_MS, DEFAULT_START_TIMEOUT_MS, PROBE_READ_TIMEOUT,
 };
 pub use params::{
     require_non_empty, CommandRunParams, HooksSubscribeParams, PluginActionParams, PluginHelloParams,

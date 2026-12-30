@@ -23,6 +23,9 @@ pub enum StreamOutcome {
 pub fn spawn_message_reader(
     mut conn: BlockingConnection,
 ) -> mpsc::Receiver<Result<Message, String>> {
+    // Event streams wait indefinitely between events; the foreground enforces
+    // any overall timeout (`recv_event`), not the per-message read timeout.
+    conn.set_read_timeout(None);
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || loop {
         match conn.read_message() {

@@ -1089,6 +1089,10 @@ pub enum Request {
     SystemShutdown,
 
     ProfileList,
+    /// Lightweight optimistic-concurrency version check (`profile.revision`):
+    /// returns the current revision without transferring Profile content.
+    /// Used by MCP Server clients to invalidate cached parsed configuration.
+    ProfileRevision { id: String },
     ProfileRead { id: String },
     ProfileValidate { id: String },
     ProfileSave { id: String, expected_revision: u64, content: String },
@@ -1368,6 +1372,8 @@ pub enum Response {
     Status { version: String, uptime_seconds: u64, session_count: usize },
     Profiles(Vec<ProfileSummary>),
     Profile(ProfileDocument),
+    /// Result of `Request::ProfileRevision`.
+    ProfileRevision { revision: u64 },
     Diagnostics(Vec<Diagnostic>),
     Saved { revision: u64 },
     ProfileImport(ProfileImportResult),

@@ -387,6 +387,7 @@ impl GuiApp {
             }
             Response::PluginHello { .. }
             | Response::PluginStatus(_)
+            | Response::ProfileRevision { .. }
             | Response::ProfileImport(_)
             | Response::SessionRead(_)
             | Response::HooksSubscribed { .. } => {}

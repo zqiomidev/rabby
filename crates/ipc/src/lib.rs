@@ -14,6 +14,7 @@ use std::{
     io::{self, Read, Write},
     pin::Pin,
     task::{Context, Poll},
+    time::{Duration, Instant},
 };
 
 use interprocess::local_socket::{tokio::Stream as TokioLocalStream, GenericFilePath, Name, ToFsName};
@@ -36,6 +37,10 @@ pub mod discovery;
 pub const SOCKET_ENV_VAR: &str = rabby_brand::ENV_SOCKET;
 /// Base name of the local socket / named pipe.
 pub const PIPE_BASE_NAME: &str = rabby_brand::PIPE_BASE_NAME;
+/// Default per-message read timeout for blocking IPC connections. Keeps a
+/// wedged Core (e.g. blocked handshake) from hanging CLI/GUI callers forever;
+/// long-running RPCs and event streams override this explicitly.
+pub const DEFAULT_BLOCKING_READ_TIMEOUT: Duration = Duration::from_secs(2);
 /// SDDL granting full access only to the pipe owner (current user).
 #[cfg(windows)]
 const OWNER_ONLY_SDDL: &str = "D:P(A;;GA;;;OW)";
@@ -54,6 +59,8 @@ pub enum IpcError {
     FrameTooLarge { len: u32, max: usize },
     #[error("connection closed before a complete frame was received")]
     UnexpectedEof,
+    #[error("IPC read timed out after {timeout_ms} ms")]
+    Timeout { timeout_ms: u64 },
     #[error("protocol error: {0}")]
     Protocol(String),
 }
@@ -496,34 +503,96 @@ impl IpcListener {
 }
 
 /// Synchronous blocking connection, used by the CLI client.
+///
+/// Reads are bounded by [`Self::read_timeout`] (default
+/// [`DEFAULT_BLOCKING_READ_TIMEOUT`] = 2s) so a wedged Core cannot block a
+/// caller forever; pass `None` explicitly for long-lived event streams or
+/// long-running RPCs. The timeout is enforced with polling (non-blocking on
+/// Unix; `PeekNamedPipe` on Windows named pipes, where non-blocking mode maps
+/// empty reads to EOF) and a small per-connection frame buffer so partial
+/// frames survive across reads.
 pub struct BlockingConnection {
     stream: interprocess::local_socket::Stream,
     next_id: u64,
+    read_timeout: Option<Duration>,
+    read_buf: Vec<u8>,
+    #[cfg(not(windows))]
+    nonblocking: bool,
 }
 
 impl BlockingConnection {
-    /// Connect to Core and prepare an RPC request sequence.
+    /// Connect to Core and prepare an RPC request sequence (default 2s read
+    /// timeout per message).
     pub fn connect(raw_name: &str) -> Result<Self, IpcError> {
-        let name = to_socket_name(raw_name)?;
-        let stream = interprocess::local_socket::Stream::connect(name)?;
-        Ok(Self { stream, next_id: 1 })
+        Self::connect_with_timeout(raw_name, Some(DEFAULT_BLOCKING_READ_TIMEOUT))
     }
 
-    /// Read one framed message.
+    /// Connect with an explicit per-message read timeout (`None` = wait
+    /// indefinitely, used by event streams and long-running operations).
+    pub fn connect_with_timeout(
+        raw_name: &str,
+        read_timeout: Option<Duration>,
+    ) -> Result<Self, IpcError> {
+        let name = to_socket_name(raw_name)?;
+        let stream = interprocess::local_socket::Stream::connect(name)?;
+        Ok(Self {
+            stream,
+            next_id: 1,
+            read_timeout,
+            read_buf: Vec::new(),
+            #[cfg(not(windows))]
+            nonblocking: false,
+        })
+    }
+
+    /// Configure the per-message read timeout (`None` disables the timeout).
+    pub fn set_read_timeout(&mut self, timeout: Option<Duration>) -> &mut Self {
+        self.read_timeout = timeout;
+        self
+    }
+
+    /// Current per-message read timeout.
+    pub fn read_timeout(&self) -> Option<Duration> {
+        self.read_timeout
+    }
+
+    /// Read one framed message, enforcing the configured read timeout.
     pub fn read_message(&mut self) -> Result<Message, IpcError> {
-        read_frame_sync(&mut self.stream)
+        let deadline = self.read_timeout.map(|timeout| Instant::now() + timeout);
+        loop {
+            if let Some(message) = self.try_take_buffered_frame()? {
+                return Ok(message);
+            }
+            if !self.fill_read_buf(deadline)? {
+                let timeout_ms = self
+                    .read_timeout
+                    .unwrap_or_default()
+                    .as_millis()
+                    .min(u64::MAX as u128) as u64;
+                return Err(IpcError::Timeout { timeout_ms });
+            }
+        }
     }
 
     /// Write one framed message.
     pub fn write_message(&mut self, msg: &Message) -> Result<(), IpcError> {
-        write_frame_sync(&mut self.stream, msg)
+        let frame = encode_message(msg)?;
+        self.write_all_frame(&frame)
     }
 
     /// Block until the next asynchronous [`rabby_protocol::Event`] arrives, skipping
-    /// any stray response frames. Existing synchronous `call` semantics are
-    /// unchanged.
+    /// any stray response frames. `read_timeout` applies per message unless
+    /// disabled explicitly.
     pub fn read_event(&mut self) -> Result<rabby_protocol::Event, IpcError> {
-        read_event_sync(&mut self.stream)
+        loop {
+            match self.read_message()? {
+                Message::Event(event) => return Ok(event),
+                Message::Response { .. } => continue,
+                Message::Request { .. } => {
+                    return Err(IpcError::Protocol("unexpected request from server".into()));
+                }
+            }
+        }
     }
 
     /// Perform one request/response round trip; async events are skipped.
@@ -545,6 +614,182 @@ impl BlockingConnection {
                 }
             }
         }
+    }
+
+    fn try_take_buffered_frame(&mut self) -> Result<Option<Message>, IpcError> {
+        if self.read_buf.len() < 4 {
+            return Ok(None);
+        }
+        let len = u32::from_le_bytes([
+            self.read_buf[0],
+            self.read_buf[1],
+            self.read_buf[2],
+            self.read_buf[3],
+        ]) as usize;
+        if len > MAX_FRAME_BYTES {
+            return Err(IpcError::FrameTooLarge {
+                len: len as u32,
+                max: MAX_FRAME_BYTES,
+            });
+        }
+        let total = 4 + len;
+        if self.read_buf.len() < total {
+            return Ok(None);
+        }
+        let message = decode_frame_payload(&self.read_buf[4..total])?;
+        self.read_buf.drain(..total);
+        Ok(Some(message))
+    }
+
+    /// Append bytes to the read buffer. Returns `Ok(false)` on timeout, `Err`
+    /// on EOF/I/O errors.
+    #[cfg(windows)]
+    fn fill_read_buf(&mut self, deadline: Option<Instant>) -> Result<bool, IpcError> {
+        loop {
+            if let Some(deadline) = deadline {
+                let available = self.peek_available()?;
+                if available == 0 {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        return Ok(false);
+                    }
+                    std::thread::sleep((deadline - now).min(Duration::from_millis(2)));
+                    continue;
+                }
+            }
+            let mut chunk = [0u8; 8192];
+            let read = loop {
+                match self.stream.read(&mut chunk) {
+                    Ok(n) => break n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e.into()),
+                }
+            };
+            if read == 0 {
+                return Err(IpcError::UnexpectedEof);
+            }
+            self.read_buf.extend_from_slice(&chunk[..read]);
+            return Ok(true);
+        }
+    }
+
+    #[cfg(windows)]
+    fn peek_available(&self) -> Result<u32, IpcError> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::{
+            ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED,
+        };
+        use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+        let handle = match &self.stream {
+            interprocess::local_socket::Stream::NamedPipe(stream) => {
+                stream.inner().as_raw_handle()
+            }
+        };
+        let mut available: u32 = 0;
+        let ok = unsafe {
+            PeekNamedPipe(
+                handle,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut available,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            let error = io::Error::last_os_error();
+            return match error.raw_os_error() {
+                Some(code)
+                    if code == ERROR_BROKEN_PIPE as i32
+                        || code == ERROR_NO_DATA as i32
+                        || code == ERROR_PIPE_NOT_CONNECTED as i32 =>
+                {
+                    Err(IpcError::UnexpectedEof)
+                }
+                _ => Err(error.into()),
+            };
+        }
+        Ok(available)
+    }
+
+    #[cfg(not(windows))]
+    fn fill_read_buf(&mut self, deadline: Option<Instant>) -> Result<bool, IpcError> {
+        match deadline {
+            None => {
+                self.set_nonblocking(false)?;
+                let mut chunk = [0u8; 8192];
+                let read = loop {
+                    match self.stream.read(&mut chunk) {
+                        Ok(n) => break n,
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(e) => return Err(e.into()),
+                    }
+                };
+                if read == 0 {
+                    return Err(IpcError::UnexpectedEof);
+                }
+                self.read_buf.extend_from_slice(&chunk[..read]);
+                Ok(true)
+            }
+            Some(deadline) => {
+                self.set_nonblocking(true)?;
+                let mut chunk = [0u8; 8192];
+                loop {
+                    match self.stream.read(&mut chunk) {
+                        Ok(0) => return Err(IpcError::UnexpectedEof),
+                        Ok(read) => {
+                            self.read_buf.extend_from_slice(&chunk[..read]);
+                            return Ok(true);
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(e)
+                            if e.kind() == io::ErrorKind::WouldBlock
+                                || e.kind() == io::ErrorKind::TimedOut =>
+                        {
+                            let now = Instant::now();
+                            if now >= deadline {
+                                return Ok(false);
+                            }
+                            let pause = (deadline - now).min(Duration::from_millis(2));
+                            std::thread::sleep(pause);
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn set_nonblocking(&mut self, nonblocking: bool) -> Result<(), IpcError> {
+        if self.nonblocking != nonblocking {
+            self.stream.set_nonblocking(nonblocking)?;
+            self.nonblocking = nonblocking;
+        }
+        Ok(())
+    }
+
+    fn write_all_frame(&mut self, frame: &[u8]) -> Result<(), IpcError> {
+        let mut written = 0usize;
+        while written < frame.len() {
+            match self.stream.write(&frame[written..]) {
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WriteZero,
+                        "failed to write IPC frame",
+                    )
+                    .into())
+                }
+                Ok(n) => written += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        self.stream.flush()?;
+        Ok(())
     }
 }
 
@@ -748,6 +993,35 @@ mod tests {
         assert_eq!(read.bytes, write.bytes);
         assert!(matches!(decoded, Message::Event(Event::TerminalResync { latest_seq: 99, .. })));
         assert!(read.decode_nanos > 0 || read.bytes > 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn blocking_connection_read_timeout_returns_clear_error() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let socket = format!("pt-ipc-timeout-{}-{nanos}", std::process::id());
+        let listener = IpcListener::bind(&socket).await.unwrap();
+        // Accept the connection and never reply (a wedged Core/handshake).
+        let server = tokio::spawn(async move {
+            let _conn = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let started = Instant::now();
+        let err = tokio::task::spawn_blocking(move || {
+            let mut conn = BlockingConnection::connect(&socket).unwrap();
+            assert_eq!(conn.read_timeout(), Some(DEFAULT_BLOCKING_READ_TIMEOUT));
+            conn.set_read_timeout(Some(Duration::from_millis(80)));
+            conn.call(Request::SystemMetrics)
+        })
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert!(matches!(err, IpcError::Timeout { timeout_ms: 80 }), "{err:?}");
+        assert!(err.to_string().contains("timed out after 80 ms"));
+        assert!(started.elapsed() < Duration::from_secs(2), "timeout must be bounded");
+        server.abort();
     }
 
     #[test]

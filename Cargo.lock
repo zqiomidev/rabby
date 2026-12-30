@@ -7352,6 +7352,7 @@ dependencies = [
  "async-trait",
  "base64 0.21.7",
  "clap",
+ "futures",
  "rabby-adapter-pty",
  "rabby-adapter-serial",
  "rabby-adapter-ssh",
@@ -7639,6 +7640,7 @@ name = "rabby-session"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "futures",
  "rabby-logging",
  "rabby-profile",
  "rabby-protocol",

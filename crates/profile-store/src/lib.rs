@@ -9,10 +9,11 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::{self, Write},
+    panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Mutex, RwLock,
+        mpsc, Arc, Condvar, Mutex, RwLock,
     },
     thread,
     time::{Duration, Instant, SystemTime},
@@ -134,45 +135,176 @@ pub const AUTO_CACHE_TTL: Duration = Duration::from_secs(5);
 struct AutoCacheState {
     fetched_at: Option<Instant>,
     entries: BTreeMap<String, ProfileEntry>,
+    /// A background detector run is in flight (at most one at a time).
+    refreshing: bool,
+    /// Incremented whenever a refresh completes; lets a spawned background
+    /// run skip itself when another refresh already completed while it waited
+    /// for the detector lock.
+    generation: u64,
 }
 
-struct AutoCache {
+struct AutoCacheInner {
     detector: AutoProfileDetector,
     ttl: Duration,
     state: Mutex<AutoCacheState>,
+    idle: Condvar,
+    refresh_lock: Mutex<()>,
+}
+
+/// Stale-while-revalidate cache for dynamic auto-detection.
+///
+/// Lookups never run the detector under the state lock and never wait for a
+/// slow detector (e.g. `wsl.exe --list`, worst case 5s): the previous snapshot
+/// is returned immediately and a single background thread refreshes it.
+/// Explicit `refresh_blocking` is reserved for deterministic tests and manual
+/// refresh paths.
+struct AutoCache {
+    inner: Arc<AutoCacheInner>,
 }
 
 impl AutoCache {
     fn new(detector: AutoProfileDetector) -> Self {
         Self {
-            detector,
-            ttl: AUTO_CACHE_TTL,
-            state: Mutex::new(AutoCacheState {
-                fetched_at: None,
-                entries: BTreeMap::new(),
+            inner: Arc::new(AutoCacheInner {
+                detector,
+                ttl: AUTO_CACHE_TTL,
+                state: Mutex::new(AutoCacheState {
+                    fetched_at: None,
+                    entries: BTreeMap::new(),
+                    refreshing: false,
+                    generation: 0,
+                }),
+                idle: Condvar::new(),
+                refresh_lock: Mutex::new(()),
             }),
         }
     }
 
+    /// Return the cached snapshot and schedule a background refresh when it
+    /// is stale or has never been fetched. Never blocks on the detector.
     fn entries(&self) -> BTreeMap<String, ProfileEntry> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
         let fresh = state
             .fetched_at
-            .map(|at| at.elapsed() < self.ttl)
+            .map(|at| at.elapsed() < self.inner.ttl)
             .unwrap_or(false);
-        if !fresh {
-            let profiles = (self.detector)();
-            let entries = build_auto_entries(profiles);
-            tracing::debug!(count = entries.len(), "auto-detected Profiles refreshed");
-            state.entries = entries;
-            state.fetched_at = Some(Instant::now());
+        let mut spawn = false;
+        if !fresh && !state.refreshing {
+            state.refreshing = true;
+            spawn = true;
         }
-        state.entries.clone()
+        let entries = state.entries.clone();
+        let generation = state.generation;
+        drop(state);
+        if spawn {
+            let inner = Arc::clone(&self.inner);
+            thread::spawn(move || inner.run_background_refresh(generation));
+        }
+        entries
     }
 
+    /// Run the detector synchronously (outside any state lock) and publish a
+    /// fresh snapshot. Used for the initial fast-only snapshot and tests/manual
+    /// refresh; never run this for slow WSL detection on a startup path.
+    fn refresh_blocking(&self) -> BTreeMap<String, ProfileEntry> {
+        let _guard = self
+            .inner
+            .refresh_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let profiles = (self.inner.detector)();
+        let entries = build_auto_entries(profiles);
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.entries = entries;
+        state.fetched_at = Some(Instant::now());
+        state.refreshing = false;
+        state.generation = state.generation.wrapping_add(1);
+        let out = state.entries.clone();
+        drop(state);
+        self.inner.idle.notify_all();
+        out
+    }
+
+    /// Keep the previous snapshot as a stale value until the next refresh
+    /// completes (stale-while-revalidate); a subsequent lookup schedules the
+    /// background refresh.
     fn invalidate(&self) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
         state.fetched_at = None;
+    }
+
+    #[cfg(test)]
+    fn wait_for_idle(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if !state.refreshing && state.fetched_at.is_some() {
+                return true;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let (guard, wait) = self
+                .inner
+                .idle
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(|e| e.into_inner());
+            state = guard;
+            if wait.timed_out() {
+                return !state.refreshing && state.fetched_at.is_some();
+            }
+        }
+    }
+}
+
+impl AutoCacheInner {
+    fn run_background_refresh(self: Arc<Self>, generation_at_spawn: u64) {
+        let _guard = self
+            .refresh_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        {
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let fresh = state
+                .fetched_at
+                .map(|at| at.elapsed() < self.ttl)
+                .unwrap_or(false);
+            if state.generation != generation_at_spawn && fresh {
+                // Another refresh (e.g. explicit blocking refresh) completed
+                // while this thread waited; don't run the detector twice.
+                drop(state);
+                self.idle.notify_all();
+                return;
+            }
+        }
+        // Never hold the state lock while running detectors (WSL can take
+        // seconds or hang until its subprocess timeout).
+        let result = catch_unwind(AssertUnwindSafe(|| (self.detector)()));
+        let now = Instant::now();
+        match result {
+            Ok(profiles) => {
+                let entries = build_auto_entries(profiles);
+                let count = entries.len();
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.entries = entries;
+                state.fetched_at = Some(now);
+                state.refreshing = false;
+                state.generation = state.generation.wrapping_add(1);
+                drop(state);
+                tracing::debug!(count, "auto-detected Profiles refreshed");
+                self.idle.notify_all();
+            }
+            Err(_) => {
+                tracing::warn!("auto-detection panicked; keeping previous cache");
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.fetched_at = Some(now);
+                state.refreshing = false;
+                state.generation = state.generation.wrapping_add(1);
+                drop(state);
+                self.idle.notify_all();
+            }
+        }
     }
 }
 
@@ -256,11 +388,20 @@ pub struct ProfileStore {
     dirs: Vec<(PathBuf, ProfileScope)>,
     entries: RwLock<BTreeMap<String, ProfileEntry>>,
     reported_oversized: Mutex<Vec<PathBuf>>,
+    /// Fast detectors (shell / ssh config / serial); safe to prime at startup.
     auto: Option<AutoCache>,
+    /// Deferred WSL detector: never awaited on startup or lookup paths; runs
+    /// in a background thread and only publishes profiles once it finishes.
+    wsl_auto: Option<AutoCache>,
 }
 
 impl ProfileStore {
     /// Create a store with built-in, user, project and optional extra directories.
+    ///
+    /// The fast auto detectors are primed synchronously (filesystem/registry
+    /// only). WSL detection is never awaited here: it is deferred to a
+    /// background refresh so a slow or hung `wsl.exe` cannot delay Core startup
+    /// or profile list responses (docs/05 §5.2, docs/03 §6.7).
     pub fn new(extra_dirs: Vec<PathBuf>) -> Self {
         let mut dirs = Vec::new();
         dirs.push((rabby_paths::profiles_dir(), ProfileScope::User));
@@ -268,11 +409,15 @@ impl ProfileStore {
         for dir in extra_dirs {
             dirs.push((dir, ProfileScope::Extra));
         }
+        let auto = AutoCache::new(Arc::new(rabby_profile_detect::detect_all_without_wsl));
+        auto.refresh_blocking();
+        let wsl_auto = AutoCache::new(Arc::new(rabby_profile_detect::detect_wsl_profiles));
         let store = Self {
             dirs,
             entries: RwLock::new(BTreeMap::new()),
             reported_oversized: Mutex::new(Vec::new()),
-            auto: Some(AutoCache::new(Arc::new(rabby_profile_detect::detect_all))),
+            auto: Some(auto),
+            wsl_auto: Some(wsl_auto),
         };
         store.reload().expect("initial profile discovery must not fail");
         store
@@ -287,27 +432,82 @@ impl ProfileStore {
             entries: RwLock::new(BTreeMap::new()),
             reported_oversized: Mutex::new(Vec::new()),
             auto: None,
+            wsl_auto: None,
         };
         store.reload().expect("initial profile discovery must not fail");
         store
     }
 
     /// Enable dynamic auto-detection with a custom detector (real detectors
-    /// are installed by [`Self::new`]; tests inject fake ones).
+    /// are installed by [`Self::new`]; tests inject fake ones). Detection runs
+    /// in the background on first lookup; call [`Self::refresh_auto_blocking`]
+    /// when a test needs deterministic results immediately.
     pub fn with_auto_detector(mut self, detector: AutoProfileDetector) -> Self {
         self.auto = Some(AutoCache::new(detector));
         self
     }
 
-    /// Drop cached auto-detection results (next lookup re-runs detectors).
-    pub fn invalidate_auto_cache(&self) {
+    /// Install a custom deferred WSL detector (tests inject a slow/hung fake
+    /// to prove startup and lookups never await it).
+    pub fn with_wsl_detector(mut self, detector: AutoProfileDetector) -> Self {
+        self.wsl_auto = Some(AutoCache::new(detector));
+        self
+    }
+
+    /// Run the fast auto detectors synchronously and replace the cache.
+    pub fn refresh_auto_blocking(&self) {
         if let Some(auto) = &self.auto {
-            auto.invalidate();
+            auto.refresh_blocking();
         }
     }
 
+    /// Run the deferred WSL detector synchronously (tests/manual refresh only;
+    /// never call on startup paths).
+    pub fn refresh_wsl_blocking(&self) {
+        if let Some(wsl) = &self.wsl_auto {
+            wsl.refresh_blocking();
+        }
+    }
+
+    /// Drop cached auto-detection results. Fast results are refreshed
+    /// synchronously (cheap); WSL is marked stale so the next lookup schedules
+    /// a background probe instead of blocking the caller.
+    pub fn invalidate_auto_cache(&self) {
+        if let Some(auto) = &self.auto {
+            auto.invalidate();
+            auto.refresh_blocking();
+        }
+        if let Some(wsl) = &self.wsl_auto {
+            wsl.invalidate();
+        }
+    }
+
+    #[cfg(test)]
+    fn wait_for_auto_idle(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let fast_ok = self
+            .auto
+            .as_ref()
+            .map(|auto| auto.wait_for_idle(deadline.saturating_duration_since(Instant::now())))
+            .unwrap_or(true);
+        if !fast_ok {
+            return false;
+        }
+        self.wsl_auto
+            .as_ref()
+            .map(|wsl| wsl.wait_for_idle(deadline.saturating_duration_since(Instant::now())))
+            .unwrap_or(true)
+    }
+
     fn auto_entries(&self) -> BTreeMap<String, ProfileEntry> {
-        self.auto.as_ref().map(AutoCache::entries).unwrap_or_default()
+        let mut entries = self.auto.as_ref().map(AutoCache::entries).unwrap_or_default();
+        if let Some(wsl) = &self.wsl_auto {
+            for (id, entry) in wsl.entries() {
+                // Local/shell/ssh/serial detections win on the unlikely id clash.
+                entries.entry(id).or_insert(entry);
+            }
+        }
+        entries
     }
 
     /// Directories currently monitored / searched.

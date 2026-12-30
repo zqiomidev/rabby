@@ -674,7 +674,7 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 
 - **只读、不写盘**：检测结果只存在于 Core 内存中，不写入用户 Profile 目录，也不触发 `profile.changed`。`profile.list` 统一返回它们（`ProfileSummary.auto: true`）；`profile.read` 返回合成 YAML（`path: auto://<id>`、`format: yaml`、`revision: 1`、`icon_svg` 省略）；`profile.validate` 无诊断；`session.open` 可直接打开（与普通 Profile 相同的解析/校验/会话流程）。
 - **编辑语义**：对 `auto-*` id 调用 `profile.save`（以及依赖保存的编辑操作）返回 `builtin_read_only` 错误。GUI 对只读串口自动检测 Profile 执行「修改波特率」时不直接保存，而是将其物化为可写 `serial-<port>` 用户 Profile（已有同设备同波特率用户 Profile 时直接复用），再在原标签重开会话。用户在用户/项目/额外目录中显式定义同 id 的 Profile（或通过 `profile import --id` 写入）后，磁盘 Profile 优先，同 id 的自动检测项自动隐藏，不产生冲突；`builtin_profile_ids()`（import 冲突保护）不包含自动检测 id。
-- **刷新与性能**：检测在 `profile.list`/`profile.read`/`resolve` 等访问时按需执行并短 TTL 缓存（默认 5 秒），避免每次请求都启动子进程；WSL 子进程每个命令有 2.5 秒超时，失败/超时/无权限/无工具/解析错误一律静默降级为空结果，不影响用户 Profile 与 Core 稳定性。检测日志只记录数量/类型等安全摘要，不打印配置内容或设备数据。
+- **刷新与性能**：快速检测（本机 Shell / `~/.ssh/config` / 串口）在启动时同步生成初始快照；`profile.list`/`profile.read`/`resolve` 等访问采用**陈旧值先返回 + 后台刷新**（短 TTL 默认 5 秒），检测器运行时不持缓存锁、不阻塞调用方。**WSL 检测独立延后到后台**：启动与 Profile 查询从不等待 `wsl.exe`（WSL 子进程每个命令仍有 2.5 秒超时；失败/超时/无权限/无工具/解析错误静默降级）；WSL Profile 在后台探测完成后才合并进列表，慢/挂起 WSL 不会延迟 Core 启动或 `profile.list`。启动恢复（`runtime.restore`）跳过 WSL 会话，需用户手动重连。检测日志只记录数量/类型等安全摘要，不打印配置内容或设备数据。
 
 检测来源与生成规则：
 
@@ -826,7 +826,7 @@ Profile 可以覆盖全局外观：
 
 `runtime.reconnect` **仅适用于有独立传输层的适配器**（SSH、串口、Telnet）的自动传输重连，遵循 `02-architecture.md` §4.1 的区分；本地 PTY 与 WSL 无自动传输重连概念。手动重连（GUI 状态栏/右键菜单“重新连接”、CLI `session reconnect`、MCP `session_reconnect`）对所有连接类型（Local/SSH/WSL/Serial/Telnet）均可使用：保留同一 session id、标签、终端模型与滚动历史，重建连接；失败进入 `Failed` 并可再次重试。
 
-`runtime.restore`：Core 默认使用数据根下的 `<data-root>/state/runtime-state.json`（`--state-dir` / `RABBY_STATE_DIR` 可覆盖；见 docs/09 §4；当前 schema_version 2）。`enabled: true` 允许 Core 在 `--restore-sessions` 启动时重新打开该 Profile 的会话，并**复用持久化的旧 `session_id`**（旧进程已不存在；使按 ID 持久化的日志录制/别名/UI 状态可延续；若 ID 已存在则跳过并记录失败）。`PersistedSession` 同时保存 `recording`（会话级日志录制开关）与 `alias`（`session.rename` 的显式别名）：恢复时按持久化 `session_id` 恢复别名与录制状态（不按显示名/Profile 名；`recording` 开启经 `session.logging` 重新挂接 sink，关闭则停止默认自动录制）。`include_scrollback: true` 额外在优雅退出时把该会话的滚动内容以纯文本持久化（保存在 `runtime-state.json`，不写日志），恢复时回注到会话终端历史，最大字节数受 `max_scrollback_mb` 约束（0 视为默认 16 MiB，硬上限 16 MiB）；崩溃退出不保存 scrollback。`include_scrollback` 默认 `false`。GUI 重启后通过 `session.history` 恢复本地滚动缓冲显示；底部命令栏显隐由 GUI 以 `workspace.bottom_bar_visible_sessions` 按同一 `session_id` 恢复。
+`runtime.restore`：Core 默认使用数据根下的 `<data-root>/state/runtime-state.json`（`--state-dir` / `RABBY_STATE_DIR` 可覆盖；见 docs/09 §4；当前 schema_version 2）。`enabled: true` 允许 Core 在 `--restore-sessions` 启动时重新打开该 Profile 的会话，并**复用持久化的旧 `session_id`**（旧进程已不存在；使按 ID 持久化的日志录制/别名/UI 状态可延续；若 ID 已存在则跳过并记录失败）。恢复按有界并发（最多 4 个）执行；**WSL 会话不自动恢复**（启动不调用 `wsl.exe`/不等待发行版，计入跳过并记录需手动重连；用户手动重连时仍按正常 `session.open`/`session.reconnect` 流程工作）。`PersistedSession` 同时保存 `recording`（会话级日志录制开关）与 `alias`（`session.rename` 的显式别名）：恢复时按持久化 `session_id` 恢复别名与录制状态（不按显示名/Profile 名；`recording` 开启经 `session.logging` 重新挂接 sink，关闭则停止默认自动录制）。`include_scrollback: true` 额外在优雅退出时把该会话的滚动内容以纯文本持久化（保存在 `runtime-state.json`，不写日志），恢复时回注到会话终端历史，最大字节数受 `max_scrollback_mb` 约束（0 视为默认 16 MiB，硬上限 16 MiB）；崩溃退出不保存 scrollback。`include_scrollback` 默认 `false`。GUI 重启后通过 `session.history` 恢复本地滚动缓冲显示；底部命令栏显隐由 GUI 以 `workspace.bottom_bar_visible_sessions` 按同一 `session_id` 恢复。
 
 ## 11. `kind: theme`
 

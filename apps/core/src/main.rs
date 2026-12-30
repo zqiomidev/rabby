@@ -305,7 +305,7 @@ async fn main() -> Result<()> {
             "daemon discovery published"
         );
     }
-    info!(socket = %listener.name(), profiles = store.list_summaries().len(), "Core daemon listening");
+    info!(socket = %listener.name(), "Core daemon listening");
     // Start the optional embedded Streamable HTTP MCP listener without blocking
     // IPC startup (missing token / port in use are reported in Core status).
     {
@@ -406,7 +406,7 @@ async fn serve_client(conn: rabby_ipc::IpcConnection, state: Arc<CoreState>) {
     let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
     // Clients must declare their visible session set before receiving deltas;
     // initially empty so no deltas are pushed until `session.setVisible`.
-    let visibility: Arc<RwLock<HashSet<String>>> = Arc::new(RwLock::new(HashSet::new()));
+    let visibility: Arc<RwLock<Arc<HashSet<String>>>> = Arc::new(RwLock::new(Arc::new(HashSet::new())));
     let outbox = Arc::new(ClientOutbox::new(
         DEFAULT_DELTA_QUEUE_CAPACITY,
         Arc::clone(&state.metrics),
@@ -525,7 +525,7 @@ async fn serve_client(conn: rabby_ipc::IpcConnection, state: Arc<CoreState>) {
                 match body {
                     Request::SessionSetVisible { session_ids } => {
                         let set: HashSet<String> = session_ids.into_iter().collect();
-                        *visibility.write().expect("visibility lock") = set;
+                        *visibility.write().expect("visibility lock") = Arc::new(set);
                         outbox.push_control(Message::Response { id, body: Response::Ok });
                         continue;
                     }
