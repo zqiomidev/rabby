@@ -201,8 +201,7 @@ async fn event_filter_restricts_names_and_terminal_output() {
             revision: 1,
             lines: vec![],
             cursor_row: 0,
-            cursor_column: 0,
-            modes: Default::default(),
+            cursor_column: 0, modes: Default::default(),
             styles: Default::default(),
         })),
     ];
@@ -284,8 +283,7 @@ async fn session_subscribe_returns_initial_snapshot_and_replayed_live_events() {
                 }],
             }],
             cursor_row: 0,
-            cursor_column: 8,
-            modes: Default::default(),
+            cursor_column: 8, modes: Default::default(),
             styles: Default::default(),
         },
     ))];
@@ -396,8 +394,7 @@ async fn secrets_and_terminal_contents_are_redacted_in_debug_output() {
                 }],
             }],
             cursor_row: 0,
-            cursor_column: SECRET.len() as u16,
-            modes: Default::default(),
+            cursor_column: SECRET.len() as u16, modes: Default::default(),
             styles: Default::default(),
         },
     ))];
@@ -664,8 +661,7 @@ async fn data_plane_session_reads_shm_deltas_and_falls_back_to_json_and_resync()
                 }],
             }],
             cursor_row: 0,
-            cursor_column: 0,
-            modes: Default::default(),
+            cursor_column: 0, modes: Default::default(),
             styles: Default::default(),
         }
     }

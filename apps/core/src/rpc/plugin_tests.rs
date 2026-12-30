@@ -291,8 +291,7 @@ fn fake_delta(session_id: &str, seq: u64, text: &str) -> TerminalDelta {
         }],
         cursor_row: 0,
         cursor_column: text.len() as u16,
-        modes: Default::default(),
-        styles: Default::default(),
+        modes: Default::default(), styles: Default::default(),
     }
 }
 
