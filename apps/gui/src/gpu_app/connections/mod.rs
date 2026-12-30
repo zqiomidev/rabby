@@ -13,6 +13,7 @@
 
 #![allow(dead_code)]
 
+mod cache;
 mod confirms;
 mod editor;
 mod editor_inputs;
@@ -27,6 +28,7 @@ mod picker;
 #[cfg(all(test, feature = "gpu-test"))]
 mod test_support;
 
+pub(super) use cache::GlobalYamlCache;
 pub(super) use editor::*;
 pub(super) use model::*;
 pub(super) use overlays::*;

@@ -11,6 +11,14 @@ use crate::{SyncError, MANIFEST_FILE, MAX_SYNC_FILE_BYTES};
 pub(crate) trait RemoteBackend {
     fn list_files(&self) -> Result<BTreeSet<String>, SyncError>;
     fn read(&self, name: &str) -> Result<Option<Vec<u8>>, SyncError>;
+    /// Batch read, returning `(name, bytes)` in input order. Backends with
+    /// per-file network RTT override this with bounded concurrency.
+    fn read_many(&self, names: &[String]) -> Result<Vec<(String, Option<Vec<u8>>)>, SyncError> {
+        names
+            .iter()
+            .map(|name| self.read(name).map(|bytes| (name.clone(), bytes)))
+            .collect()
+    }
     fn write(&mut self, name: &str, bytes: &[u8]) -> Result<(), SyncError>;
     fn delete(&mut self, name: &str) -> Result<(), SyncError>;
 }

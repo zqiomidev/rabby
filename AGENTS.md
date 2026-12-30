@@ -46,14 +46,14 @@
 
 - 在独立 git worktree/分支工作；开始前先核对自己的文件所有权，**不要修改其他并行任务正在改的目录**。
 - **常驻并行工作区（复用，禁止每次新建/删除）**：`../terminal-wt-1`、`../terminal-wt-2`、`../terminal-wt-3`、`../terminal-wt-4` 为固定槽位。新任务只需在槽位内切换分支（如 `git -C ../terminal-wt-1 switch -c <branch> master`）；各 worktree 的 `.cargo/config.toml` 指向共享 target `D:/Workplace/Codes/.cargo-target`，不要反复 `git worktree add/remove`。
-- **主分支保护与 PR 流程**：`master` 开启分支保护，只允许 Pull Request（Merge Request）合并；禁止直接 push、force push 与删除分支（管理员同样受限）。主智能体推送功能分支并创建 PR，PR 标题、源分支名、提交信息、描述模板（`.github/pull_request_template.md`）与 CHANGELOG 格式由 `pr-conventions` workflow 校验；合并采用 Rebase/Squash 保持线性历史，禁止 merge commit。
+- **主分支保护与 PR 流程**：`master` 开启分支保护，只允许 Pull Request（Merge Request）合并；禁止直接 push、force push 与删除分支（管理员同样受限）。主智能体推送功能分支并创建 PR，PR 标题、源分支名、提交信息、描述模板（`.github/pull_request_template.md`）与 CHANGELOG 格式由 `pr-conventions` workflow 校验；合并统一采用**普通 Merge commit** 保留完整提交历史（允许 merge commit；不再要求线性历史，不使用 squash/rebase 作为合并方式）。
 - **分支命名固定格式（强制）**：`<type>/<kebab-case>`；`type` 仅允许 `feat` / `fix` / `docs` / `refactor` / `test` / `chore` / `perf`，描述为小写英文/数字/连字符。
 - 禁止：直接改主 worktree、并行功能分支执行 `git push`（统一由主智能体推送）、直接向 `master` push、删除/合并别人的 worktree 或分支、破坏性 git 操作（reset --hard 等）、在日志/输出中泄露秘密。
 - 禁止在功能分支修改 `docs/PROGRESS.md` 或 `CHANGELOG.md`，统一由主智能体合并后更新。
 - **测试策略（强制，用户要求）**：功能分支开发期间**只做与改动直接相关的定向单元测试/最小编译检查**（如修改某个 crate 就跑该 crate 的定向单测或过滤测试，最多一次 `cargo check -p <受影响包>`）；**不要每次修改都反复运行全量 `cargo test --workspace`、全量 GUI 测试、全部 crate 测试或 e2e/真机 GUI e2e**。改动验证通过后即提交收尾。**所有分支合并后的统一集成阶段**再由主智能体统一运行全量构建/测试与必要的集成/e2e 验证（串行执行，禁止并行分支抢占 e2e 锁）。`rabby-docs`/`rabby-i18n`/`rabby-guard` 等轻量钩子检查仍按 pre-commit 自动执行，不属于“大量测试”。报告必须如实写明已跑与未跑项，不得伪造测试或 UI 验证。
 - 提交前必须自测并贴出真实结果；提交信息简洁说明 why（可用 `feat(scope): ...` / `fix(scope): ...`）。
 - **提交信息固定格式（强制）**：`<type>(<scope>): <中文摘要>`；`type` 使用 `feat` / `fix` / `docs` / `refactor` / `test` / `chore` / `perf` / `merge`，`scope` 为小写英文模块名（可省略），摘要与正文统一使用中文；禁止整条英文与中英文混用（代码标识符与标准缩写如 GUI/MCP/IPC/SSH 可保留）。同一仓库/作者不得混用提交语言。
-- 合并由主智能体负责；**短命分支合并到主分支采用线性合并（PR Rebase/Squash，保持无 merge commit 的线性历史）**；遇到 `Cargo.lock`/共享文件冲突手工保留双方有效改动并重新生成锁文件。
+- 合并由主智能体负责；**短命分支合并到主分支统一采用普通 Merge commit（保留完整提交历史，允许 merge commit，不做线性历史强制/squash）**；遇到 `Cargo.lock`/共享文件冲突手工保留双方有效改动并重新生成锁文件。
 - 本地规范自检：`node scripts/dev/check-conventions.mjs --local`；PR 描述必须填写 `.github/pull_request_template.md` 的全部章节与检查项。
 - 完成后报告：改动文件、验证命令与结果、已知限制/未完成项、提交哈希（与 PR 模板章节一致）。
 

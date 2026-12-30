@@ -2,13 +2,54 @@
 
 use super::*;
 
+/// Which settings page owns a given text field (PERF-15 lazy input creation).
+fn page_for_field(field: SettingsField) -> SettingsPage {
+    match field {
+        SettingsField::HotkeySearch => SettingsPage::Hotkeys,
+        SettingsField::FontFamily
+        | SettingsField::FontSize
+        | SettingsField::LineHeight
+        | SettingsField::UiFont
+        | SettingsField::UiSize => SettingsPage::Appearance,
+        SettingsField::ScrollbackLines => SettingsPage::Terminal,
+        SettingsField::SyncWebdavUrl
+        | SettingsField::SyncWebdavUsername
+        | SettingsField::SyncWebdavRemotePath
+        | SettingsField::SyncWebdavPassword => SettingsPage::ConfigSync,
+        SettingsField::McpBind
+        | SettingsField::McpBindPort
+        | SettingsField::McpTokenSecret
+        | SettingsField::McpAccessAllow
+        | SettingsField::McpAccessDeny
+        | SettingsField::McpAllowedHosts
+        | SettingsField::McpAllowedOrigins
+        | SettingsField::McpTrustedProxies
+        | SettingsField::McpMaxBodyBytes
+        | SettingsField::McpMaxConcurrent
+        | SettingsField::McpRequestTimeout
+        | SettingsField::McpRateLimit => SettingsPage::Mcp,
+        SettingsField::WasmDefaultMemory
+        | SettingsField::WasmDefaultFuel
+        | SettingsField::WasmDefaultTimeout => SettingsPage::Plugins,
+    }
+}
+
 impl GuiApp {
-    pub(in crate::gpu_app) fn init_settings_inputs(
+    /// Lazily create the input entities and subscriptions needed by `page`.
+    /// Called at the start of each settings render; startup never pays for all
+    /// 34 entities/subscriptions up front, while each field keeps its stable
+    /// entity (focus, UIA id) and subscription for the whole session.
+    pub(in crate::gpu_app) fn ensure_settings_inputs_for_page(
         &mut self,
+        page: SettingsPage,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let mut created = false;
         for field in SettingsField::ALL {
+            if page_for_field(field) != page || self.settings_ui.inputs.contains_key(&field) {
+                continue;
+            }
             let placeholder = field.placeholder();
             let input = cx.new(|cx| {
                 let state = InputState::new(window, cx).placeholder(placeholder);
@@ -27,18 +68,25 @@ impl GuiApp {
             );
             self.subscriptions.push(subscription);
             self.settings_ui.inputs.insert(field, input);
+            created = true;
         }
-        let config_input = cx.new(|cx| TextareaState::new(window, cx));
-        let subscription = cx.subscribe_in(
-            &config_input,
-            window,
-            |this, input, event, window, cx| {
-                this.on_settings_config_event(input, event, window, cx);
-            },
-        );
-        self.subscriptions.push(subscription);
-        self.settings_ui.config_input = Some(config_input);
-        self.settings_ui.pending_input_sync = true;
+        if page == SettingsPage::ConfigFile && self.settings_ui.config_input.is_none() {
+            let config_input = cx.new(|cx| TextareaState::new(window, cx));
+            let subscription = cx.subscribe_in(
+                &config_input,
+                window,
+                |this, input, event, window, cx| {
+                    this.on_settings_config_event(input, event, window, cx);
+                },
+            );
+            self.subscriptions.push(subscription);
+            self.settings_ui.config_input = Some(config_input);
+            created = true;
+        }
+        if created {
+            self.settings_ui.pending_input_sync = true;
+            self.apply_pending_input_sync(window, cx);
+        }
     }
 
 }

@@ -85,7 +85,7 @@ fn native_command_bar_and_logging_own_dock_and_status_segments() {
     assert!(!app.contains("plugin_host"));
     assert!(!app.contains("command_bar_plugin_disabled"));
     assert!(!app.contains("logging_plugin_disabled"));
-    assert!(bottom.contains("quick_commands_store.toggle_visible"));
+    assert!(bottom.contains("set_session_bottom_bar_visible"));
     assert!(bottom.contains("display_quick_chips"));
 
     // Status-bar right action order is strictly plugin-more -> native

@@ -516,6 +516,8 @@ pub struct GuiApp {
     pub(super) profile_picker_open: bool,
     /// "配置和连接" page + new/edit connection modal state.
     connections_ui: connections::ConnectionsUi,
+    /// Content-keyed cache of parsed `global.yaml` (PERF-10).
+    pub(in crate::gpu_app) global_yaml_cache: std::cell::RefCell<connections::GlobalYamlCache>,
     /// Parsed connection metadata per Profile id (quick-connect reuse, quick
     /// string conversion, serial baud detection, password prompt decisions).
     pub(super) connection_info: HashMap<String, quick_connect::ProfileConnection>,
@@ -686,6 +688,7 @@ impl GuiApp {
             picker: rabby_ui_kit::ProfilePickerState::default(),
             profile_picker_open: false,
             connections_ui: connections::ConnectionsUi::default(),
+            global_yaml_cache: std::cell::RefCell::new(connections::GlobalYamlCache::default()),
             connection_info: HashMap::new(),
             password_dialog: None,
             password_clear_pending: false,
@@ -881,7 +884,6 @@ impl GuiApp {
             window.appearance(),
             gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
         );
-        app.init_settings_inputs(window, cx);
         app.subscriptions.push(cx.observe_window_appearance(window, |this, window, cx| {
             let dark = matches!(
                 window.appearance(),

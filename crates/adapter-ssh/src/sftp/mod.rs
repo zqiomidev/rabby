@@ -5,6 +5,7 @@
 //! so secrets never leave Core and the terminal actor lifecycle is untouched.
 
 mod client;
+mod pipeline;
 pub mod protocol;
 mod session;
 

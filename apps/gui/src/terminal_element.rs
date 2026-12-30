@@ -187,6 +187,24 @@ impl TerminalMetricsCache {
 /// grid row version and a style epoch (theme/font/highlight fingerprint);
 /// positions are stored relative to the row origin so layout moves only
 /// re-offset cached items.
+/// Maximum distinct CJK/wide cluster shapes retained across unchanged rows.
+const MAX_CLUSTER_CACHE: usize = 2048;
+
+/// Key for a single non-ASCII cluster shape. `TextRun` styling is folded in so
+/// cached `ShapedLine`s never leak colors/underlines across differently styled
+/// cells; font family/size/weights are covered by the shape cache epoch.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ClusterShapeKey {
+    text: String,
+    bold: bool,
+    italic: bool,
+    fg: [u8; 3],
+    bg: Option<[u8; 3]>,
+    underline: bool,
+    wavy: bool,
+    strike: bool,
+}
+
 #[derive(Default)]
 pub struct TerminalShapeCache {
     epoch: Option<u64>,
@@ -197,6 +215,22 @@ pub struct TerminalShapeCache {
     highlight_rows: Vec<Option<CachedHighlightRow>>,
     highlight_content: HashMap<u64, CachedHighlightContent>,
     highlight_content_order: Vec<u64>,
+    clusters: HashMap<ClusterShapeKey, ShapedLine>,
+}
+
+impl ClusterShapeKey {
+    fn new(text: String, paint: crate::terminal_style::TerminalPaint) -> Self {
+        Self {
+            text,
+            bold: paint.bold,
+            italic: paint.italic,
+            fg: [paint.fg.r, paint.fg.g, paint.fg.b],
+            bg: paint.bg.map(|c| [c.r, c.g, c.b]),
+            underline: paint.underline && !paint.double_underline,
+            wavy: paint.wavy_underline,
+            strike: paint.strikethrough,
+        }
+    }
 }
 
 struct CachedHighlightRow {
@@ -232,6 +266,7 @@ impl TerminalShapeCache {
     fn prepare(&mut self, epoch: u64, rows: usize) {
         if self.epoch != Some(epoch) {
             self.rows.clear();
+            self.clusters.clear();
             self.epoch = Some(epoch);
         }
         if self.rows.len() != rows {
@@ -797,18 +832,48 @@ impl Element for TerminalElement {
                 } else {
                     // Wide (CJK/emoji) and combining clusters are placed by
                     // cell column so text never drifts from the model cursor.
+                    // Repeated clusters (e.g. CJK text redrawn on a changed row)
+                    // reuse cached shaped glyphs instead of re-shaping every
+                    // cluster on every frame.
                     for (offset, _width, cluster) in
                         rabby_terminal_render::cell_clusters(&span.text)
                     {
-                        let run = run_for(cluster.len(), run_font.clone());
                         let cluster_x =
                             bounds.left() + cell_width * (span.column as f32 + offset as f32);
-                        let shaped = window.text_system().shape_line(
-                            SharedString::from(cluster),
-                            font_size,
-                            &[run],
-                            None,
-                        );
+                        let key = ClusterShapeKey::new(cluster.clone(), paint);
+                        let shaped = if cache_enabled {
+                            let hit = self
+                                .shape_cache
+                                .as_ref()
+                                .and_then(|cache| cache.borrow().clusters.get(&key).cloned());
+                            match hit {
+                                Some(shaped) => shaped,
+                                None => {
+                                    let run = run_for(cluster.len(), run_font.clone());
+                                    let shaped = window.text_system().shape_line(
+                                        SharedString::from(cluster),
+                                        font_size,
+                                        &[run],
+                                        None,
+                                    );
+                                    if let Some(cache) = &self.shape_cache {
+                                        let mut cache = cache.borrow_mut();
+                                        if cache.clusters.len() < MAX_CLUSTER_CACHE {
+                                            cache.clusters.insert(key, shaped.clone());
+                                        }
+                                    }
+                                    shaped
+                                }
+                            }
+                        } else {
+                            let run = run_for(cluster.len(), run_font.clone());
+                            window.text_system().shape_line(
+                                SharedString::from(cluster),
+                                font_size,
+                                &[run],
+                                None,
+                            )
+                        };
                         lines.push((point(cluster_x, y), shaped.clone()));
                         cached_items.push((offset, shaped));
                     }

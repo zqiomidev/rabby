@@ -124,3 +124,25 @@ PERF gui_input_latency (SHM, valid=20 skipped=0):  first_key_to_first_visible_ms
 - 启用：`rabby-daemon --data-plane shm`（或 `RABBY_DATA_PLANE=shm|1`）；GUI 自动对可见会话 `DataPlaneAttach`，收到 `terminalDeltaShm` 小通知后从共享内存 ring 读取 UTF-8 JSON delta。CLI/MCP/旧客户端不 opt-in，继续 JSON IPC。
 - 回退：Attach 被拒/映射失败/ring 满（不覆盖未读槽）/负载超过 64 KiB 单槽/读取 gap 时，Core 移除该会话 writer 并发 `terminalResync`（客户端请求 snapshot 恢复），后续 delta 自动回 JSON IPC；GUI 侧 `DataPlaneAttach` 失败静默回退且不影响渲染/输入。`rabby daemon metrics` 提供 `shm_frames_sent`/`shm_bytes_sent`/`shm_fallbacks`。
 - 结论：SHM 可将高吞吐输出的 IPC 字节从 ~100KB 降至 ~3.4KB（约 97%），但当前实测端到端耗时与 JSON 持平（瓶颈在 PTY/Actor/GPUI/GPU 光栅化与 vsync），因此保持默认 JSON IPC，SHM 作为多窗口/高吞吐/流式历史场景的可选加速（见 `docs/02` §5.6）。
+
+---
+
+# 无头热路径回归（槽位 6，2026-12-30）
+
+脚本：`bash scripts/perf/run-hotpath-regression.sh`（可选 `RUN_GUI=1` 纳入 GUI `--no-default-features` 单测）。
+
+覆盖性能优化后的确定性等价/操作计数/边界单测，全部为无头断言、不依赖墙钟计时、不启动真实 GUI 或长驻 daemon，可在并行 worktree 本地重复运行：
+
+| 模块 | 断言内容 |
+| --- | --- |
+| `rabby-session` triggers | 字面量小写 needle 预编译、`Cow` 无 ANSI 零拷贝、每候选行一次 `strip_ansi` 操作计数、触发语义与边界缓冲不变 |
+| `rabby-session` middleware | `RegexSet` 批量匹配与 `MatchWindow` 跨 chunk 顺序/可选脚本等价、readline 64 KiB 有界 |
+| `rabby-logging` session | `decode_chunk` 快速路径/跨 chunk UTF-8/非法字节等价、JSONL 手写转义与 `serde_json` 等价 |
+| `rabby-adapter-ssh` sftp | READ 窗口乱序/EOF/错误/重复/越界 id 归并 |
+| `rabby-config-sync` | WebDAV 有界并发读顺序与首个错误确定性、清单 hex 查表等价 |
+| `rabby-terminal-render` | 增量行签名哈希滚动检测、搜索行缓冲复用与高亮等价 |
+| `rabby-core` metrics | 滚动分位、队列深度/峰值、SHM 回退按原因分解 |
+
+`system.metrics` 在保留原有 19 个累计计数/纳秒字段的基础上新增 `encode_p{50,95,99}_us`、`decode_p{50,95,99}_us`、`outbox_delta_queue_{depth,max}`、`shm_fallback_{too_large,full}`，可由 `rabby daemon metrics` / `system.metrics` 在压测前后取差观察。
+
+**漂移说明**：上述既有实测基线（2026-12-23/24）测量于 `lto="fat"`、`terminal.scrollback_lines` 全局化、配置同步与热路径优化之前，仅作量级参考；本轮改动**未要求真机重跑**上述基线，真机 GUI/资源验收仍由主侧在统一集成阶段按独占锁串行执行。

@@ -12,7 +12,11 @@ use rabby_profile::model::{
     BackspaceMode, ConnectionConfig, LoginScriptConfig, NewlineMode, Profile, StreamInputMode,
     StreamOutputMode,
 };
-use regex::Regex;
+use regex::{Regex, RegexSet};
+
+/// Maximum bytes buffered for one readline input line (bounds long-session
+/// memory for `StreamInputMode::Readline` / `ReadlineHex`).
+const MAX_READLINE_BYTES: usize = 64 * 1024;
 
 /// Resolved session middleware settings (from a Profile's connection config).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -99,11 +103,13 @@ pub struct TerminalInput {
 }
 
 struct PreparedScript {
+    /// Stable index assigned at construction, used to map `RegexSet` matches
+    /// back to scripts as `scripts` is consumed via `remove(idx)`.
+    slot: usize,
     expect: String,
     send: String,
     is_regex: bool,
     optional: bool,
-    regex: Option<Regex>,
 }
 
 impl std::fmt::Debug for PreparedScript {
@@ -117,11 +123,22 @@ impl std::fmt::Debug for PreparedScript {
     }
 }
 
+/// Precompiled batch matcher for all pending login scripts. One `RegexSet`
+/// scan per output chunk replaces per-script regex/contains passes while
+/// preserving the exact match order and optional-script semantics.
+#[derive(Debug)]
+struct ScriptMatcher {
+    set: RegexSet,
+    /// `set` match index -> stable `PreparedScript::slot`.
+    slots: Vec<usize>,
+}
+
 /// Per-session middleware state. One instance lives inside each Terminal Actor.
 #[derive(Debug)]
 pub struct SessionMiddleware {
     config: SessionMiddlewareConfig,
     scripts: Vec<PreparedScript>,
+    matcher: Option<ScriptMatcher>,
     readline: Vec<u8>,
     readline_last_was_cr: bool,
     /// Rolling text window for login-script `expect` matching across chunks.
@@ -136,15 +153,17 @@ impl Default for SessionMiddleware {
 
 impl SessionMiddleware {
     pub fn new(config: SessionMiddlewareConfig) -> Self {
-        let scripts = config
+        let scripts: Vec<PreparedScript> = config
             .scripts
             .iter()
             .enumerate()
             .map(|(idx, script)| prepare_script(idx, script))
             .collect();
+        let matcher = build_script_matcher(&scripts);
         Self {
             config,
             scripts,
+            matcher,
             readline: Vec::new(),
             readline_last_was_cr: false,
             script_window: crate::triggers::MatchWindow::new(),
@@ -256,6 +275,16 @@ impl SessionMiddleware {
                 }
                 continue;
             }
+            if self.readline.len() >= MAX_READLINE_BYTES {
+                // Bound the line buffer on pathological long lines: drop the
+                // oldest quarter (aligned to a UTF-8 boundary) so appending
+                // stays amortized O(1) while new input is still echoed/sent.
+                let mut drop = MAX_READLINE_BYTES / 4;
+                while drop < self.readline.len() && (self.readline[drop] & 0xC0) == 0x80 {
+                    drop += 1;
+                }
+                self.readline.drain(..drop);
+            }
             self.readline.push(byte);
             echo.push(byte);
         }
@@ -272,6 +301,19 @@ impl SessionMiddleware {
         // consumes matching text, preventing stale bytes from re-triggering the
         // next script.
         let text = self.script_window.push(data);
+        // One RegexSet scan per chunk resolves all pending expects, then the
+        // ordered loop applies optional/matched consumption semantics. Slots
+        // are stable across `scripts.remove(idx)`, so a `HashSet` is safe even
+        // after earlier scripts have been consumed.
+        let matched: std::collections::HashSet<usize> = match &self.matcher {
+            Some(m) => m
+                .set
+                .matches(text.as_ref())
+                .into_iter()
+                .filter_map(|set_idx| m.slots.get(set_idx).copied())
+                .collect(),
+            None => std::collections::HashSet::new(),
+        };
         let mut idx = 0;
         let mut fired = false;
         while idx < self.scripts.len() {
@@ -280,16 +322,7 @@ impl SessionMiddleware {
                 idx += 1;
                 continue;
             }
-            let matched = if script.is_regex {
-                script
-                    .regex
-                    .as_ref()
-                    .map(|re| re.is_match(&text))
-                    .unwrap_or(false)
-            } else {
-                text.contains(&script.expect)
-            };
-            if matched {
+            if matched.contains(&script.slot) {
                 let script = self.scripts.remove(idx);
                 sends.push(script_payload(&script.send));
                 fired = true;
@@ -309,34 +342,49 @@ impl SessionMiddleware {
     }
 }
 
-fn prepare_script(idx: usize, script: &LoginScriptConfig) -> PreparedScript {
-    let send = unescape_tabby(&script.send);
-    if script.is_regex {
-        let regex = match Regex::new(&script.expect) {
-            Ok(re) => Some(re),
-            Err(_) => {
+fn build_script_matcher(scripts: &[PreparedScript]) -> Option<ScriptMatcher> {
+    let mut patterns = Vec::new();
+    let mut slots = Vec::new();
+    for script in scripts {
+        if script.expect.is_empty() {
+            continue;
+        }
+        // Literals are regex-escaped so `RegexSet` covers both modes with a
+        // single linear scan; invalid regex scripts never match (as before).
+        let expr = if script.is_regex {
+            script.expect.clone()
+        } else {
+            regex::escape(&script.expect)
+        };
+        if Regex::new(&expr).is_err() {
+            if script.is_regex {
                 tracing::warn!(
-                    script_index = idx,
+                    script_index = script.slot,
                     "invalid login script regex; script will never match"
                 );
-                None
             }
-        };
-        PreparedScript {
-            expect: script.expect.clone(),
-            send,
-            is_regex: true,
-            optional: script.optional,
-            regex,
+            continue;
         }
-    } else {
-        PreparedScript {
-            expect: unescape_tabby(&script.expect),
-            send,
-            is_regex: false,
-            optional: script.optional,
-            regex: None,
-        }
+        patterns.push(expr);
+        slots.push(script.slot);
+    }
+    if patterns.is_empty() {
+        return None;
+    }
+    RegexSet::new(&patterns).ok().map(|set| ScriptMatcher { set, slots })
+}
+
+fn prepare_script(idx: usize, script: &LoginScriptConfig) -> PreparedScript {
+    PreparedScript {
+        slot: idx,
+        expect: if script.is_regex {
+            script.expect.clone()
+        } else {
+            unescape_tabby(&script.expect)
+        },
+        send: unescape_tabby(&script.send),
+        is_regex: script.is_regex,
+        optional: script.optional,
     }
 }
 
@@ -1046,5 +1094,49 @@ mod tests {
         });
         // Full chunk already CRLF: middleware normalises once, never doubles.
         mw.on_terminal_input(data).sends
+    }
+
+    #[test]
+    fn readline_buffer_is_bounded_on_long_lines() {
+        let mut mw = SessionMiddleware::new(SessionMiddlewareConfig {
+            input_mode: StreamInputMode::Readline,
+            ..cfg()
+        });
+        let long = vec![b'a'; MAX_READLINE_BYTES + 4096];
+        let out = mw.on_terminal_input(&long);
+        assert_eq!(out.echo.len(), long.len());
+        assert!(mw.readline.len() <= MAX_READLINE_BYTES);
+        let submitted = mw.on_terminal_input(b"\r");
+        assert!(submitted.sends.len() <= MAX_READLINE_BYTES + 1);
+        assert_eq!(submitted.sends.last(), Some(&b'\n'));
+        assert!(mw.readline.is_empty());
+    }
+
+    #[test]
+    fn script_matcher_escapes_literal_metachars_and_joins_split_chunks() {
+        let mut mw = SessionMiddleware::new(SessionMiddlewareConfig {
+            scripts: vec![
+                LoginScriptConfig {
+                    expect: "login: [user]".into(),
+                    send: "alice".into(),
+                    is_regex: false,
+                    optional: false,
+                },
+                LoginScriptConfig {
+                    expect: r"^pass:\s+\d{5}$".into(),
+                    send: "s3cr3t".into(),
+                    is_regex: true,
+                    optional: false,
+                },
+            ],
+            ..cfg()
+        });
+        // Literal brackets must be treated verbatim, and split across chunks.
+        assert!(mw.on_session_output(b"lo").sends.is_empty());
+        assert!(mw.on_session_output(b"gin: [us").sends.is_empty());
+        assert_eq!(mw.on_session_output(b"er]").sends, vec![b"alice\n".to_vec()]);
+        // Regex expect with anchors/classes still works in one RegexSet scan.
+        assert!(mw.on_session_output(b"pass: 12").sends.is_empty());
+        assert_eq!(mw.on_session_output(b"345").sends, vec![b"s3cr3t\n".to_vec()]);
     }
 }

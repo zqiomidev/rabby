@@ -29,6 +29,8 @@ use super::*;
 pub(in crate::gpu_app) struct UiProfileRender {
     pub(in crate::gpu_app) id: String,
     pub(in crate::gpu_app) name: String,
+    /// Precomputed lowercase sort key (avoids `to_ascii_lowercase` per comparison).
+    pub(in crate::gpu_app) sort_key: String,
     pub(in crate::gpu_app) description: String,
     pub(in crate::gpu_app) icon: ShellIconKind,
     pub(in crate::gpu_app) badge: Option<UiBadge>,
@@ -140,6 +142,7 @@ impl GuiApp {
             };
             buckets.entry(group_id).or_default().push(UiProfileRender {
                 id: summary.id.clone(),
+                sort_key: summary.name.to_ascii_lowercase(),
                 name: summary.name.clone(),
                 description,
                 icon,
@@ -170,6 +173,7 @@ impl GuiApp {
                     .or_default()
                     .push(UiProfileRender {
                         id: template.id.to_string(),
+                        sort_key: name.to_ascii_lowercase(),
                         name,
                         description: String::new(),
                         icon: template.icon,
@@ -183,26 +187,34 @@ impl GuiApp {
             }
         }
         for list in buckets.values_mut() {
-            list.sort_by(|a, b| {
-                a.name
-                    .to_ascii_lowercase()
-                    .cmp(&b.name.to_ascii_lowercase())
-                    .then_with(|| a.id.cmp(&b.id))
-            });
+            list.sort_by(|a, b| a.sort_key.cmp(&b.sort_key).then_with(|| a.id.cmp(&b.id)));
         }
         let mut out = Vec::new();
         push_fixed_group("ungrouped", &mut buckets, &query, &mut out);
-        // User groups: roots sorted by name, children recursively after profiles.
-        let mut roots: Vec<&UiGroupDef> = groups
-            .values()
-            .filter(|g| g.parent.trim().is_empty() || !groups.contains_key(g.parent.trim()))
-            .collect();
-        roots.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+        // User groups: precompute the parent -> children index and lowercase
+        // sort keys once (O(G log G)) instead of scanning every group per node.
+        let mut roots: Vec<(&UiGroupDef, String)> = Vec::new();
+        let mut children_by_parent: HashMap<&str, Vec<(&UiGroupDef, String)>> = HashMap::new();
+        for group in groups.values() {
+            let key = group.name.to_ascii_lowercase();
+            let parent = group.parent.trim();
+            if parent.is_empty() || !groups.contains_key(parent) {
+                roots.push((group, key));
+            } else if let Some(children) = children_by_parent.get_mut(parent) {
+                children.push((group, key));
+            } else {
+                children_by_parent.insert(parent, vec![(group, key)]);
+            }
+        }
+        roots.sort_by(|a, b| a.1.cmp(&b.1));
+        for list in children_by_parent.values_mut() {
+            list.sort_by(|a, b| a.1.cmp(&b.1));
+        }
         let mut visited: HashSet<String> = HashSet::new();
         fn push_group(
             group: &UiGroupDef,
             depth: f32,
-            groups: &BTreeMap<String, UiGroupDef>,
+            children_by_parent: &HashMap<&str, Vec<(&UiGroupDef, String)>>,
             buckets: &mut HashMap<String, Vec<UiProfileRender>>,
             query: &str,
             visited: &mut HashSet<String>,
@@ -212,13 +224,8 @@ impl GuiApp {
                 return;
             }
             let profiles = buckets.remove(&group.id).unwrap_or_default();
-            let mut children: Vec<&UiGroupDef> = groups
-                .values()
-                .filter(|g| g.parent.trim() == group.id)
-                .collect();
-            children.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
-            let has_visible = !query.is_empty() && !profiles.is_empty();
-            let _ = has_visible;
+            let children: &[(&UiGroupDef, String)] =
+                children_by_parent.get(group.id.as_str()).map(Vec::as_slice).unwrap_or(&[]);
             if !query.is_empty() && profiles.is_empty() && children.is_empty() {
                 return;
             }
@@ -235,15 +242,15 @@ impl GuiApp {
                 color: group.color.clone(),
                 profiles,
             });
-            for child in children {
-                push_group(child, depth + 1.0, groups, buckets, query, visited, out);
+            for (child, _) in children {
+                push_group(child, depth + 1.0, children_by_parent, buckets, query, visited, out);
             }
         }
-        for root in roots {
+        for (root, _) in roots {
             push_group(
                 root,
                 0.0,
-                &groups,
+                &children_by_parent,
                 &mut buckets,
                 &query,
                 &mut visited,

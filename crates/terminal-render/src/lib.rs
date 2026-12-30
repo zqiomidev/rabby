@@ -16,6 +16,7 @@ pub use rabby_protocol::{CellStyle, StyleColor};
 use thiserror::Error;
 use unicode_width::UnicodeWidthChar;
 
+mod scroll;
 pub mod highlights;
 pub mod selection;
 pub use highlights::{
@@ -632,11 +633,11 @@ pub struct Frame {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct CellSlot {
-    ch: char,
-    combining: String,
-    style: u32,
-    wide_spacer: bool,
+pub(crate) struct CellSlot {
+    pub(crate) ch: char,
+    pub(crate) combining: String,
+    pub(crate) style: u32,
+    pub(crate) wide_spacer: bool,
 }
 
 impl Default for CellSlot {
@@ -706,6 +707,9 @@ pub struct TerminalGrid {
     /// Cached per-row draw lines keyed by `row_versions` so `frame()` only
     /// rebuilds damaged rows instead of rescanning the whole viewport.
     frame_cache: RefCell<FrameCache>,
+    /// Incremental row signatures for scroll detection; only damaged rows are
+    /// recomputed, and a 64-bit hash pre-filters exact comparisons.
+    row_signatures: Vec<scroll::RowSignature>,
 }
 
 impl TerminalGrid {
@@ -742,6 +746,10 @@ impl TerminalGrid {
             row_versions: vec![0; rows as usize],
             version_counter: 0,
             frame_cache: RefCell::new(FrameCache::default()),
+            row_signatures: vec![
+                scroll::RowSignature::from_slots(&vec![CellSlot::default(); cols as usize]);
+                rows as usize
+            ],
         }
     }
 
@@ -1003,6 +1011,7 @@ impl TerminalGrid {
         self.modes = snapshot.modes;
         self.version_counter = self.version_counter.wrapping_add(1);
         self.row_versions.fill(self.version_counter);
+        self.rebuild_signatures();
         Ok(())
     }
 
@@ -1018,10 +1027,11 @@ impl TerminalGrid {
                 return Err(RenderError::RowOutOfBounds(line.row));
             }
         }
-        // Scroll detection needs the previous row signatures; skip the cost for
+        // Scroll detection needs the previous row signatures; cloning the
+        // incremental cache is O(rows) (Arc pointers) and skipped entirely for
         // ordinary partial updates that cannot represent a scroll.
         let old_signature = if delta.lines.len() * 2 >= self.rows as usize {
-            Some(self.row_signature())
+            Some(self.row_signatures.clone())
         } else {
             None
         };
@@ -1029,6 +1039,10 @@ impl TerminalGrid {
         for line in &delta.lines {
             self.apply_line(line)?;
             touched.push(line.row);
+        }
+        for row in &touched {
+            self.row_signatures[*row as usize] =
+                scroll::RowSignature::from_slots(&self.cells[*row as usize]);
         }
         // Styles are resolved when frames are built, so applying the table
         // increment after the runs is safe even though runs reference it.
@@ -1141,64 +1155,29 @@ impl TerminalGrid {
         }
     }
 
-    fn row_signature(&self) -> Vec<Vec<(char, u32)>> {
-        self.cells
+    fn rebuild_signatures(&mut self) {
+        self.row_signatures = self
+            .cells
             .iter()
-            .map(|slots| {
-                slots
-                    .iter()
-                    .filter(|slot| !slot.wide_spacer)
-                    .map(|slot| (slot.ch, slot.style))
-                    .collect()
-            })
-            .collect()
+            .map(|slots| scroll::RowSignature::from_slots(slots))
+            .collect();
     }
 
     /// Detect a normal scroll (content shifted up by `k` rows) from consecutive
-    /// row signatures and push the rows that left the viewport into history.
-    fn capture_scrolled_lines(&mut self, old: &[Vec<(char, u32)>], updated_rows: usize) {
+    /// incremental row signatures and push rows that left the viewport into
+    /// history.
+    fn capture_scrolled_lines(&mut self, old: &[scroll::RowSignature], updated_rows: usize) {
         let rows = self.rows as usize;
         if rows < 2 || updated_rows == 0 || self.max_history == 0 {
             return;
         }
-        let new = self.row_signature();
-        let is_blank = |row: &[(char, u32)]| row.iter().all(|(ch, style)| *ch == ' ' && *style == 0);
-        let mut shift: Option<usize> = None;
-        // Candidate k: at least one row moved and at least one non-blank old row
-        // scrolled off. Only rows in `old[0..k]` need to be non-blank.
-        for k in 1..rows {
-            // A scroll touches (nearly) every row: rows - k surviving rows must
-            // be covered by the delta plus the k new rows at the bottom.
-            if updated_rows + k < rows {
-                continue;
-            }
-            let overlap = rows - k;
-            let matches = (0..overlap).all(|i| new[i] == old[i + k]);
-            if !matches {
-                continue;
-            }
-            // The surviving rows must contain real content: a single unchanged
-            // blank row could otherwise match an absurd shift on a full-screen
-            // repaint of a mostly blank grid (e.g. `help` output in a tall
-            // terminal), polluting local scrollback. Legitimately scrolling a
-            // blank top line off is fine because the remaining rows match.
-            if !(0..overlap).any(|i| !is_blank(&old[i + k])) {
-                continue;
-            }
-            shift = Some(k);
-            break;
-        }
-        let Some(k) = shift else {
+        let Some(k) = scroll::detect_shift(old, &self.row_signatures, updated_rows) else {
             return;
         };
         for (row, sig) in old.iter().take(k).enumerate() {
-            let mut trimmed = sig.to_vec();
-            while trimmed.last().is_some_and(|(ch, style)| *ch == ' ' && *style == 0) {
-                trimmed.pop();
-            }
             let line = DrawLine {
                 row: row as u16,
-                spans: spans_from_signature(&trimmed, &self.styles).into(),
+                spans: spans_from_signature(sig.trimmed(), &self.styles).into(),
             };
             self.history_bytes = self.history_bytes.saturating_add(draw_line_bytes(&line));
             self.history.push_back(line);
@@ -1213,6 +1192,7 @@ impl TerminalGrid {
         for row in &mut self.cells {
             row.fill(CellSlot::default());
         }
+        self.rebuild_signatures();
     }
 
     /// Extended style ids referenced by the current visible cells.

@@ -521,6 +521,7 @@ fn windows_gui_uses_gui_subsystem_and_embeds_multi_size_icon() {
 #[test]
 fn tab_rename_and_per_session_dock_state_use_shared_controls_and_session_ids() {
     let sessions = source("gpu_app/controller/sessions.rs");
+    let session_ui = source("gpu_app/controller/session_ui.rs");
     let topbar = source("gpu_app/topbar.rs");
     let status_bar = source("gpu_app/status_bar.rs");
     let ipc_events = source("gpu_app/controller/ipc_events.rs");
@@ -528,12 +529,12 @@ fn tab_rename_and_per_session_dock_state_use_shared_controls_and_session_ids() {
     let app = source("gpu_app.rs");
 
     // Shared Dialog + InputBoxStyle rename modal with double-click/F2 entry.
-    assert!(sessions.contains("Dialog::new(\"tab-rename-dialog\")"));
-    assert!(sessions.contains("input_box_styled("));
-    assert!(sessions.contains("tab-rename-input"));
-    assert!(sessions.contains("DialogWidth::Small"));
-    assert!(sessions.contains("rename_tab_invalid"));
-    assert!(sessions.contains("ipc.session_rename("));
+    assert!(session_ui.contains("Dialog::new(\"tab-rename-dialog\")"));
+    assert!(session_ui.contains("input_box_styled("));
+    assert!(session_ui.contains("tab-rename-input"));
+    assert!(session_ui.contains("DialogWidth::Small"));
+    assert!(session_ui.contains("rename_tab_invalid"));
+    assert!(session_ui.contains("ipc.session_rename("));
     assert!(topbar.contains("event.click_count() >= 2"));
     assert!(topbar.contains("open_tab_rename_dialog"));
     assert!(topbar.contains("short_session_id"));
@@ -546,16 +547,17 @@ fn tab_rename_and_per_session_dock_state_use_shared_controls_and_session_ids() {
     assert!(status_bar.contains("session_display_name"));
     assert!(status_bar.contains("short_session_id"));
     assert!(status_bar.contains("sftp_unsupported"));
-    assert!(sessions.contains("pub(crate) fn session_display_name"));
+    assert!(session_ui.contains("pub(crate) fn session_display_name"));
 
     // ISSUE-003: per-session command dock visibility persists keyed by the
     // immutable session id in workspace.bottom_bar_visible_sessions.
     assert!(workspace.contains("bottom_bar_visible_sessions"));
     assert!(workspace.contains("patch_workspace_bottom_bar_visible_sessions"));
-    assert!(sessions.contains("set_session_bottom_bar_visible"));
-    assert!(sessions.contains("apply_session_ui_state"));
-    assert!(sessions.contains("forget_session_ui_state"));
-    assert!(sessions.contains("bottom_bar_visible_sessions"));
+    assert!(session_ui.contains("set_session_bottom_bar_visible"));
+    assert!(session_ui.contains("apply_session_ui_state"));
+    assert!(session_ui.contains("forget_session_ui_state"));
+    assert!(session_ui.contains("bottom_bar_visible_sessions"));
+    assert!(sessions.contains("session_display_name"));
     // Toggles route through the shared setter (no ad-hoc visibility writes).
     let bottom = source("gpu_app/bottom.rs");
     assert!(bottom.contains("set_session_bottom_bar_visible"));

@@ -502,7 +502,7 @@ GUI **不持有**：
 - **只发脏行/可见视口 + 分块 snapshot**：`terminal-model` 只发送 damaged 行/列、snapshot 仅可见视口；新增 `session.snapshotSlice`（`start_row`/`max_rows`）分页响应与 `TerminalSnapshotSlice`/`SnapshotAssembler`（所有分片共享 seq，尺寸/行序校验，变更时重启）；80×24 整屏 snapshot 3092 B，8 行分片单帧最大 1155 B。
 - **有界最新态队列与背压**：`ClientOutbox` 默认容量 32；溢出丢弃中间 delta 并按会话折叠为单个 `terminal.resync` 标记（附 `latestSeq`），写循环永不阻塞 Session Actor/事件广播；客户端收到 `terminal.resync` 后请求 snapshot 恢复。压测 100 个 delta 拥堵 → 100 dropped/coalesced、1 个 resync 标记。
 - **GUI 后台解码 + 按帧合并**：IPC 读帧/JSON 解码已在独立 Tokio worker 线程；UI 线程新增 `FrameCoalescer`（8 ms 刷新周期前缘节流：距离上次 flush ≥8ms 立即 apply/notify，否则合并到周期结束，避免固定 8ms 延迟），`TerminalGrid` 按 `row_versions` 只重建脏行（`frame_build_stats`），`TerminalElement` 按行版本+样式 epoch 缓存 shaped 行并记录 prepaint+paint 耗时 p95。100k 行滚动模拟（4 delta/帧）：25k 帧、p95 0.97 ms（进程内模型帧构建，非真实 GPU 光栅化）、有效 1312 fps、合并率 0.75；真实 GUI 实测 `TerminalElement` prepaint+paint p50 由 9.20ms 降至 0.92ms。
-- **指标**：`system.metrics` + `rabby daemon metrics` 输出帧数/字节、序列化/反序列化耗时、delta 发送/丢弃/合并、resync、snapshot 分片、连接客户端数与进程 RSS（无会话内容/秘密）；实测典型 2 脏行 × 80 列 delta 387 B，debug 下 JSON 编/解码平均约 22/23 µs、p95 约 34/38 µs；进程 RSS 约 9.9 MiB。
+- **指标**：`system.metrics` + `rabby daemon metrics` 输出帧数/字节、序列化/反序列化耗时、delta 发送/丢弃/合并、resync、snapshot 分片、连接客户端数与进程 RSS（无会话内容/秘密）；另提供热路径滚动分位（`encode_p{50,95,99}_us`、`decode_p{50,95,99}_us`，1024 样本窗口）、每客户端 delta 队列深度/峰值（`outbox_delta_queue_{depth,max}`）与 SHM 回退按原因分解（`shm_fallback_{too_large,full}`）；实测典型 2 脏行 × 80 列 delta 387 B，debug 下 JSON 编/解码平均约 22/23 µs、p95 约 34/38 µs；进程 RSS 约 9.9 MiB。
 - **滚动缓冲内存**：`terminal-model` 按每会话 12 MiB 预算封顶有效历史行数（80 列 10000 请求 → 6144 行）；GUI 本地滚动缓冲同样以 12 MiB 估算字节预算封顶（`TerminalGrid::MAX_HISTORY_BYTES`，按 `draw_line_bytes` 估算，与 Core `MAX_SCROLLBACK_BYTES` 对齐；`terminal.scrollback_lines` 继续限制行数上限，超限先淘汰最旧行）；`session.history` 响应按行增量序列化长度截取最新后缀并置 `truncated`，GUI 替换历史前先释放旧滚动缓冲（PERF-06）；1M 行持续输出 RSS 稳定（warm/end 均 18.9 MiB，单会话增量 14.2 MiB ≤ 16 MiB，额外 800k 行增长 0.0 MiB）。
 - **压测脚本**：`bash scripts/perf/run-ipc-p0.sh`（上述三项 ignore 测试 + 断言门槛）；`run-core-e2e.sh` 增加 `daemon metrics` 检查；Core 集成测试 `p0_visibility_filter_snapshot_resync_slices_and_metrics` 覆盖真实 IPC 过滤/分片/resync/指标。
 
@@ -522,7 +522,7 @@ GUI **不持有**：
 - **背压与回退**：writer 不覆盖未读槽（`seq > read_seq + slot_count` 即满）；ring 满/负载超过单槽/读取 gap 时移除 writer 并发送 `terminalResync`，客户端请求 snapshot 恢复，后续 delta 自动回退 JSON IPC（`shm_fallbacks` 计数）；Detach 后立即恢复 JSON。读取方在 worker 线程解码 payload，不阻塞 UI。
 - **安全与生命周期**：仅本机同用户映射（owner-only DACL，命名不可预测）；校验 magic/version/布局与槽 tag；段随连接断开/Detach 释放（最后一个句柄关闭即销毁）；不包含秘密/会话内容以外的数据；Attach 需会话存在且 Core 启用数据面。
 - **输入路径不变**：键盘/`session.input`/`command.run` 仍走 JSON IPC 单一入口与审计；不引入输入共享内存。
-- **可观测性**：`CoreMetrics` 新增 `shm_frames_sent`/`shm_bytes_sent`/`shm_fallbacks`（默认 0）；`scripts/perf/run-input-latency.sh` 输出 JSON vs SHM 的 IPC 字节/共享内存负载/耗时对比。
+- **可观测性**：`CoreMetrics` 新增 `shm_frames_sent`/`shm_bytes_sent`/`shm_fallbacks`（默认 0）与按原因分解的 `shm_fallback_too_large`/`shm_fallback_full`；`scripts/perf/run-input-latency.sh` 输出 JSON vs SHM 的 IPC 字节/共享内存负载/耗时对比。
 
 ### 5.7 会话身份、显示名与分组
 

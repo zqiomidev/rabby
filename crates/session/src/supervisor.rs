@@ -849,7 +849,7 @@ impl SessionSupervisor {
         actor.seed_scrollback(text).await
     }
 
-    pub fn subscribe_deltas(&self, session_id: &str) -> Result<broadcast::Receiver<rabby_protocol::TerminalDelta>, SessionError> {
+    pub fn subscribe_deltas(&self, session_id: &str) -> Result<broadcast::Receiver<std::sync::Arc<rabby_protocol::TerminalDelta>>, SessionError> {
         let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
         Ok(actor.subscribe())
     }

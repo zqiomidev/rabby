@@ -102,6 +102,12 @@ pub fn frame_text(frame: &Frame) -> String {
 /// Characters of one row with their starting cell column and width.
 fn row_cells(line: &DrawLine) -> Vec<(char, u16, u16)> {
     let mut cells = Vec::new();
+    fill_row_cells(line, &mut cells);
+    cells
+}
+
+fn fill_row_cells(line: &DrawLine, cells: &mut Vec<(char, u16, u16)>) {
+    cells.clear();
     for span in line.spans.iter() {
         let mut col = span.column;
         for ch in span.text.chars() {
@@ -113,7 +119,6 @@ fn row_cells(line: &DrawLine) -> Vec<(char, u16, u16)> {
             col = col.saturating_add(width);
         }
     }
-    cells
 }
 
 /// Copy text for a cell selection. Rows are joined with `\n`; each line is
@@ -161,17 +166,26 @@ pub fn search_frame(frame: &Frame, query: &str, case_sensitive: bool) -> Vec<Sea
         return Vec::new();
     }
     let mut matches = Vec::new();
+    // Reuse per-row scratch buffers across all rows instead of allocating three
+    // fresh Vecs per row; slice equality on `[char]` replaces the per-position
+    // iterator chain for each candidate start.
+    let mut cells: Vec<(char, u16, u16)> = Vec::new();
+    let mut haystack: Vec<char> = Vec::new();
+    let mut cell_of: Vec<usize> = Vec::new();
     for line in frame.lines.iter() {
-        let cells = row_cells(line);
+        fill_row_cells(line, &mut cells);
         // Lowercase expansion per character can yield multiple chars; flatten
         // with the source cell index so matches map back to columns.
-        let mut haystack: Vec<(char, usize)> = Vec::new();
+        haystack.clear();
+        cell_of.clear();
         for (idx, (ch, _, _)) in cells.iter().enumerate() {
             if case_sensitive {
-                haystack.push((*ch, idx));
+                haystack.push(*ch);
+                cell_of.push(idx);
             } else {
                 for lower in ch.to_lowercase() {
-                    haystack.push((lower, idx));
+                    haystack.push(lower);
+                    cell_of.push(idx);
                 }
             }
         }
@@ -180,13 +194,9 @@ pub fn search_frame(frame: &Frame, query: &str, case_sensitive: bool) -> Vec<Sea
         }
         let mut start = 0usize;
         while start + needle.len() <= haystack.len() {
-            let matched = needle
-                .iter()
-                .enumerate()
-                .all(|(k, want)| haystack[start + k].0 == *want);
-            if matched {
-                let first_cell = haystack[start].1;
-                let last_cell = haystack[start + needle.len() - 1].1;
+            if haystack[start..start + needle.len()] == needle[..] {
+                let first_cell = cell_of[start];
+                let last_cell = cell_of[start + needle.len() - 1];
                 let start_col = cells[first_cell].1;
                 let (_, last_col, last_width) = cells[last_cell];
                 matches.push(SearchMatch {
@@ -256,10 +266,13 @@ pub fn search_highlights(
     matches: &[SearchMatch],
     current: Option<SearchMatch>,
 ) -> (Vec<HighlightSpan>, Vec<HighlightSpan>) {
+    // Build a visible-row set once (O(rows)) instead of scanning all rows for
+    // every match (O(matches * rows)).
+    let visible: std::collections::HashSet<u16> = frame.lines.iter().map(|line| line.row).collect();
     let mut normal = Vec::new();
     let mut current_hits = Vec::new();
     for m in matches {
-        if !frame.lines.iter().any(|line| line.row == m.row) {
+        if !visible.contains(&m.row) {
             continue;
         }
         let span = HighlightSpan {

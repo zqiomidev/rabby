@@ -17,7 +17,7 @@
 ## 检查清单
 
 - [ ] 分支命名符合 `<type>/<kebab-case>`（feat/fix/docs/refactor/test/chore/perf）
-- [ ] 提交信息符合 `<type>(<scope>): <中文摘要>`，且无 merge commit
+- [ ] 提交信息符合 `<type>(<scope>): <中文摘要>`（允许保留历史的普通 merge commit）
 - [ ] 未在功能分支修改 `docs/PROGRESS.md` / `CHANGELOG.md`
 - [ ] 已运行相关检查并贴出真实结果
 - [ ] 未包含密钥、Token 或敏感信息

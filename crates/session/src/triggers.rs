@@ -18,6 +18,7 @@
 //!   the cross-chunk line assembler here so long outputs split across chunks no
 //!   longer miss a match.
 
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 use rabby_profile::model::{TriggerMatchMode, TriggerScope};
@@ -44,6 +45,9 @@ const MAX_ORIGIN_ECHO_LEN: usize = 64;
 pub struct CompiledPattern {
     regex: Option<Regex>,
     literal: Option<String>,
+    /// Pre-lowercased literal for case-insensitive matching, cached at compile
+    /// time so the hot path never reallocates `needle.to_lowercase()`.
+    literal_lower: Option<String>,
 }
 
 impl CompiledPattern {
@@ -52,6 +56,7 @@ impl CompiledPattern {
             TriggerMatchMode::Literal => Some(Self {
                 regex: None,
                 literal: Some(pattern.to_string()),
+                literal_lower: (!case_sensitive).then(|| pattern.to_lowercase()),
             }),
             TriggerMatchMode::Regex => {
                 let expr = if case_sensitive {
@@ -63,6 +68,7 @@ impl CompiledPattern {
                     Ok(re) => Some(Self {
                         regex: Some(re),
                         literal: None,
+                        literal_lower: None,
                     }),
                     Err(e) => {
                         tracing::warn!("invalid trigger regex: {e}");
@@ -83,7 +89,10 @@ impl CompiledPattern {
         };
         if case_sensitive {
             text.contains(needle)
+        } else if let Some(lower) = &self.literal_lower {
+            text.to_lowercase().contains(lower)
         } else {
+            // Defensive fallback for a manually constructed literal pattern.
             text.to_lowercase().contains(&needle.to_lowercase())
         }
     }
@@ -167,7 +176,9 @@ impl MatchWindow {
     }
 
     /// Append a raw chunk and return the current window as lossy UTF-8 text.
-    pub fn push(&mut self, bytes: &[u8]) -> String {
+    /// Returns a borrowed `Cow` when the bytes are valid UTF-8 (the common
+    /// case), avoiding a per-chunk allocation.
+    pub fn push(&mut self, bytes: &[u8]) -> Cow<'_, str> {
         if self.buf.len() >= MAX_LINE_BUFFER_BYTES {
             let drop = self.buf.len() + bytes.len() - MAX_LINE_BUFFER_BYTES;
             let drop = drop.min(self.buf.len());
@@ -178,7 +189,7 @@ impl MatchWindow {
             let drop = self.buf.len() - MAX_LINE_BUFFER_BYTES;
             self.buf.drain(..drop);
         }
-        String::from_utf8_lossy(&self.buf).into_owned()
+        String::from_utf8_lossy(&self.buf)
     }
 
     pub fn clear(&mut self) {
@@ -192,6 +203,8 @@ impl MatchWindow {
 /// `ESC` sequences. Control bytes (`\r`, `\n`, `\t`, `\x08`) are preserved so
 /// line buffering still works. Linear-time, bounded by the input length.
 pub fn strip_ansi(bytes: &[u8]) -> Vec<u8> {
+    #[cfg(test)]
+    STRIP_ANSI_CALLS.fetch_add(1, Ordering::Relaxed);
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
@@ -246,6 +259,39 @@ pub fn strip_ansi(bytes: &[u8]) -> Vec<u8> {
     }
     out
 }
+
+/// Strip ANSI lazily: when the input has no `ESC` byte, return a borrowed
+/// `Cow<str>` with zero allocation instead of copying into a fresh `Vec<u8>`.
+fn strip_ansi_cow(bytes: &[u8]) -> Cow<'_, str> {
+    if !bytes.contains(&0x1b) {
+        return String::from_utf8_lossy(bytes);
+    }
+    let cleaned = strip_ansi(bytes);
+    // Reuse the cleaned Vec's allocation when the stripped bytes are valid
+    // UTF-8; only fall back to lossy conversion on invalid sequences.
+    match String::from_utf8(cleaned) {
+        Ok(text) => Cow::Owned(text),
+        Err(err) => Cow::Owned(String::from_utf8_lossy(err.as_bytes()).into_owned()),
+    }
+}
+
+/// Truncate to `max` bytes without splitting a UTF-8 code point.
+fn truncate_str(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    let mut end = max;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+#[cfg(test)]
+static STRIP_ANSI_CALLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 
 #[derive(Debug, Clone)]
 struct CompiledTrigger {
@@ -363,12 +409,19 @@ impl AutomationEngine {
             bytes
         };
 
-        let mut candidates: Vec<String> = Vec::new();
-        if self.rules.iter().any(|r| r.line_buffered) {
-            candidates.extend(self.line_assembler.feed(capped));
+        let has_line_buffered = self.rules.iter().any(|r| r.line_buffered);
+        let has_unbuffered = self.rules.iter().any(|r| !r.line_buffered);
+        let mut candidates: Vec<Cow<'_, str>> = Vec::new();
+        if has_line_buffered {
+            candidates.extend(
+                self.line_assembler
+                    .feed(capped)
+                    .into_iter()
+                    .map(Cow::Owned),
+            );
         }
-        if self.rules.iter().any(|r| !r.line_buffered) {
-            candidates.push(String::from_utf8_lossy(capped).into_owned());
+        if has_unbuffered {
+            candidates.push(String::from_utf8_lossy(capped));
         }
 
         let mut sends = Vec::new();
@@ -377,11 +430,12 @@ impl AutomationEngine {
             if fired >= MAX_FIRES_PER_BURST {
                 break;
             }
-            let text = if text.len() > MAX_LINE_BUFFER_BYTES {
-                &text[..MAX_LINE_BUFFER_BYTES]
-            } else {
-                text.as_str()
-            };
+            let text = truncate_str(text.as_ref(), MAX_LINE_BUFFER_BYTES);
+            // ANSI stripping and UTF-8 conversion are computed at most once per
+            // candidate line and shared across all rules, instead of once per
+            // rule per candidate. `cleaned` is populated lazily only when a
+            // rule actually requests stripped text.
+            let mut cleaned: Option<Cow<'_, str>> = None;
             for rule in &mut self.rules {
                 if fired >= MAX_FIRES_PER_BURST {
                     break;
@@ -389,13 +443,15 @@ impl AutomationEngine {
                 if !rule_allows(rule, now) {
                     continue;
                 }
-                let haystack = if rule.strip_ansi {
-                    let cleaned = strip_ansi(text.as_bytes());
-                    String::from_utf8_lossy(&cleaned).into_owned()
+                let haystack: &str = if rule.strip_ansi {
+                    if cleaned.is_none() {
+                        cleaned = Some(strip_ansi_cow(text.as_bytes()));
+                    }
+                    cleaned.as_deref().unwrap_or(text)
                 } else {
-                    text.to_string()
+                    text
                 };
-                if !rule.pattern.matches(&haystack, rule.case_sensitive) {
+                if !rule.pattern.matches(haystack, rule.case_sensitive) {
                     continue;
                 }
                 mark_fired(rule, now);
@@ -601,5 +657,76 @@ mod tests {
     fn invalid_regex_is_ignored() {
         let engine = AutomationEngine::new(vec![spec("bad", "[unclosed", TriggerMatchMode::Regex, "x")]);
         assert!(engine.is_empty());
+    }
+
+    #[test]
+    fn compiled_literal_caches_lowercased_needle() {
+        let pattern = CompiledPattern::new("PaNiC:", TriggerMatchMode::Literal, false).unwrap();
+        assert_eq!(pattern.literal_lower.as_deref(), Some("panic:"));
+        assert!(pattern.matches("kernel \x1b[31mpanic: fatal", false));
+        assert!(pattern.matches("KERNEL PANIC: fatal", false));
+        assert!(!pattern.matches("no match", false));
+
+        let cs = CompiledPattern::new("PaNiC:", TriggerMatchMode::Literal, true).unwrap();
+        assert!(cs.literal_lower.is_none());
+        assert!(cs.matches("PaNiC:", true));
+        assert!(!cs.matches("panic:", true));
+    }
+
+    #[test]
+    fn strip_ansi_cow_borrows_plain_text_and_owns_escaped_text() {
+        let plain = strip_ansi_cow(b"plain utf8 \xe4\xb8\xad");
+        assert!(matches!(plain, Cow::Borrowed(_)));
+        assert_eq!(plain, "plain utf8 中");
+        let escaped = strip_ansi_cow(b"\x1b[31mERROR\x1b[0m \xff");
+        assert!(matches!(escaped, Cow::Owned(_)));
+        assert_eq!(escaped, "ERROR \u{fffd}");
+    }
+
+    #[test]
+    fn truncate_str_never_splits_utf8_char() {
+        assert_eq!(truncate_str("abc", 10), "abc");
+        assert_eq!(truncate_str("a中b", 2), "a");
+        assert_eq!(truncate_str("a中b", 4), "a中");
+    }
+
+    #[test]
+    fn on_output_strips_ansi_once_per_candidate_and_keeps_semantics() {
+        // Five rules sharing strip_ansi=true with identical input must trigger
+        // strip_ansi once per candidate line, not once per rule per line.
+        let specs: Vec<TriggerRuleSpec> = (0..5)
+            .map(|i| {
+                let mut s = spec(&format!("r{i}"), "panic:", TriggerMatchMode::Literal, "x");
+                s.strip_ansi = true;
+                s
+            })
+            .collect();
+        let mut engine = AutomationEngine::new(specs);
+        let before = STRIP_ANSI_CALLS.load(Ordering::Relaxed);
+        let out = engine.on_output(
+            b"\x1b[31mpanic:\x1b[0m one\r\n\x1b[31mpanic:\x1b[0m two\r\n",
+            Instant::now(),
+        );
+        let calls = STRIP_ANSI_CALLS.load(Ordering::Relaxed) - before;
+        assert_eq!(calls, 2, "one strip per candidate line, shared across rules");
+        assert_eq!(out, b"x".repeat(MAX_FIRES_PER_BURST));
+
+        // Mixed strip_ansi=false and strip_ansi=true rules keep independent
+        // haystack semantics (ANSI bytes stay visible to the raw rule).
+        let mut raw = spec("raw", "\x1b[31m", TriggerMatchMode::Literal, "r");
+        raw.strip_ansi = false;
+        let mut cleaned = spec("clean", "panic:", TriggerMatchMode::Literal, "c");
+        cleaned.strip_ansi = true;
+        let mut engine = AutomationEngine::new(vec![raw, cleaned]);
+        let out = engine.on_output(b"\x1b[31mpanic:\x1b[0m\r\n", Instant::now());
+        assert_eq!(out, b"rc");
+
+        // Plain text (no ESC) takes the borrowed fast path: zero strip calls.
+        let mut plain = spec("plain", "ok", TriggerMatchMode::Literal, "x");
+        plain.strip_ansi = true;
+        let mut engine = AutomationEngine::new(vec![plain]);
+        let before = STRIP_ANSI_CALLS.load(Ordering::Relaxed);
+        assert_eq!(engine.on_output(b"ok\r\n", Instant::now()), b"x");
+        assert_eq!(STRIP_ANSI_CALLS.load(Ordering::Relaxed), before);
     }
 }
