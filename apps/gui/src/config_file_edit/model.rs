@@ -283,7 +283,7 @@ pub fn describe_connection(
                 Some("powershell") => "powershell.exe".to_string(),
                 Some("cmd") => "cmd.exe".to_string(),
                 Some("git-bash") => "bash.exe".to_string(),
-                Some("pwsh") => "pwsh".to_string(),
+                Some("pwsh") => if cfg!(windows) { "pwsh.exe" } else { "pwsh" }.to_string(),
                 Some(other) => other.to_string(),
             }
         }

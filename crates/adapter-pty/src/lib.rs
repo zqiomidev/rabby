@@ -170,7 +170,7 @@ pub fn resolve_preset(preset: ShellPreset) -> Result<(String, Vec<String>), Adap
                 ("powershell".into(), vec!["-NoLogo".into()])
             }
         }
-        ShellPreset::Pwsh => ("pwsh".into(), vec!["-NoLogo".into()]),
+        ShellPreset::Pwsh => (pwsh_program(), vec!["-NoLogo".into()]),
         ShellPreset::Bash => {
             #[cfg(windows)]
             {
@@ -196,6 +196,37 @@ pub fn resolve_preset(preset: ShellPreset) -> Result<(String, Vec<String>), Adap
         ShellPreset::Cmd => ("cmd.exe".into(), vec![]),
     };
     Ok((program, args))
+}
+
+/// PowerShell 7 executable: prefer the canonical installation path on
+/// Windows (so a non-PATH install still launches `pwsh.exe`), otherwise the
+/// command name resolved through PATH. PowerShell 5.1 (`powershell.exe`) and
+/// PowerShell 7 (`pwsh.exe`) stay distinct programs.
+fn pwsh_program() -> String {
+    #[cfg(windows)]
+    {
+        for root in [
+            std_env::var("ProgramFiles").ok(),
+            std_env::var("ProgramFiles(x86)").ok(),
+            Some(r"C:\Program Files".to_string()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let candidate = PathBuf::from(root)
+                .join("PowerShell")
+                .join("7")
+                .join("pwsh.exe");
+            if candidate.is_file() {
+                return candidate.to_string_lossy().into_owned();
+            }
+        }
+        "pwsh.exe".into()
+    }
+    #[cfg(not(windows))]
+    {
+        "pwsh".into()
+    }
 }
 
 #[cfg(windows)]
@@ -495,10 +526,23 @@ mod tests {
         assert!(resolve_shell(None).is_ok());
         let (program, args) = resolve_shell(Some(&ShellConfig {
             preset: Some(ShellPreset::Pwsh),
+            ..Default::default()
+        }))
+        .unwrap();
+        #[cfg(windows)]
+        assert!(program.to_ascii_lowercase().ends_with("pwsh.exe"), "{program}");
+        #[cfg(not(windows))]
+        assert_eq!(program, "pwsh");
+        assert_eq!(args, vec!["-NoLogo".to_string()]);
+        let (program, args) = resolve_shell(Some(&ShellConfig {
+            preset: Some(ShellPreset::Pwsh),
             program: None,
             args: vec!["-NoProfile".into()],
         }))
         .unwrap();
+        #[cfg(windows)]
+        assert!(program.to_ascii_lowercase().ends_with("pwsh.exe"), "{program}");
+        #[cfg(not(windows))]
         assert_eq!(program, "pwsh");
         assert!(args.contains(&"-NoLogo".to_string()));
         assert!(args.contains(&"-NoProfile".to_string()));
