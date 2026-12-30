@@ -250,3 +250,43 @@ fn schema_includes_theme_icons_and_metrics() {
     let required = schema["required"].as_array().expect("required");
     assert!(!required.iter().any(|x| x == "icons" || x == "metrics"));
 }
+
+#[test]
+fn workspace_config_accepts_gui_persisted_bottom_bar_visible_sessions() {
+    let workspace: crate::WorkspaceConfig = serde_json::from_value(serde_json::json!({
+        "restore_layout": true,
+        "restore_sessions": true,
+        "bottom_bar_height": 152,
+        "bottom_bar_hidden": false,
+        "default_profile": "gui-local",
+        "open_profiles": ["gui-local", "gui-second"],
+        "bottom_bar_visible_sessions": ["s-abc-1", "s-abc-2"]
+    }))
+    .unwrap();
+    assert_eq!(
+        workspace.bottom_bar_visible_sessions,
+        vec!["s-abc-1".to_string(), "s-abc-2".to_string()]
+    );
+
+    // The field is part of the global Profile schema and optional on load.
+    let profile: Profile = serde_json::from_value(serde_json::json!({
+        "schema_version": 1,
+        "id": "global",
+        "kind": "global",
+        "workspace": {
+            "default_profile": "gui-local",
+            "bottom_bar_visible_sessions": ["s-abc-1"]
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        profile
+            .workspace
+            .as_ref()
+            .unwrap()
+            .bottom_bar_visible_sessions,
+        vec!["s-abc-1".to_string()]
+    );
+    let minimal: crate::WorkspaceConfig = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert!(minimal.bottom_bar_visible_sessions.is_empty());
+}

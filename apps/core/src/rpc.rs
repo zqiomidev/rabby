@@ -2076,12 +2076,16 @@ impl CoreState {
         profile: Option<&rabby_profile::Profile>,
         force_enabled: bool,
     ) -> rabby_logging::ResolvedSessionLog {
-        let global_logging = self
-            .store
-            .resolve("global")
-            .ok()
-            .and_then(|resolved| resolved.profile.logging)
-            .unwrap_or_default();
+        let global_logging = match self.store.resolve("global") {
+            Ok(resolved) => resolved.profile.logging.unwrap_or_default(),
+            Err(err) => {
+                // Never silently fall back to default log paths when the
+                // global Profile cannot be resolved (a schema/parse regression
+                // would otherwise redirect session logs without any trace).
+                warn!(error = %err, "failed to resolve global logging config; using defaults");
+                Default::default()
+            }
+        };
         let terminal_override = profile.and_then(|p| p.runtime.as_ref().and_then(|r| r.logging.as_ref()));
         let profile_id = profile.map(|p| p.id.as_str()).unwrap_or("");
         let profile_group = profile.and_then(|p| self.effective_profile_binding_group(p));

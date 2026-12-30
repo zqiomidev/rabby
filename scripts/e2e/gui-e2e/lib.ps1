@@ -780,6 +780,9 @@ function Disable-Ime {
 function Start-GuiWindow {
   $e = $script:E2E
   Write-Host "[gui-e2e][$($e.Module)] starting GUI"
+  # A fresh GUI process starts on the default General settings page; clear any
+  # active-page tracker left from a previous GUI process or E2E module.
+  $script:E2ESettingsActivePage = $null
   $e.Hwnd = [IntPtr]::Zero
   $e.Width = 0
   $e.Height = 0
@@ -1043,6 +1046,22 @@ function Wait-E2EUiaAbsent {
   return $false
 }
 
+function Wait-TerminalMounted {
+  param([string]$SessionId, [int]$TimeoutMs = 8000)
+  # The custom TerminalElement exposes its AccessKit node as a Document with
+  # a localized name (empty AutomationId). Wait until that surface is painted
+  # so the following click targets the terminal container instead of the
+  # startup placeholder (which would leave keyboard input unfocused).
+  $doc = Wait-Until {
+    foreach ($el in @(Get-E2EUiaElements ([System.Windows.Automation.ControlType]::Document))) {
+      $r = Get-E2EUiaRect $el
+      if ($null -ne $r -and $r.W -ge 200 -and $r.H -ge 200) { return $el }
+    }
+    $null
+  } $TimeoutMs "terminal surface mounted for $SessionId"
+  return $doc
+}
+
 function Find-E2EUiaPrefix {
   param([string]$Prefix, [int]$TimeoutMs = 300)
   $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
@@ -1080,11 +1099,13 @@ function Get-E2EUiaRect {
 }
 
 function Wheel-ScrollContent {
-  param([int]$Notches = 3)
+  param([int]$Notches = 3, [int]$X = -1, [int]$Y = -1)
   $e = $script:E2E
+  if ($X -lt 0) { $X = [int]($e.Width / 2) }
+  if ($Y -lt 0) { $Y = [int]($e.Height / 2) }
   Ensure-Foreground
   [RabbyGuiE2E]::EnsureForegroundFor($e.Hwnd)
-  [RabbyGuiE2E]::SetCursorPos($e.Left + [int]($e.Width / 2), $e.Top + [int]($e.Height / 2)) | Out-Null
+  [RabbyGuiE2E]::SetCursorPos($e.Left + $X, $e.Top + $Y) | Out-Null
   Start-Sleep -Milliseconds 90
   $count = [Math]::Abs($Notches)
   $delta = if ($Notches -gt 0) { -240 } else { 240 }
@@ -1111,8 +1132,12 @@ function Get-E2EUiaPoint {
       return @{ X = [int]($r.X + $r.W / 2); Y = [int]$cy }
     }
     if ($attempt -eq 10) { break }
-    # Scroll the centered page content toward the offscreen element.
-    if ($cy -gt ($e.Height - 34)) { Wheel-ScrollContent 2 } else { Wheel-ScrollContent -2 }
+    # Scroll from the lower-center of the window: pinned PageShell pages keep
+    # their preview/tabs above the scrollable body (window center may sit in
+    # the pinned region, where wheel events never reach the scroll container).
+    $probeX = [int]($e.Width / 2)
+    $probeY = [int]($e.Height * 0.70)
+    if ($cy -gt ($e.Height - 34)) { Wheel-ScrollContent 2 -X $probeX -Y $probeY } else { Wheel-ScrollContent -2 -X $probeX -Y $probeY }
   }
   $el = Find-E2EUiaId -Id $Id -TimeoutMs 300
   $r = Get-E2EUiaRect $el
@@ -1225,13 +1250,13 @@ function Set-E2EEditAt {
 }
 
 function Select-E2EUiaDropdown {
-  param([string]$TriggerId, [int]$RowIndex, [int]$TimeoutMs = 5000)
-  $rowId = "settings-dropdown-$RowIndex"
+  param([string]$TriggerId, [int]$RowIndex, [int]$TimeoutMs = 5000, [string]$RowIdPrefix = "")
+  $rowId = if ($RowIdPrefix) { "$RowIdPrefix-$RowIndex" } else { "settings-dropdown-$RowIndex" }
   $row = $null
   for ($attempt = 1; $attempt -le 3; $attempt++) {
     Click-E2EUiaId $TriggerId $TimeoutMs | Out-Null
     $row = Wait-E2EUiaId -Id $rowId -TimeoutMs 1200
-    if ($null -eq $row) {
+    if ($null -eq $row -and -not $RowIdPrefix) {
       # Connections page dropdown rows use the shared ui-dropdown-row-N id.
       $rowId = "ui-dropdown-row-$RowIndex"
       $row = Wait-E2EUiaId -Id $rowId -TimeoutMs 1200
@@ -1329,7 +1354,16 @@ function Open-ProfilePicker {
 function Open-Settings {
   $e = $script:E2E
   for ($attempt = 1; $attempt -le 4; $attempt++) {
-    if ($null -ne (Find-E2EUiaId -Id "settings-nav-general" -TimeoutMs 150)) { return }
+    if ($null -ne (Find-E2EUiaId -Id "settings-nav-general" -TimeoutMs 150)) {
+      # Settings opened (possibly on a previous attempt whose 300ms probe
+      # timed out). A fresh open shows the default General page, so keep the
+      # active-page tracker in sync or Open-SettingsPage "general" would
+      # compare identical region hashes and fail.
+      if ($null -eq $script:E2ESettingsActivePage -or $script:E2ESettingsActivePage -eq "") {
+        $script:E2ESettingsActivePage = "general"
+      }
+      return
+    }
     $gear = Find-E2EUiaId -Id "open-global" -TimeoutMs 400
     if ($null -ne $gear) {
       $pt = Get-E2EUiaPoint -Id "open-global" -TimeoutMs 500

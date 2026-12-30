@@ -10,76 +10,9 @@ Add-Type -AssemblyName UIAutomationTypes
 $script:RealSshKeyMarker = "rabby-e2e-real-gpu"
 $script:RealTelnetPassword = "pttest-e2e-pass-7731"
 
-function Get-E2EClientOrigin {
-  $e = $script:E2E
-  $origin = New-Object RabbyGuiE2E+POINT
-  $origin.X = 0
-  $origin.Y = 0
-  [RabbyGuiE2E]::ClientToScreen($e.Hwnd, [ref]$origin) | Out-Null
-  return $origin
-}
-
-function Find-E2EUiaId {
-  param([string]$Id, [int]$TimeoutMs = 5000)
-  $e = $script:E2E
-  $cond = New-Object System.Windows.Automation.PropertyCondition(
-    [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
-  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
-  while ([DateTime]::UtcNow -lt $deadline) {
-    try {
-      $root = [System.Windows.Automation.AutomationElement]::FromHandle($e.Hwnd)
-      if ($null -ne $root) {
-        $el = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
-        if ($null -ne $el) { return $el }
-      }
-    } catch { }
-    Start-Sleep -Milliseconds 100
-  }
-  return $null
-}
-
-function Wait-E2EUiaId {
-  param([string]$Id, [int]$TimeoutMs = 5000)
-  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
-  while ([DateTime]::UtcNow -lt $deadline) {
-    $found = Find-E2EUiaId -Id $Id -TimeoutMs 120
-    if ($null -ne $found) { return $found }
-    Start-Sleep -Milliseconds 100
-  }
-  return $null
-}
-
-function Wait-E2EUiaAbsent {
-  param([string]$Id, [int]$TimeoutMs = 8000)
-  $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
-  while ([DateTime]::UtcNow -lt $deadline) {
-    if ($null -eq (Find-E2EUiaId -Id $Id -TimeoutMs 100)) { return $true }
-    Start-Sleep -Milliseconds 100
-  }
-  return $false
-}
-
-function Get-E2EUiaPoint {
-  param([string]$Id, [int]$TimeoutMs = 5000)
-  $el = Wait-E2EUiaId -Id $Id -TimeoutMs $TimeoutMs
-  if ($null -eq $el) { Fail "UIA element not found: $Id" }
-  $rect = $el.Current.BoundingRectangle
-  if ([double]::IsInfinity($rect.X) -or $rect.Width -le 0 -or $rect.Height -le 0) {
-    Fail "UIA element has invalid bounds: $Id ($($rect.X),$($rect.Y) $($rect.Width)x$($rect.Height))"
-  }
-  $origin = Get-E2EClientOrigin
-  return @{
-    X = [int]($rect.X - $origin.X + $rect.Width / 2)
-    Y = [int]($rect.Y - $origin.Y + $rect.Height / 2)
-  }
-}
-
-function Click-E2EUiaId {
-  param([string]$Id, [int]$TimeoutMs = 5000)
-  $pt = Get-E2EUiaPoint -Id $Id -TimeoutMs $TimeoutMs
-  Click-Rel $pt.X $pt.Y
-  Start-Sleep -Milliseconds 200
-}
+# Shared UIA helpers (Find/Wait/GetPoint/Click/SetInput/SelectDropdown) live in
+# gui-e2e/lib.ps1 and must not be redefined here: module files are dot-sourced
+# into the same scope, so local copies override the shared scrolling helpers.
 
 function Move-Rel {
   param([int]$X, [int]$Y)
@@ -100,26 +33,6 @@ function Click-E2EUiaRowAction {
   Move-Rel $rp.X $rp.Y
   Start-Sleep -Milliseconds 180
   Click-E2EUiaId $ActionId $TimeoutMs
-}
-
-function Set-E2EUiaInput {
-  param([string]$Id, [string]$Value, [int]$TimeoutMs = 5000)
-  $pt = Get-E2EUiaPoint -Id $Id -TimeoutMs $TimeoutMs
-  Click-Rel $pt.X $pt.Y
-  Start-Sleep -Milliseconds 140
-  Combo @($VK.Ctrl) ([byte][char]'A')
-  Start-Sleep -Milliseconds 80
-  if ([string]::IsNullOrEmpty($Value)) { Key $VK.Backspace } else { Type-Ascii $Value }
-  Start-Sleep -Milliseconds 140
-}
-
-function Select-E2EUiaDropdown {
-  param([string]$TriggerId, [int]$RowIndex, [int]$TimeoutMs = 5000)
-  Click-E2EUiaId $TriggerId $TimeoutMs
-  $rowId = "ui-dropdown-row-$RowIndex"
-  Wait-E2EUiaId -Id $rowId -TimeoutMs $TimeoutMs | Out-Null
-  Click-E2EUiaId $rowId $TimeoutMs
-  Start-Sleep -Milliseconds 150
 }
 
 function Get-E2EUiaDump {
@@ -392,9 +305,9 @@ function Invoke-GuiE2EConnections {
     Check ($null -ne (Wait-E2EUiaId -Id "connection-tab-colors" -TimeoutMs 3000)) "SSH modal renders the Colors tab"
     Check ($null -ne (Wait-E2EUiaId -Id "connection-tab-login-scripts" -TimeoutMs 3000)) "SSH modal renders the Login scripts tab"
     Check ($null -ne (Wait-E2EUiaId -Id "connection-tab-input" -TimeoutMs 3000)) "SSH modal renders the Input tab"
-    Select-E2EUiaDropdown "ui-select-ConnectionMode" 3 4000
+    Select-E2EUiaDropdown "ui-select-ConnectionMode" 3 4000 -RowIdPrefix "ui-dropdown-row"
     Check ($null -ne (Wait-E2EUiaId -Id "cu-input:modal.socks_host" -TimeoutMs 3000)) "SSH SOCKS proxy mode renders proxy host input"
-    Select-E2EUiaDropdown "ui-select-ConnectionMode" 0 4000
+    Select-E2EUiaDropdown "ui-select-ConnectionMode" 0 4000 -RowIdPrefix "ui-dropdown-row"
     Wait-E2EUiaId -Id "cu-input:modal.host" -TimeoutMs 3000 | Out-Null
     Click-E2EUiaId "ui-auth-key" 4000
     Wait-E2EUiaId -Id "ui-ssh-add-key" -TimeoutMs 3000 | Out-Null

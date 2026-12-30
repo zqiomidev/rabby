@@ -633,7 +633,7 @@ async fn stdio_e2e_terminal_flow() -> Result<()> {
     assert!(!status["version"].as_str().unwrap_or_default().is_empty());
     assert!(status["uptime_seconds"].is_number());
     assert!(status["session_count"].is_number());
-    assert_eq!(status["protocol_version"], 1);
+    assert_eq!(status["protocol_version"], json!(rabby_protocol::PROTOCOL_VERSION));
     let capabilities = status["capabilities"].as_array().unwrap();
     for capability in ["session.input", "command.run", "terminal.snapshot"] {
         assert!(
@@ -1279,7 +1279,7 @@ async fn stdio_raw_jsonrpc_initialize_list_and_call() -> Result<()> {
         .ok_or_else(|| anyhow!("missing text content: {called}"))?;
     let payload: Value = serde_json::from_str(text).context("terminal_status text is not JSON")?;
     assert!(payload["version"].is_string());
-    assert_eq!(payload["protocol_version"], 1);
+    assert_eq!(payload["protocol_version"], json!(rabby_protocol::PROTOCOL_VERSION));
 
     // tools/call error path: unknown session -> structured isError result.
     raw_send(
