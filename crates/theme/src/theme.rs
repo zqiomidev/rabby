@@ -847,6 +847,21 @@ mod tests {
                 let ratio = secondary.contrast_ratio(theme.token(bg));
                 assert!(ratio >= 4.5, "{id}: text.secondary vs {} = {ratio:.2}", bg.as_str());
             }
+            // Active tab surface must be distinct from the canvas and keep
+            // primary text/indicator contrast across every built-in theme.
+            let active_bg = theme.token(TokenKey::BgActive);
+            let canvas = theme.token(TokenKey::BgCanvas);
+            assert_ne!(active_bg, canvas, "{id}: bg.active equals bg.canvas");
+            let active_text = theme.token(TokenKey::TextPrimary).contrast_ratio(active_bg);
+            assert!(
+                active_text >= 4.5,
+                "{id}: active tab text/background contrast = {active_text:.2}"
+            );
+            let indicator = theme.token(TokenKey::AccentPrimary).contrast_ratio(active_bg);
+            assert!(
+                indicator >= 3.0,
+                "{id}: active tab indicator contrast = {indicator:.2}"
+            );
             // Non-text UI focus indicator needs >= 3:1 against adjacent surfaces.
             let ring = theme.token(TokenKey::FocusRing);
             for bg in [TokenKey::BgCanvas, TokenKey::BgSurface, TokenKey::BgTerminal] {

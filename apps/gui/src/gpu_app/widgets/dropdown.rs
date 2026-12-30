@@ -73,6 +73,7 @@ where
         .border_color(if open { p.accent } else { p.border_default })
         .cursor_pointer()
         .text_size(p.text_metric(MetricsKey::TextBody))
+        .line_height(p.text_metric(MetricsKey::LineHeightBody))
         .text_color(if disabled || muted {
             p.text_muted
         } else {
@@ -100,6 +101,7 @@ where
                 .min_w(gpui::rems(0.0 / 13.0))
                 .truncate()
                 .text_size(p.text_metric(MetricsKey::TextBody))
+                .line_height(p.text_metric(MetricsKey::LineHeightBody))
                 .text_color(if disabled || muted {
                     p.text_muted
                 } else {
@@ -498,6 +500,7 @@ pub(in crate::gpu_app) fn menu_row(p: &Palette, row: MenuRow, cx: &mut Context<G
         .px(p.metric_rem(MetricsKey::DropdownRowPaddingX))
         .py(p.metric_rem(MetricsKey::DropdownRowPaddingY))
         .text_size(p.text_metric(MetricsKey::TextBody))
+        .line_height(p.text_metric(MetricsKey::LineHeightBody))
         .text_color(if muted { p.text_muted } else { p.text_primary })
         .bg(if selected { p.bg_active } else { p.bg_elevated })
         .border(border_w(p))
@@ -529,6 +532,7 @@ pub(in crate::gpu_app) fn menu_row(p: &Palette, row: MenuRow, cx: &mut Context<G
             .min_w(rp(0.0))
             .truncate()
             .text_size(p.text_metric(MetricsKey::TextBody))
+            .line_height(p.text_metric(MetricsKey::LineHeightBody))
             .text_color(if muted { p.text_muted } else { p.text_primary })
             .child(SharedString::from(label)),
     );
@@ -605,6 +609,26 @@ mod tests {
         assert!(panel.contains("let rows = div()\n        .flex()\n        .flex_col()\n        .flex_shrink_0()\n        .w_full()\n        .children(rows);"));
         assert!(panel.contains(".overflow_y_scroll()"));
         assert!(panel.contains(".child(rows)"));
+    }
+
+    #[test]
+    fn select_trigger_and_menu_rows_define_body_line_height() {
+        // BaseButton sets a neutral 1.0 line height; every text-bearing
+        // trigger/row must refine it to line_height.body (20px) so descenders
+        // (g/y/p/q, e.g. "English") are not clipped by the control box.
+        let source = include_str!("dropdown.rs");
+        let prod = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let trigger = prod
+            .split("let trigger = BaseButton::new(id.clone())")
+            .nth(1)
+            .and_then(|rest| rest.split("let mut wrapper").next())
+            .expect("anchored_select trigger");
+        assert!(trigger.contains(".line_height(p.text_metric(MetricsKey::LineHeightBody))"));
+        let menu_row = prod
+            .split("pub(in crate::gpu_app) fn menu_row(")
+            .nth(1)
+            .expect("menu_row body");
+        assert!(menu_row.contains(".line_height(p.text_metric(MetricsKey::LineHeightBody))"));
     }
 
     #[test]

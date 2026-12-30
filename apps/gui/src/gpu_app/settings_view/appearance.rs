@@ -38,9 +38,9 @@ impl GuiApp {
                 p,
                 "settings-theme-import",
                 t("settings.appearance.theme_import.button"),
-                Some("upload"),
+                Some(crate::gpu_app::icons::IMPORT_ICON),
                 cx,
-                |this, _window, cx| this.choose_theme_import_file(cx),
+                |this, window, cx| this.choose_theme_import_file(window, cx),
             ));
         }
         if active_tab == AppearanceTab::Terminal {

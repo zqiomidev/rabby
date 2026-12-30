@@ -300,6 +300,7 @@ fn regular_settings_controls_are_wired_and_inert_ones_removed() {
                 "\"theme-import-rename\"",
                 "\"theme-import-cancel\"",
                 "choose_theme_import_file",
+                "crate::file_dialog::pick_theme_file",
                 "ThemeImportFormat::from_path",
                 "MissingExtension",
                 "read_theme_import",
@@ -930,4 +931,70 @@ fn appearance_terminal_preview_is_pinned_and_reuses_terminal_font_resolution() {
     for placeholder in ["%{family}", "%{size}", "%{weight}", "%{bold}", "%{line_height}"] {
         assert!(zh.contains(placeholder) && en.contains(placeholder), "missing {placeholder}");
     }
+}
+
+#[test]
+fn folder_open_choose_and_import_controls_use_shared_component_and_icons() {
+    let widgets = source("gpu_app/widgets");
+    let path_field = source("gpu_app/widgets/path_field.rs");
+    let logging_panel = source("gpu_app/config_panels/logging.rs");
+    let sync_view = source("gpu_app/settings_view/sync.rs");
+    let appearance = source("gpu_app/settings_view/appearance.rs");
+    let editor_kinds = source("gpu_app/connections/editor_kinds.rs");
+    let file_dialog = source("file_dialog.rs");
+    let theme_import = source("gpu_app/settings/theme_import.rs");
+
+    // Shared path control exposes semantic actions: open folder -> folder-open,
+    // choose folder -> folder; page-specific icons/wrappers are not defined.
+    assert!(path_field.contains("pub(in crate::gpu_app) enum OpenFolderAction"));
+    assert!(path_field.contains("Self::Open => FOLDER_OPEN_ICON"));
+    assert!(path_field.contains("Self::Choose => FOLDER_CHOOSE_ICON"));
+    assert!(widgets.contains("pub(super) use path_field::*;"));
+    assert!(widgets.contains("FOLDER_OPEN_ICON"));
+    assert!(widgets.contains("FOLDER_CHOOSE_ICON"));
+    assert!(widgets.contains("IMPORT_ICON"));
+
+    // Logging directory: read-only path + choose button (existing id) + open
+    // button (new id), both through the shared control, wired to real Core
+    // config/default path resolution.
+    assert!(logging_panel.contains("OpenFolderField::new("));
+    assert!(logging_panel.contains("\"log-sess-dir-choose\""));
+    assert!(logging_panel.contains("\"log-sess-dir-open\""));
+    assert!(logging_panel.contains("OpenFolderAction::Choose"));
+    assert!(logging_panel.contains("OpenFolderAction::Open"));
+    assert!(logging_panel.contains("open_logging_dir"));
+    assert!(logging_panel.contains("choose_logging_dir"));
+    assert!(logging_panel.contains("logging_dir_target"));
+    assert!(logging_panel.contains("settings.logging.dir_open"));
+
+    // Sync folder chooses via shared control; conflict "open profiles folder"
+    // reuses OpenFolderField instead of a one-off button with a raw icon.
+    assert!(sync_view.contains(".action(OpenFolderAction::Choose)"));
+    assert!(sync_view.contains("OpenFolderField::new("));
+    assert!(sync_view.contains("\"settings-sync-open-profiles\""));
+    assert!(!sync_view.contains("Some(\"folder\"),"));
+    assert!(!sync_view.contains("secondary_button(\n                    p,\n                    \"settings-sync-open-profiles\""));
+
+    // Open-folder entries (About log/config folders, config file page,
+    // plugins, empty state) rely on OpenFolderField's default Open action.
+    for source_name in [
+        "gpu_app/about.rs",
+        "gpu_app/settings_view/config.rs",
+        "gpu_app/settings_view/plugins.rs",
+        "gpu_app/main_panel.rs",
+    ] {
+        assert!(source(source_name).contains("OpenFolderField::new("), "{source_name}");
+    }
+
+    // Import action (theme import) uses the shared upload icon; theme picker
+    // uses the precise native filter helper derived from supported extensions.
+    assert!(appearance.contains("icons::IMPORT_ICON"));
+    assert!(theme_import.contains("crate::file_dialog::pick_theme_file"));
+    assert!(file_dialog.contains("THEME_IMPORT_EXTENSIONS"));
+    assert!(file_dialog.contains("theme_file_dialog_filter"));
+    let file_dialog_prod = file_dialog.split("#[cfg(test)]").next().unwrap_or(file_dialog);
+    assert!(!file_dialog_prod.contains("*.pdf"));
+    assert!(!file_dialog_prod.contains("*.*"));
+    // Connection editor cwd browse uses the shared choose-folder icon.
+    assert!(editor_kinds.contains("FOLDER_CHOOSE_ICON"));
 }

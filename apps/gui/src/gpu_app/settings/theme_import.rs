@@ -6,7 +6,9 @@ use super::*;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use gpui::{Context, PathPromptOptions, SharedString};
+#[cfg(not(windows))]
+use gpui::{PathPromptOptions, SharedString};
+use gpui::{Context, Window};
 
 use crate::ipc_client::ConnectionStatus;
 use crate::settings_config::{PreparedTheme, ThemeImportError};
@@ -177,31 +179,77 @@ fn profile_kind_and_name(content: &str) -> (Option<String>, Option<String>) {
 impl GuiApp {
     /// Open the native single-file picker and start importing the chosen
     /// theme file. Cancelling the dialog returns silently.
-    pub(in crate::gpu_app) fn choose_theme_import_file(&mut self, cx: &mut Context<Self>) {
-        // gpui-pre 0.3.12 `PathPromptOptions` only exposes files/directories/
-        // multiple/prompt (no extension filter), so the prompt text names the
-        // accepted extensions and the selection is validated before reading.
-        let options = PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(SharedString::from(
-                t("settings.appearance.theme_import.prompt"),
-            )),
-        };
-        let receiver = cx.prompt_for_paths(options);
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = receiver.await else {
-                return;
+    pub(in crate::gpu_app) fn choose_theme_import_file(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let title = t("settings.appearance.theme_import.prompt");
+        // Windows: call the native dialog directly with a precise
+        // `.yaml / .yml / .json` filter (gpui-pre 0.3.12's shared prompt has no
+        // extension filter API and falls back to a generic file-type list).
+        #[cfg(windows)]
+        {
+            let parent = crate::tray::native_window_id(window);
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let thread_title = title.clone();
+            if std::thread::Builder::new()
+                .name("rabby-theme-file-dialog".into())
+                .spawn(move || {
+                    let result = crate::file_dialog::pick_theme_file(parent, &thread_title);
+                    let _ = tx.send(result);
+                })
+                .is_ok()
+            {
+                cx.spawn(async move |this, cx| {
+                    let Ok(result) = rx.await else {
+                        return;
+                    };
+                    match result {
+                        Ok(Some(path)) => {
+                            let _ = this.update(cx, |this, cx| {
+                                this.start_theme_import_from_path(path, cx);
+                            });
+                        }
+                        Ok(None) => {}
+                        Err(err) => {
+                            let _ = this.update(cx, |this, cx| {
+                                this.notice_error(
+                                    theme_import_error_message(&ThemeImportError::Io(err)),
+                                    cx,
+                                );
+                            });
+                        }
+                    }
+                })
+                .detach();
+            }
+        }
+        // Non-Windows: the shared picker is used and the selected extension is
+        // validated before reading. The prompt text names the accepted formats.
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            let options = PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some(SharedString::from(title)),
             };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.start_theme_import_from_path(path, cx);
-            });
-        })
-        .detach();
+            let receiver = cx.prompt_for_paths(options);
+            cx.spawn(async move |this, cx| {
+                let Ok(Ok(Some(paths))) = receiver.await else {
+                    return;
+                };
+                let Some(path) = paths.into_iter().next() else {
+                    return;
+                };
+                let _ = this.update(cx, |this, cx| {
+                    this.start_theme_import_from_path(path, cx);
+                });
+            })
+            .detach();
+        }
     }
 
     pub(in crate::gpu_app) fn start_theme_import_from_path(
@@ -210,7 +258,7 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_warning(t("settings.core_offline"), cx);
+            self.notice_warning(t("settings.daemon_offline"), cx);
             return;
         }
         // Selection-boundary extension check (before any file read): the native
@@ -276,7 +324,7 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            let message = t("settings.core_offline");
+            let message = t("settings.daemon_offline");
             if let Some(dialog) = self.settings_ui.theme_import.as_mut() {
                 dialog.busy = false;
                 dialog.error = Some(message);

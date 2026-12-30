@@ -8,6 +8,7 @@ pub mod config_file_edit;
 pub mod core_launch;
 pub mod exit_flow;
 pub mod external_open;
+pub mod file_dialog;
 pub mod frame_pipeline;
 pub mod highlight_defaults;
 pub mod i18n;

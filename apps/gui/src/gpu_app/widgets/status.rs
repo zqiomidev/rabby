@@ -102,6 +102,7 @@ pub(in crate::gpu_app) fn status_segment(
     children.push(
         div()
             .text_size(p.text_metric(MetricsKey::TextDesc))
+            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
             .text_color(color)
             .child(SharedString::from(label))
             .into_any_element(),
@@ -126,6 +127,8 @@ pub(in crate::gpu_app) fn status_segment(
                 .border_color(p.border_subtle)
                 .cursor_pointer()
                 .font_family(mono_font())
+                .text_size(p.text_metric(MetricsKey::TextDesc))
+                .line_height(p.text_metric(MetricsKey::LineHeightDesc))
                 .hover(move |s| s.bg(p.bg_hover))
                 .focus_visible(move |style| style.shadow(vec![focus_ring_shadow(p)]))
                 .on_click(move |_event, window, cx| {
@@ -158,6 +161,8 @@ pub(in crate::gpu_app) fn status_segment(
                 .border_l(p.metric_rem(MetricsKey::BorderWidth))
                 .border_color(p.border_subtle)
                 .font_family(mono_font())
+                .text_size(p.text_metric(MetricsKey::TextDesc))
+                .line_height(p.text_metric(MetricsKey::LineHeightDesc))
                 .children(children);
             if let Some(background) = background {
                 el = el.bg(background);

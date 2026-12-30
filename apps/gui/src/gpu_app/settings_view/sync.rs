@@ -73,6 +73,7 @@ impl GuiApp {
                     t("settings.config_sync.folder_placeholder"),
                     t("settings.config_sync.folder_choose"),
                 )
+                .action(OpenFolderAction::Choose)
                 .invalid(folder_invalid)
                 .render(p, cx, |this, cx| this.choose_sync_folder(cx));
                 let mut row = FormRow::new(t("settings.config_sync.folder"))
@@ -389,17 +390,19 @@ impl GuiApp {
                 row = row.align_start();
                 conflict_rows.push(row.render(p));
             }
+            let profiles_dir = rabby_paths::profiles_dir().to_string_lossy().to_string();
             let resolve_row = FormRow::new(t("settings.config_sync.conflict_resolve"))
                 .description(t("settings.config_sync.conflict_resolve_desc"))
                 .width(p.metric(MetricsKey::ControlWidth))
-                .control(secondary_button(
-                    p,
-                    "settings-sync-open-profiles",
-                    t("settings.config_sync.open_profiles_folder"),
-                    Some("folder"),
-                    cx,
-                    |this, _window, cx| this.open_profiles_folder(cx),
-                ))
+                .control(
+                    OpenFolderField::new(
+                        "settings-sync-open-profiles",
+                        profiles_dir,
+                        "",
+                        t("settings.config_sync.open_profiles_folder"),
+                    )
+                    .render(p, cx, |this, cx| this.open_profiles_folder(cx)),
+                )
                 .render(p);
             conflict_rows.push(resolve_row);
             children.push(section_card(
