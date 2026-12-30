@@ -13,6 +13,11 @@
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+PROTOCOL_VERSION="$(sed -n 's/^pub const PROTOCOL_VERSION: u32 = \([0-9][0-9]*\);.*/\1/p' "$ROOT/crates/protocol/src/lib.rs" | head -n 1)"
+if [ -z "$PROTOCOL_VERSION" ]; then
+  echo "could not read PROTOCOL_VERSION from crates/protocol/src/lib.rs" >&2
+  exit 2
+fi
 if [ -z "${BIN_DIR:-}" ]; then
   BIN_DIR="$ROOT/target/debug"
   if [ -f "$ROOT/.cargo/config.toml" ]; then
@@ -185,10 +190,10 @@ if [ "$READY" != "1" ]; then
   fail "SDK quickstart could not connect to isolated Core"
 fi
 expect_out "connected: core=" "handshake reports Core version"
-expect_out "protocol=1" "handshake reports protocol version 1"
+expect_out "protocol=$PROTOCOL_VERSION" "handshake reports protocol version $PROTOCOL_VERSION"
 expect_out "source=sdk" "audit source is fixed to sdk"
 expect_out "negotiated=true" "capability-gated negotiate was used"
-expect_out "system hello: protocol=1" "system.hello operation works"
+expect_out "system hello: protocol=$PROTOCOL_VERSION" "system.hello operation works"
 expect_out "metrics: frames_sent=" "system.metrics operation works"
 expect_out "profiles: " "profile list returned"
 expect_out "sdk-e2e" "profile id listed"
