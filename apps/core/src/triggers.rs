@@ -147,6 +147,36 @@ impl CoreState {
         self.effective_profile_binding_group(&profile)
     }
 
+    /// Effective binding group for a terminal Profile: an explicit user
+    /// `group` wins; built-in / auto-detected Profiles fall back to the
+    /// reserved virtual binding groups (docs/03 §5, docs/08 §6).
+    pub(crate) fn effective_profile_binding_group(&self, profile: &rabby_profile::Profile) -> Option<String> {
+        if let Some(group) = profile
+            .group
+            .as_deref()
+            .map(str::trim)
+            .filter(|g| !g.is_empty())
+        {
+            return Some(group.to_string());
+        }
+        let path = self
+            .store
+            .entry(&profile.id)
+            .map(|entry| entry.path.to_string_lossy().into_owned());
+        rabby_profile::profile_binding_group_from_path(&profile.id, path.as_deref())
+            .map(str::to_string)
+    }
+
+    /// Reload triggers for all sessions when the quick-commands Profile changes.
+    pub(super) fn reload_triggers_on_profile(self: &Arc<Self>, profile_id: &str) {
+        if profile_id == QUICK_COMMANDS_PROFILE_ID {
+            let st = Arc::clone(self);
+            tokio::spawn(async move {
+                st.reload_all_session_triggers().await;
+            });
+        }
+    }
+
     /// Synchronously enqueue compiled triggers on session open.
     pub fn inject_session_triggers(self: &Arc<Self>, session_id: &str) {
         let Some(info) = self.supervisor.get_info(session_id) else {

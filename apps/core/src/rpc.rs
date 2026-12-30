@@ -775,12 +775,7 @@ impl CoreState {
                             st.reload_global_subsystems().await;
                         });
                     }
-                    if change.id == crate::triggers::QUICK_COMMANDS_PROFILE_ID {
-                        let st = Arc::clone(&state);
-                        tokio::spawn(async move {
-                            st.reload_all_session_triggers().await;
-                        });
-                    }
+                    state.reload_triggers_on_profile(&change.id);
                     state.schedule_auto_sync();
                 }
             }
@@ -1050,12 +1045,7 @@ impl CoreState {
                                 st.reload_session_logging().await;
                             });
                         }
-                        if pid == crate::triggers::QUICK_COMMANDS_PROFILE_ID {
-                            let st = Arc::clone(self);
-                            tokio::spawn(async move {
-                                st.reload_all_session_triggers().await;
-                            });
-                        }
+                        self.reload_triggers_on_profile(&pid);
                         self.schedule_auto_sync();
                         Response::Saved { revision }
                     }
@@ -1089,12 +1079,7 @@ impl CoreState {
                                 st.reload_session_logging().await;
                             });
                         }
-                        if pid == crate::triggers::QUICK_COMMANDS_PROFILE_ID {
-                            let st = Arc::clone(self);
-                            tokio::spawn(async move {
-                                st.reload_all_session_triggers().await;
-                            });
-                        }
+                        self.reload_triggers_on_profile(&pid);
                         self.schedule_auto_sync();
                         Response::Saved { revision }
                     }
@@ -1769,25 +1754,6 @@ impl CoreState {
         rabby_profile::effective_scrollback_lines(global, profile_value)
     }
 
-    /// Effective binding group for a terminal Profile: an explicit user
-    /// `group` wins; built-in / auto-detected Profiles fall back to the
-    /// reserved virtual binding groups (docs/03 §5, docs/08 §6).
-    pub(super) fn effective_profile_binding_group(&self, profile: &rabby_profile::Profile) -> Option<String> {
-        if let Some(group) = profile
-            .group
-            .as_deref()
-            .map(str::trim)
-            .filter(|g| !g.is_empty())
-        {
-            return Some(group.to_string());
-        }
-        let path = self
-            .store
-            .entry(&profile.id)
-            .map(|entry| entry.path.to_string_lossy().into_owned());
-        rabby_profile::profile_binding_group_from_path(&profile.id, path.as_deref())
-            .map(str::to_string)
-    }
 
     /// Resolve the effective session log configuration for a terminal Profile:
     /// `global.logging` + `global.logging.sessions` overlaid with the Profile's
