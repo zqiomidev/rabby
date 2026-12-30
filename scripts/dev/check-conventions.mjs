@@ -200,7 +200,8 @@ function checkLocal(baseArg) {
         const message = rest.join("\x00");
         const parentCount = parents.trim() ? parents.trim().split(/\s+/).length : 0;
         if (parentCount > 1) {
-          fail(`${hash.slice(0, 7)}: 禁止 merge commit，请使用 rebase/cherry-pick 保持线性历史`);
+          // Merge commits are allowed (history-preserving merges); skip strict single-commit message validation.
+          continue;
         }
         validateCommitMessage(message, `提交 ${hash.slice(0, 7)}`);
       }
@@ -267,7 +268,8 @@ async function checkPr() {
   for (const commit of commits) {
     const parents = commit.parents ?? [];
     if (parents.length > 1) {
-      fail(`${commit.sha.slice(0, 7)}: 禁止 merge commit，请使用 rebase/squash 保持线性历史`);
+      // Merge commits are allowed (history-preserving merges); skip strict single-commit message validation.
+      continue;
     }
     validateCommitMessage(commit.commit?.message ?? "", `提交 ${commit.sha.slice(0, 7)}`);
   }
