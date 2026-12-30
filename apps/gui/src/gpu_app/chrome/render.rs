@@ -10,22 +10,13 @@ use rabby_theme::MetricsKey;
 use crate::terminal_element::TerminalMetrics;
 use crate::terminal_layout::{pixel_size, TerminalFontSpec};
 use crate::workspace_config::{
-    effective_terminal_font, effective_terminal_opacity, effective_terminal_padding, Appearance,
+    effective_terminal_opacity, effective_terminal_padding, Appearance,
 };
 
 impl GuiApp {
     pub(crate) fn terminal_font_spec(&self) -> TerminalFontSpec {
         let appearance = self.active_appearance();
-        let (family, size, line_height) = effective_terminal_font(&self.settings, appearance.as_ref());
-        TerminalFontSpec {
-            family,
-            fallbacks: self.settings.terminal_font_fallbacks(),
-            size,
-            line_height_ratio: line_height,
-            ligatures: self.settings.ligatures,
-            font_weight: self.settings.font_weight.clamp(100, 900) as u16,
-            font_weight_bold: self.settings.font_weight_bold.clamp(100, 900) as u16,
-        }
+        crate::terminal_layout::terminal_font_spec(&self.settings, appearance.as_ref())
     }
 
     /// Effective cursor visibility (respects `terminal.cursor_blink`).

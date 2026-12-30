@@ -4,6 +4,7 @@
 use rabby_terminal_render::CellPos;
 
 use crate::settings_config::CursorShapePref;
+use crate::workspace_config::{effective_terminal_font, Appearance, GuiSettings};
 
 /// Font configuration for terminal metrics (`app.font` + Profile appearance).
 #[derive(Debug, Clone, PartialEq)]
@@ -35,6 +36,26 @@ impl Default for TerminalFontSpec {
             font_weight: 400,
             font_weight_bold: 700,
         }
+    }
+}
+
+/// Build the effective terminal font spec from GUI settings + the active
+/// Profile appearance override. Shared by the terminal surface and the
+/// settings font preview so both resolve identical family/fallbacks/size/
+/// line-height/weights/ligatures.
+pub fn terminal_font_spec(
+    settings: &GuiSettings,
+    appearance: Option<&Appearance>,
+) -> TerminalFontSpec {
+    let (family, size, line_height) = effective_terminal_font(settings, appearance);
+    TerminalFontSpec {
+        family,
+        fallbacks: settings.terminal_font_fallbacks(),
+        size,
+        line_height_ratio: line_height,
+        ligatures: settings.ligatures,
+        font_weight: settings.font_weight.clamp(100, 900) as u16,
+        font_weight_bold: settings.font_weight_bold.clamp(100, 900) as u16,
     }
 }
 
