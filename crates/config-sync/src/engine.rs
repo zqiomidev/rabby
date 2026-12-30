@@ -142,10 +142,10 @@ fn build_backend(
 fn read_remote_profiles(
     backend: &dyn RemoteBackend,
 ) -> Result<BTreeMap<String, Vec<u8>>, SyncError> {
-    let names = backend.list_files()?;
+    let names: Vec<String> = backend.list_files()?.into_iter().collect();
     let mut files = BTreeMap::new();
-    for name in names {
-        let Some(bytes) = backend.read(&name)? else {
+    for (name, bytes) in backend.read_many(&names)? {
+        let Some(bytes) = bytes else {
             continue;
         };
         if bytes.len() as u64 > MAX_SYNC_FILE_BYTES {

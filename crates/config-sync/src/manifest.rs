@@ -42,13 +42,17 @@ pub fn is_sync_file_name(name: &str) -> bool {
     lower.ends_with(".yaml") || lower.ends_with(".yml")
 }
 
+const HEX_CHARS: &[u8; 16] = b"0123456789abcdef";
+
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        out.push_str(&format!("{byte:02x}"));
+    let mut out = vec![0u8; digest.len() * 2];
+    for (i, &byte) in digest.iter().enumerate() {
+        out[i * 2] = HEX_CHARS[(byte >> 4) as usize];
+        out[i * 2 + 1] = HEX_CHARS[(byte & 0x0f) as usize];
     }
-    out
+    // HEX_CHARS contains only ASCII hex digits, so `out` is valid UTF-8.
+    String::from_utf8(out).unwrap_or_default()
 }
 
 pub(crate) fn parse_manifest(bytes: &[u8]) -> Result<Manifest, SyncError> {
@@ -90,4 +94,18 @@ pub(crate) fn encode_manifest(manifest: &Manifest) -> Result<Vec<u8>, SyncError>
     })?;
     text.push('\n');
     Ok(text.into_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha256_hex_matches_reference_encoding() {
+        for bytes in [b"".as_slice(), b"abc", b"\x00\x0f\x10\xff", &[0xab; 64]] {
+            let digest = Sha256::digest(bytes);
+            let reference: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(sha256_hex(bytes), reference);
+        }
+    }
 }
