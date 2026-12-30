@@ -192,8 +192,8 @@ fi
 expect_out "connected: core=" "handshake reports Core version"
 expect_out "protocol=$PROTOCOL_VERSION" "handshake reports protocol version $PROTOCOL_VERSION"
 expect_out "source=sdk" "audit source is fixed to sdk"
-expect_out "negotiated=true" "capability-gated negotiate was used"
-expect_out "system hello: protocol=$PROTOCOL_VERSION" "system.hello operation works"
+# docs/10 §2: system.hello is the single handshake (no separate system.negotiate step).
+expect_out "system hello: protocol=$PROTOCOL_VERSION capabilities=" "single system.hello handshake reports protocol and capabilities"
 expect_out "metrics: frames_sent=" "system.metrics operation works"
 expect_out "profiles: " "profile list returned"
 expect_out "sdk-e2e" "profile id listed"
@@ -218,11 +218,11 @@ expect_out "history: lines=" "session.history operation works"
 expect_out "slice: start_row=" "session.snapshotSlice operation works"
 expect_out "closed session s-" "session closed via SDK"
 
-echo "[3] Core log records SDK negotiation/source"
-if grep -q "system.negotiate" "$TMP/rabby-daemon.log"; then
-  pass "Core logged system.negotiate"
+echo "[3] Core log records SDK handshake/source"
+if grep -q "system.hello .*source=Sdk protocol_version=$PROTOCOL_VERSION" "$TMP/rabby-daemon.log"; then
+  pass "Core logged single system.hello handshake with Sdk source and protocol $PROTOCOL_VERSION"
 else
-  fail "Core log missing system.negotiate"
+  fail "Core log missing system.hello handshake with Sdk source"
 fi
 if grep -q "Sdk" "$TMP/rabby-daemon.log"; then
   pass "Core audit log records Sdk source"
