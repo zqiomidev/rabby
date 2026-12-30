@@ -645,7 +645,7 @@ mod tests {
         let clock = Arc::new(ManualClock::new(utc(2026, 12, 23, 13, 30, 0))); // 21:30 +08
         let (mut w, stats) = open_writer(
             tmp.path(),
-            "core",
+            "rabby",
             rotation(RotationSchedule::Daily, 20, 10, 0, false),
             None,
             Arc::clone(&clock),
@@ -654,17 +654,17 @@ mod tests {
         w.write_bytes(b"day1\n").unwrap();
         clock.set(utc(2026, 12, 23, 15, 59, 59)); // 23:59:59 +08 same day
         w.write_bytes(b"day1b\n").unwrap();
-        assert_eq!(fs::read_to_string(tmp.path().join("core.log")).unwrap(), "day1\nday1b\n");
+        assert_eq!(fs::read_to_string(tmp.path().join("rabby.log")).unwrap(), "day1\nday1b\n");
         // Cross local midnight (+08): 2026-12-24T00:00:01+08:00
         clock.set(utc(2026, 12, 23, 16, 0, 1));
         w.write_bytes(b"day2\n").unwrap();
         let names = list_names(tmp.path());
-        assert_eq!(names, vec!["core.2026-12-24T00-00-01.log", "core.log"]);
+        assert_eq!(names, vec!["rabby.2026-12-24T00-00-01.log", "rabby.log"]);
         assert_eq!(
-            fs::read_to_string(tmp.path().join("core.2026-12-24T00-00-01.log")).unwrap(),
+            fs::read_to_string(tmp.path().join("rabby.2026-12-24T00-00-01.log")).unwrap(),
             "day1\nday1b\n"
         );
-        assert_eq!(fs::read_to_string(tmp.path().join("core.log")).unwrap(), "day2\n");
+        assert_eq!(fs::read_to_string(tmp.path().join("rabby.log")).unwrap(), "day2\n");
         assert_eq!(stats.snapshot().rotations, 1);
     }
 
@@ -969,18 +969,18 @@ mod tests {
     #[test]
     fn parse_archive_name_accepts_only_own_pattern() {
         assert_eq!(
-            parse_archive_name("core", "core.2026-12-23T21-30-00.log"),
+            parse_archive_name("rabby", "rabby.2026-12-23T21-30-00.log"),
             Some(("2026-12-23T21-30-00".into(), 0))
         );
         assert_eq!(
-            parse_archive_name("core", "core.2026-12-23T21-30-00.2.log.gz"),
+            parse_archive_name("rabby", "rabby.2026-12-23T21-30-00.2.log.gz"),
             Some(("2026-12-23T21-30-00".into(), 2))
         );
-        assert_eq!(parse_archive_name("core", "core.log"), None);
-        assert_eq!(parse_archive_name("core", "core.2026-12-23T21-30-00.log.tmp"), None);
-        assert_eq!(parse_archive_name("core", "core-x.2026-12-23T21-30-00.log"), None);
-        assert_eq!(parse_archive_name("core", "core.2026-12-23T21-30-00.x.log"), None);
-        assert_eq!(parse_archive_name("core", "core.2026-12-23T21-30-00.extra.log"), None);
+        assert_eq!(parse_archive_name("rabby", "rabby.log"), None);
+        assert_eq!(parse_archive_name("rabby", "rabby.2026-12-23T21-30-00.log.tmp"), None);
+        assert_eq!(parse_archive_name("rabby", "rabby-x.2026-12-23T21-30-00.log"), None);
+        assert_eq!(parse_archive_name("rabby", "rabby.2026-12-23T21-30-00.x.log"), None);
+        assert_eq!(parse_archive_name("rabby", "rabby.2026-12-23T21-30-00.extra.log"), None);
     }
 
     #[test]

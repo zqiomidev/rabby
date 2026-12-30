@@ -105,7 +105,7 @@ fail() {
   echo "  --- last CLI stderr ---" >&2
   cat "$TMP/cli.err" 2>/dev/null >&2
   echo "  --- core log tail ---" >&2
-  tail -n 40 "$TMP/core.log" 2>/dev/null >&2
+  tail -n 40 "$TMP/rabby-daemon.log" 2>/dev/null >&2
   exit 1
 }
 expect_rc() { if [ "$CLI_RC" = "$1" ]; then pass "$2"; else fail "$2 (expected exit $1, got $CLI_RC)"; fi; }
@@ -230,7 +230,7 @@ EOF
 cd "$TMP" || exit 2
 HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_SOCKET="$SOCKET" "$CORE" \
   --socket "$SOCKET" --profile-dir "$PROFILE_DIR_NATIVE" --log-level info \
-  >"$TMP/core.out" 2>"$TMP/core.log" &
+  >"$TMP/core.out" 2>"$TMP/rabby-daemon.log" &
 CORE_PID=$!
 
 READY=0
@@ -243,7 +243,7 @@ for ((i = 0; i < 100; i++)); do
 done
 if [ "$READY" != "1" ]; then
   echo "Core did not become ready on socket $SOCKET" >&2
-  cat "$TMP/core.log" >&2
+  cat "$TMP/rabby-daemon.log" >&2
   exit 1
 fi
 echo "Core ready on socket $SOCKET (pid $CORE_PID)"

@@ -53,7 +53,7 @@ fn init_core_logging(
     let options = rabby_logging::AppLoggingOptions {
         filter: filter.clone(),
         stderr: true,
-        app_name: "core".into(),
+        app_name: rabby_brand::SLUG.into(),
         ..Default::default()
     };
     match rabby_logging::init_app_logging(global_logging, options) {
@@ -67,7 +67,7 @@ fn init_core_logging(
                 rabby_logging::AppLoggingOptions {
                     filter,
                     stderr: true,
-                    app_name: "core".into(),
+                    app_name: rabby_brand::SLUG.into(),
                     ..Default::default()
                 },
             )

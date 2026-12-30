@@ -108,7 +108,7 @@ fail() {
   echo "  --- last CLI output ---" >&2
   printf '%s\n' "${CLI_OUT:-}" >&2
   echo "  --- core log tail ---" >&2
-  tail -n 50 "$TMP/core.log" 2>/dev/null >&2
+  tail -n 50 "$TMP/rabby-daemon.log" 2>/dev/null >&2
   exit 1
 }
 expect_rc() { if [ "$CLI_RC" = "$1" ]; then pass "$2"; else fail "$2 (expected exit $1, got $CLI_RC)"; fi; }
@@ -131,7 +131,7 @@ expect_out '"id": "greet"' "validate exposes declared greet action"
 HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" "$CORE" \
   --socket "$SOCKET" \
   --plugin-dir "$PLUGINS_NATIVE" \
-  --log-level info >"$TMP/core.log" 2>&1 &
+  --log-level info >"$TMP/rabby-daemon.log" 2>&1 &
 CORE_PID=$!
 ready=0
 for _ in $(seq 1 100); do

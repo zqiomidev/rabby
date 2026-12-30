@@ -49,14 +49,14 @@ pub const PROCESS_LOG_MCP: &str = "rabby-mcp";
 /// Options for [`init_app_logging`].
 #[derive(Clone)]
 pub struct AppLoggingOptions {
-    /// `tracing` env-filter expression (e.g. `info` or `core=debug`).
+    /// `tracing` env-filter expression (e.g. `info` or `app=debug`).
     pub filter: String,
     /// Also write tracing events to stderr.
     pub stderr: bool,
     /// Bounded queue capacity for the file writer (0 -> default).
     pub queue_capacity: usize,
-    /// File prefix identifying this process (e.g. `core`, `rabby-cli`,
-    /// `rabby-gui`, `rabby-mcp`).
+    /// File prefix identifying this process (default `rabby`; e.g. `rabby`, `cli`,
+    /// `gui`, `mcp-server`).
     pub app_name: String,
     /// Injectable clock (tests).
     pub clock: Option<Arc<dyn Clock>>,
@@ -68,7 +68,7 @@ impl Default for AppLoggingOptions {
             filter: "info".into(),
             stderr: true,
             queue_capacity: DEFAULT_QUEUE_CAPACITY,
-            app_name: "core".into(),
+            app_name: rabby_brand::SLUG.into(),
             clock: None,
         }
     }

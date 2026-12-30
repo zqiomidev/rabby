@@ -146,12 +146,12 @@ EOF
 echo "Starting isolated Core on socket $SOCKET (profiles: $PROFILE_DIR_NATIVE)"
 HOME="$HOME_DIR" RABBY_SOCKET="$SOCKET" "$CORE" \
   --socket "$SOCKET" --profile-dir "$PROFILE_DIR_NATIVE" --log-level info \
-  >"$TMP/core.log" 2>&1 &
+  >"$TMP/rabby-daemon.log" 2>&1 &
 CORE_PID=$!
 
 READY=0
 for ((i = 0; i < 150; i++)); do
-  if grep -q "Core daemon listening" "$TMP/core.log" 2>/dev/null && kill -0 "$CORE_PID" 2>/dev/null; then
+  if grep -q "Core daemon listening" "$TMP/rabby-daemon.log" 2>/dev/null && kill -0 "$CORE_PID" 2>/dev/null; then
     READY=1
     break
   fi
@@ -159,7 +159,7 @@ for ((i = 0; i < 150; i++)); do
 done
 if [ "$READY" != "1" ]; then
   echo "Core did not become ready on socket $SOCKET" >&2
-  cat "$TMP/core.log" >&2
+  cat "$TMP/rabby-daemon.log" >&2
   exit 1
 fi
 echo "Core ready (pid $CORE_PID)"
@@ -173,7 +173,7 @@ TEST_RC=$?
 if [ "$TEST_RC" != "0" ]; then
   echo "MCP Server e2e tests FAILED (exit $TEST_RC)" >&2
   echo "--- core log tail ---" >&2
-  tail -n 60 "$TMP/core.log" >&2
+  tail -n 60 "$TMP/rabby-daemon.log" >&2
   exit "$TEST_RC"
 fi
 echo "MCP SERVER E2E CHECKS PASSED"
