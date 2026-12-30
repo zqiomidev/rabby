@@ -932,7 +932,7 @@ impl CoreState {
             loop {
                 match rx.recv().await {
                     Ok(delta) => {
-                        let _ = events.send(Event::TerminalDelta(delta));
+                        let _ = events.send(Event::TerminalDelta((*delta).clone()));
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
                         warn!(session = %sid, skipped = n, "terminal delta forwarder lagged");
