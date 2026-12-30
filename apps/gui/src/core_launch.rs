@@ -183,12 +183,31 @@ pub fn attempt_hint(attempt: &LaunchAttempt) -> Option<String> {
 
 /// Synchronously ensure Core is reachable before the GUI window opens.
 ///
-/// Uses the shared `rabby_core_client::probe_core` handshake probe. If Core is
-/// already running we connect directly; otherwise we spawn it detached and wait
-/// for the socket to become ready. Any failure is returned to the caller, which
-/// shows a native error dialog and exits the GUI.
+/// Uses the shared `rabby_core_client::probe_core` handshake probe with a
+/// bounded per-probe read timeout. If Core is already running we connect
+/// directly; otherwise we spawn it detached and wait for the socket to become
+/// ready within a 10s overall deadline. Every probe is capped by the remaining
+/// deadline so a wedged/accepting-but-silent Core can never overrun it or
+/// trigger a spurious readiness-timeout dialog. Any failure is returned to the
+/// caller, which shows a native error dialog and exits the GUI.
 pub fn ensure_core_ready(socket: &str) -> Result<(), String> {
-    if rabby_core_client::probe_core(socket) {
+    ensure_core_ready_with_deadline(socket, Duration::from_secs(10))
+}
+
+fn probe_within(socket: &str, deadline: Instant) -> bool {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return false;
+    }
+    rabby_core_client::probe_core_with_timeout(
+        socket,
+        remaining.min(rabby_core_client::PROBE_READ_TIMEOUT),
+    )
+}
+
+fn ensure_core_ready_with_deadline(socket: &str, total: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + total;
+    if probe_within(socket, deadline) {
         return Ok(());
     }
     let mut throttle = LaunchThrottle::default();
@@ -207,13 +226,16 @@ pub fn ensure_core_ready(socket: &str) -> Result<(), String> {
         }
         LaunchAttempt::Spawned(_) | LaunchAttempt::Throttled => {}
     }
-    let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        if rabby_core_client::probe_core(socket) {
+        if probe_within(socket, deadline) {
             return Ok(());
         }
-        if Instant::now() >= deadline {
-            let detail = match rabby_ipc::BlockingConnection::connect(socket) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            let detail = match rabby_ipc::BlockingConnection::connect_with_timeout(
+                socket,
+                Some(Duration::from_millis(100)),
+            ) {
                 Ok(_) => "handshake timed out".to_string(),
                 Err(e) => e.to_string(),
             };
@@ -222,7 +244,7 @@ pub fn ensure_core_ready(socket: &str) -> Result<(), String> {
                 &[("error", detail)],
             ));
         }
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(remaining.min(Duration::from_millis(150)));
     }
 }
 
@@ -295,6 +317,34 @@ mod tests {
         assert!(!throttle.should_launch(start + Duration::from_secs(1)));
         assert!(!throttle.should_launch(start + LAUNCH_COOLDOWN - Duration::from_millis(1)));
         assert!(throttle.should_launch(start + LAUNCH_COOLDOWN));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn probe_within_deadline_is_bounded_for_silent_core() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let socket = format!("pt-gui-probe-deadline-{}-{nanos}", std::process::id());
+        let listener = rabby_ipc::IpcListener::bind(&socket).await.unwrap();
+        let server = tokio::spawn(async move {
+            let _conn = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let sock = socket.clone();
+        let started = Instant::now();
+        let ok = tokio::task::spawn_blocking(move || {
+            probe_within(&sock, Instant::now() + Duration::from_millis(120))
+        })
+        .await
+        .unwrap();
+        assert!(!ok);
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "probe overran deadline: {:?}",
+            started.elapsed()
+        );
+        server.abort();
     }
 
     #[test]

@@ -123,6 +123,7 @@ pub fn response_name(resp: &rabby_protocol::Response) -> &'static str {
         Response::Status { .. } => "status",
         Response::Profiles(_) => "profiles",
         Response::Profile(_) => "profile",
+        Response::ProfileRevision { .. } => "profileRevision",
         Response::Diagnostics(_) => "diagnostics",
         Response::Saved { .. } => "saved",
         Response::ProfileImport(_) => "profileImport",

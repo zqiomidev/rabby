@@ -33,6 +33,7 @@ rabby-adapter-wsl = { path = "../../crates/adapter-wsl" }
 rabby-logging = { path = "../../crates/logging" }
 rabby-mcp-server = { workspace = true, features = ["http"] }
 tokio.workspace = true
+futures.workspace = true
 clap.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true

@@ -48,11 +48,11 @@ updated: 2026-12-30
 - 完整 CLI 网关，所有常规命令经共享操作层调用 Core；Core 管理子命令统一为 `rabby daemon <status|metrics|shutdown|mcp status|start|stop|restart>`（原 `core` 子命令已整体移除，无兼容别名）。
 - **输出模式**：默认输出简洁、对齐的面向人类文本（状态/列表用对齐文本或简单表、内容直接展示、错误输出可读消息到 stderr 并非零退出）；全局 `--json`（可放在子命令前后）输出结构化 `{result, data}` JSON 与 `{code, message}` 错误。`profile watch` / `session stream` 为机器事件流例外，始终输出 JSON Lines；`attach` 保持交互式文本；`--help`/`--version` 保持 clap 标准行为。
 - **每用户唯一 daemon**：同一用户只允许一个 daemon。daemon 启动即持有 `<data-root>/runtime/daemon.lock` 独占锁（与 socket 名无关，第二个 daemon 立即清晰报错并非零退出）；绑定 IPC 后原子写入 `<data-root>/runtime/daemon.json`（socket、pid、protocol_version、version、started_at_ms，无秘密），优雅退出时清理。
-- **Core 自动拉起**：普通 CLI 命令按共享 `core-client` 端点探测顺序（显式 `--socket`/`RABBY_SOCKET` → 发现文件中的存活 endpoint → 默认 per-user socket）发现 Core 未运行时自动启动 `rabby-daemon.exe`（detached + 每用户唯一 daemon 锁 + 等 socket 就绪）；已运行则直连。
+- **Core 自动拉起**：普通 CLI 命令按共享 `core-client` 端点探测顺序（显式 `--socket`/`RABBY_SOCKET` → 发现文件中的存活 endpoint → 默认 per-user socket）发现 Core 未运行时自动启动 `rabby-daemon.exe`（detached + 每用户唯一 daemon 锁 + 等 socket 就绪）；已运行则直连。同步 IPC `BlockingConnection` 默认 2s 读超时（事件流与长 RPC 显式关闭/放宽），`system.hello` 探测有界不挂死；CLI 不因慢/挂起 Core 或 WSL 启动探测无限等待。
 - **MCP 例外**：`rabby mcp --json`（必须显式 `--json`；不带时只打印面向人类的使用提示并退出非零）作为薄 launcher 启动 `rabby-daemon --mcp-stdio`（同源共享库 stdio 适配器），绝不启动 Core daemon/socket、不参与 daemon 锁/发现文件；Core 不存在返回 `core_unavailable` 并提示用 GUI 或 CLI 启动。
 - `rabby gui`：按 `current_exe()` 定位 `rabby-gui(.exe)`（兼容开发 target/debug|release 布局），不依赖当前目录；`RABBY_GUI` 可显式覆盖路径。
 - 环境变量/路径解析使用 `RABBY_*`（`RABBY_CORE`、`RABBY_SOCKET`、`RABBY_DATA_DIR`、`RABBY_PORTABLE`、`RABBY_STATE_DIR`、`RABBY_LOG_DIR`、`RABBY_PLUGIN_DIRS`、`RABBY_GUI`）；**无旧名兼容分支**。
-- GUI 启动同样通过共享 `core-client` 端点解析/握手探测自动拉起 Core；拉起/连接失败弹窗报错并退出；GUI 不显示/维护 Core 状态。
+- GUI 启动同样通过共享 `core-client` 端点解析/握手探测自动拉起 Core；单次 `system.hello` 探测受 2s 读超时与 10s 总 deadline（取剩余时间上限）约束；拉起/连接失败弹窗报错并退出；GUI 不显示/维护 Core 状态。
 
 ## 4. 数据目录布局 / 默认路径
 

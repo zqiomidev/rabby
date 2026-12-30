@@ -25,6 +25,10 @@ pub const CORE_ENV_VAR: &str = rabby_brand::ENV_CORE;
 pub const DEFAULT_START_TIMEOUT_MS: u64 = 10_000;
 /// Default poll interval while waiting for the Core socket (ms).
 pub const DEFAULT_START_POLL_MS: u64 = 100;
+/// Maximum time a single `system.hello` readiness probe may wait for Core's
+/// reply. Bounded so a wedged Core/handshake cannot hang CLI/GUI startup or
+/// overrun the 10s GUI readiness deadline.
+pub const PROBE_READ_TIMEOUT: Duration = rabby_ipc::DEFAULT_BLOCKING_READ_TIMEOUT;
 
 /// Options controlling [`ensure_core_running_with`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -334,8 +338,19 @@ fn wait_for_socket(
 }
 
 /// Probe whether a Core daemon is listening and answers the handshake.
+/// The hello handshake is bounded by [`PROBE_READ_TIMEOUT`].
 pub fn probe_core(socket: &str) -> bool {
-    let Ok(mut conn) = BlockingConnection::connect(socket) else {
+    probe_core_with_timeout(socket, PROBE_READ_TIMEOUT)
+}
+
+/// Probe Core readiness with an explicit timeout for the hello handshake.
+/// Returns `false` quickly when the socket rejects connections, closes, or
+/// accepts without replying within `timeout` (wedged Core/startup).
+pub fn probe_core_with_timeout(socket: &str, timeout: Duration) -> bool {
+    if timeout.is_zero() {
+        return false;
+    }
+    let Ok(mut conn) = BlockingConnection::connect_with_timeout(socket, Some(timeout)) else {
         return false;
     };
     matches!(
@@ -799,6 +814,31 @@ mod tests {
         assert_eq!(err.code, "core_start_timeout");
         assert!(err.message.contains("custom-sock"));
         assert!(err.message.contains("single-instance lock"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn probe_against_hung_socket_is_bounded() {
+        let socket = unique_socket("hung");
+        let listener = rabby_ipc::IpcListener::bind(&socket).await.unwrap();
+        // Accept the handshake but never reply (wedged Core startup).
+        let server = tokio::spawn(async move {
+            let _conn = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let sock = socket.clone();
+        let started = Instant::now();
+        let probed = tokio::task::spawn_blocking(move || {
+            probe_core_with_timeout(&sock, Duration::from_millis(100))
+        })
+        .await
+        .unwrap();
+        assert!(!probed);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "probe_core_with_timeout hung: {:?}",
+            started.elapsed()
+        );
+        server.abort();
     }
 
     #[test]

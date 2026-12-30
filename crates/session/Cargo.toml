@@ -12,6 +12,7 @@ rabby-profile.workspace = true
 rabby-protocol.workspace = true
 rabby-terminal-model.workspace = true
 tokio.workspace = true
+futures.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

@@ -983,13 +983,13 @@ async fn auto_profiles_list_read_open_and_reject_save() {
         content: content.clone(),
     }];
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(
-        ProfileStore::with_dirs(vec![(
-            dir.path().to_path_buf(),
-            rabby_profile_store::ProfileScope::Extra,
-        )])
-        .with_auto_detector(std::sync::Arc::new(move || profiles.clone())),
-    );
+    let store = ProfileStore::with_dirs(vec![(
+        dir.path().to_path_buf(),
+        rabby_profile_store::ProfileScope::Extra,
+    )])
+    .with_auto_detector(std::sync::Arc::new(move || profiles.clone()));
+    store.refresh_auto_blocking();
+    let store = Arc::new(store);
     let supervisor = Arc::new(SessionSupervisor::new());
     let (events, _) = broadcast::channel(256);
     let state = Arc::new(CoreState::new(store, supervisor, events));

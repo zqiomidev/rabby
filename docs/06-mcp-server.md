@@ -115,9 +115,9 @@ rabby mcp --json --profile dev-server --background
 - **启动**：软件启动时读取 `global.mcp_server`（同一 YAML-only 解析；不依赖外部进程）。只有 `enabled` + `streamable-http` + `auto_start` 全部满足才监听；否则状态为 `disabled`/`stopped`。`--no-mcp-autostart` 或 `RABBY_NO_MCP_AUTOSTART=1` 强制 `disabled`。
 - **Token 解析**：明文高熵 Token 直接载入内存；`secret://` 引用复用 `rabby-secrets` 从 keychain 解析；缺失或不可解析时跳过监听，记录 `mcp_http_token_unavailable`（或配置缺失 `mcp_http_token_required`），状态 `failed` 且软件继续正常运行。
 - **启动失败**：配置非法（`mcp_http_config_invalid`）、非 loopback 未显式允许（`mcp_http_non_loopback_not_allowed`）、端口占用/绑定失败（`http_bind_failed`）均不崩溃 Core，记录结构化日志与状态 `failed` + `error`（绝不含 Token）。
-- **热更新与手动控制**：`global` Profile 变化（`profile.save` 或 Profile watcher 外部编辑）后重新评估：配置等价且监听健康则保留；需要变更时先停止旧监听（取消 + 最多 3s 等待 + abort 强制释放端口）再按新配置启动/重绑端口，刷新 IP/Host/Origin/限额/可信代理；禁用或非法配置则停止监听。`mcp.httpControl` 支持手动 `start`/`stop`/`restart`（手动状态保留到下一次显式操作或 Core 重启）；权限 `mcp_server.permissions` 每次工具调用实时读取，无需重启监听。GUI 点击「启动服务」时会先按启用联动补齐并持久化 `enabled` + `transports: [stdio, streamable-http]` + `http.auto_start` + 合法 Token（默认 `global.yaml` 没有 `mcp_server` 段时不会因 `mcp_transport_disabled` 失败），保存成功后再调用 `mcp.httpControl start`。
+- **热更新与手动控制**：`global` Profile 变化（`profile.save` 或 Profile watcher 外部编辑）后重新评估：配置等价且监听健康则保留；需要变更时先停止旧监听（取消 + 最多 2s 等待 + abort 强制释放端口）再按新配置启动/重绑端口，刷新 IP/Host/Origin/限额/可信代理；禁用或非法配置则停止监听。`mcp.httpControl` 支持手动 `start`/`stop`/`restart`（手动状态保留到下一次显式操作或 Core 重启）；权限 `mcp_server.permissions` 按 Profile revision 缓存校验（每次工具调用先查轻量 `profile.revision`，变更即重新读取/解析），无需重启监听。GUI 点击「启动服务」时会先按启用联动补齐并持久化 `enabled` + `transports: [stdio, streamable-http]` + `http.auto_start` + 合法 Token（默认 `global.yaml` 没有 `mcp_server` 段时不会因 `mcp_transport_disabled` 失败），保存成功后再调用 `mcp.httpControl start`。
 - **退避与隔离**：监听任务在 tokio 任务中运行，异常退出记录 `mcp_http_server_error` 并把状态置为 `failed`，不影响 Core IPC/终端会话；请求处理受并发/超时/体量限制，取消与超大请求不会拖垮 Core。
-- **优雅退出**：Core shutdown 先停止 HTTP 监听（释放端口、等待/中止在途请求），再停止插件、保存状态并关闭会话；嵌入式监听没有 `--profile` 默认会话，不会关闭用户会话。
+- **优雅退出**：Core shutdown 先停止 HTTP 监听（`MCP_HTTP_SHUTDOWN_TIMEOUT = 2s` 上限；超时 abort 监听任务并强制释放端口，记录日志与超时计数），再停止插件、保存状态并关闭会话；在途/挂起 HTTP 请求不能无限期挂死 Core；嵌入式监听没有 `--profile` 默认会话，不会关闭用户会话。
 - **与 stdio 关系**：嵌入式 HTTP 与 `rabby mcp --json`（`rabby-daemon --mcp-stdio`）共用 `crates/mcp-server` 的工具实现、`core-client` 操作层、权限策略、Bearer 校验与访问守卫（`crates/mcp-server/src/security.rs`），HTTP 依赖通过 `http` feature 只编入 Core/daemon，CLI 不携带 `rmcp`/`axum` 依赖栈。
 
 ### 4.4 状态、控制与当前连接（`rabby daemon status` / `mcp.httpStatus` / `mcp.httpControl`）
@@ -130,7 +130,7 @@ rabby mcp --json --profile dev-server --background
 ### 4.5 实现与代码复用（分层）
 
 - Core 仅依赖 `rabby-mcp-server` **共享库**（`apps/core` → `crates/mcp-server` → `rabby-core-client` / `rabby-profile` / `rabby-secrets`，无环）；Core 不直接访问 `CoreState` 绕过操作层。CLI 的 `rabby mcp --json` 以薄 launcher 方式启动 daemon 的 `--mcp-stdio` 模式复用同一库，不再把 MCP 栈链接进 `rabby.exe`。
-- 嵌入式监听使用 `ServerContext::new(core_socket, TransportMode::Http)`，工具调用经 `AsyncClient` 自连本地 IPC，固定 `ClientSource::Mcp`；参数/校验/错误码/权限/`session.input` 与 `command.run` 审计来源 `mcp` 与外部 MCP/CLI 完全一致。
+- 嵌入式监听使用 `ServerContext::new(core_socket, TransportMode::Http)`，工具调用经 `AsyncClient` 自连本地 IPC，固定 `ClientSource::Mcp`；`AsyncClient` 通过带请求 ID 多路复用的共享连接复用同一 IPC 连接（并发工具调用不交错帧，传输断开后下个请求自动重连；Core 对单连接请求顺序处理，长等待类工具使用独立事件连接）；参数/校验/错误码/权限/`session.input` 与 `command.run` 审计来源 `mcp` 与外部 MCP/CLI 完全一致。
 - 安全守卫、Bearer 鉴权与限额在库层共享：`resolve_runtime_config`、`build_http_router_with_config`、`start_http_listener`；嵌入式 Core HTTP 使用该实现。
 - 受控入口 `rabby-daemon --no-mcp-autostart` / `RABBY_NO_MCP_AUTOSTART` 仅作用于嵌入式自动启动。
 
@@ -188,7 +188,8 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 - `session_close`：关闭会话；关闭聚焦会话时 Core 自动回退到剩余已连接/存在会话，最后一个关闭后焦点清空。关闭非聚焦会话在 `background` 模式下不改变焦点。
 - `session_input`：写入终端字节；`source = mcp`；支持 `target` 与会话路由；省略 `session_id` 默认发往服务默认/聚焦会话。`background: true` 保证不改变 Core 焦点与 GUI 标签（输入本身从不聚焦；建议显式 `session_id`）。
 - `session_snapshot` / `session_wait` / `session_resize` / `session_list`：返回可见网格文本/元数据或等待匹配文本；只读或非聚焦操作，任何模式下都不改变 Core focused session / GUI 活动标签；相关工具接受 `background` 参数（与 CLI 全局 `--background` 一致）。`session_snapshot` 支持 `format=json` 与结构化 `lines`/`styles`；超时返回 `wait_timeout`，取消返回 `cancelled`（MCP 传输层按规范可能丢弃已取消请求的响应体）。
-- 超时/取消实现：`core-client` 每次 IPC 请求默认 60s 超时（`ipc_timeout`，附 `timeout_ms`），避免 Core 卡死拖住工具调用；`session_wait` 的长轮询由 rmcp `CancellationToken` 驱动协作取消，取消只停止等待，不撤销已发送到终端的输入。
+- `session_wait` 采用**事件订阅等待**：先查一次 snapshot，再用独立可见性过滤连接监听 `terminalDelta`/`terminalResync`，仅在事件唤醒时重新取 snapshot 判断匹配（加 deadline 最终检查）；`interval_ms` 仅在事件连接建立失败时作为降级轮询间隔（默认 100ms），不再固定 100ms 全视口轮询。
+- 超时/取消实现：`core-client` 每次 IPC 请求默认 60s 超时（`ipc_timeout`，附 `timeout_ms`），避免 Core 卡死拖住工具调用；`session_wait` 的等待由 rmcp `CancellationToken` 驱动协作取消（取消/超时前中止事件等待并关闭事件连接），取消只停止等待，不撤销已发送到终端的输入。
 - `command_run`：校验参数、按目标 Shell 转义、写入会话并记录审计；`source = mcp`。`background: true` 时不改变 Core 焦点 / GUI 标签（路由仍按 `target`/`session_id` 或服务默认解析）。
 - 任何工具失败不得 panic；连接 Core 失败/请求错误均转换为结构化 tool error。
 
@@ -380,7 +381,7 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
 - 权限以 MCP Tool 名（见 §5.1）配置；也接受 canonical operation 名，二者等价。
 - 会话级访问控制独立于工具权限：`session_access.profiles` 覆盖单会话，其次 `session_access.groups`（仅显式为 `true` 的分组允许，未列出默认拒绝），未分组/内置/临时会话由 `allow_temporary` 决定（默认拒绝）；被拒绝时返回 `mcp_session_not_allowed`。
 - 每次调用在 MCP Server 侧和共享操作层做双重校验（defense in depth）；Core 仍保留自身权限与审计。
-- 权限配置来自 Core 返回的 `global` Profile；修改后通过 `profile.changed` 事件或重新读取刷新（无需重启 MCP Server，若实现缓存需 TTL/事件刷新）。
+- 权限配置来自 Core 返回的 `global` Profile；`ServerContext` 按 Core Profile revision 缓存解析后的 `mcp_server` 设置与 Profile 绑定组：每次工具调用只查轻量 `profile.revision`，revision 不变则复用缓存（不传 Profile 正文、不重复 YAML 解析），revision 变化（`profile.save`/外部编辑）时立即重新读取并解析，无需重启 MCP Server。
 
 ## 7. 生命周期与错误处理
 

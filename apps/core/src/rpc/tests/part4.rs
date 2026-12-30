@@ -223,13 +223,13 @@ async fn logging_binding_resolves_builtin_and_ssh_import_virtual_groups() {
         local_profile_yaml("local-user", ""),
     )
     .unwrap();
-    let store = Arc::new(
-        ProfileStore::with_dirs(vec![(
-            dir.path().to_path_buf(),
-            rabby_profile_store::ProfileScope::Extra,
-        )])
-        .with_auto_detector(Arc::new(move || auto_profiles.clone())),
-    );
+    let store = ProfileStore::with_dirs(vec![(
+        dir.path().to_path_buf(),
+        rabby_profile_store::ProfileScope::Extra,
+    )])
+    .with_auto_detector(Arc::new(move || auto_profiles.clone()));
+    store.refresh_auto_blocking();
+    let store = Arc::new(store);
     let supervisor = Arc::new(SessionSupervisor::new());
     let (events, _) = broadcast::channel(64);
     let state = Arc::new(CoreState::new(store, supervisor, events));
@@ -315,4 +315,58 @@ async fn sftp_rpcs_reject_missing_session_without_leaking_secrets() {
             panic!("unexpected response for SFTP RPC");
         }
     }
+}
+
+#[tokio::test]
+async fn restore_skips_wsl_sessions_without_waiting_for_wsl() {
+    let state_dir = tempfile::tempdir().unwrap();
+    let yaml = "schema_version: 1\nid: wsl-restore\nkind: terminal\nname: WSL Restore\nconnection:\n  type: wsl\n  distro: \"PtNoSuchDistroForRestore\"\nruntime:\n  restore:\n    enabled: true\n    include_scrollback: false\n";
+    let (_profiles, state) =
+        core_state_with_runtime_state(&[("wsl-restore.yaml", yaml)], state_dir.path());
+    let store = RuntimeStateStore::new(state_dir.path());
+    store
+        .save(&PersistedRuntimeState::capture(vec![rabby_protocol::SessionInfo {
+            id: "s-wsl-old".into(),
+            profile_id: "wsl-restore".into(),
+            state: rabby_protocol::SessionState::Connected,
+            connection_type: ConnectionType::Wsl,
+            profile_revision: 1,
+            recording: false,
+            display_name: "WSL Restore".into(),
+            alias: None,
+        }]))
+        .unwrap();
+    let started = std::time::Instant::now();
+    let summary = state.restore_from_state_store().await;
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "WSL restore must not invoke/await wsl.exe: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        summary,
+        RestoreSummary {
+            restored: 0,
+            skipped: 1,
+            failed: 0
+        }
+    );
+    assert_eq!(state.supervisor.session_count(), 0);
+}
+
+#[tokio::test]
+async fn profile_revision_returns_current_revision_without_content() {
+    let (_dir, state) = core_state(&[(
+        "global.yaml",
+        "schema_version: 1\nid: global\nkind: global\n",
+    )]);
+    let Response::ProfileRevision { revision } =
+        call(&state, Request::ProfileRevision { id: "global".into() }).await
+    else {
+        panic!("expected profileRevision response");
+    };
+    assert_eq!(revision, 1);
+    let (code, _) =
+        expect_error(call(&state, Request::ProfileRevision { id: "missing".into() }).await);
+    assert_eq!(code, "not_found");
 }

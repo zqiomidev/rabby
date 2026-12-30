@@ -1,15 +1,15 @@
-//! Tokio-friendly shared-operation client used by the MCP Server.
+//! Tokio-friendly shared-operation client used by the MCP Server and SDK.
 //!
-//! Every operation opens a fresh IPC connection (or reuses one for a single
-//! poll loop), so concurrent MCP requests cannot interleave frames. This
-//! client **never launches Core**: connection failures surface as structured
-//! `core_unavailable` errors.
+//! Requests are multiplexed over one shared IPC connection (unique request ids
+//! + oneshot response slots; see `async_shared`), so concurrent tool calls
+//! reuse the connection without interleaving frames and reconnect after a
+//! transport failure. This client **never launches Core**: connection failures
+//! surface as structured `core_unavailable` errors.
 
 use std::time::Duration;
 
-use rabby_ipc::IpcConnection;
 use rabby_protocol::{
-    ClientSource, CoreMetrics, McpServerStatus, PluginActionResult, PluginStatus, Request,
+    ClientSource, CoreMetrics, Event, McpServerStatus, PluginActionResult, PluginStatus, Request,
     Response, SessionInfo, SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
 };
 use tokio::time::Instant;
@@ -22,7 +22,7 @@ use crate::dto::{
     SessionReconnectResult, SessionResizeResult, SessionSnapshotResult, SessionStatsResult,
     SystemStatus, WaitMatch,
 };
-use crate::error::{unexpected_response, ClientError, IPC_TIMEOUT};
+use crate::error::{unexpected_response, ClientError};
 use crate::params::{
     CommandRunParams, PluginActionParams, PluginStatusParams, ProfileCreateParams, ProfileIdParams,
     ProfileImportParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
@@ -31,6 +31,7 @@ use crate::params::{
     SessionWaitParams, ScpDownloadParams, ScpUploadParams, SftpCancelParams, SftpDeleteParams,
     SftpDownloadParams, SftpPathParams, SftpRenameParams, SftpSessionParams, SftpUploadParams,
 };
+use crate::async_shared::{SharedAsyncPool, SharedHandle};
 use crate::snapshot::{snapshot_payload, snapshot_text};
 use crate::target::target_to_string;
 
@@ -41,67 +42,7 @@ pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// Default timeout for establishing a local IPC connection.
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// One async request/response connection to Core.
-pub struct AsyncConnection {
-    conn: IpcConnection,
-    next_id: u64,
-    timeout: Duration,
-}
-
-impl AsyncConnection {
-    pub async fn connect(socket: &str) -> Result<Self, ClientError> {
-        Self::connect_with_timeouts(socket, DEFAULT_CONNECT_TIMEOUT, DEFAULT_CALL_TIMEOUT).await
-    }
-
-    pub async fn connect_with_timeout(socket: &str, timeout: Duration) -> Result<Self, ClientError> {
-        Self::connect_with_timeouts(socket, DEFAULT_CONNECT_TIMEOUT, timeout).await
-    }
-
-    pub async fn connect_with_timeouts(
-        socket: &str,
-        connect_timeout: Duration,
-        call_timeout: Duration,
-    ) -> Result<Self, ClientError> {
-        let conn = tokio::time::timeout(connect_timeout, IpcConnection::connect(socket))
-            .await
-            .map_err(|_| {
-                ClientError::core_unavailable(
-                    socket,
-                    format!("connect timed out after {} ms", connect_timeout.as_millis()),
-                )
-            })?
-            .map_err(|e| ClientError::core_unavailable(socket, e))?;
-        Ok(Self {
-            conn,
-            next_id: 1,
-            timeout: call_timeout,
-        })
-    }
-
-    pub async fn call(&mut self, body: Request) -> Result<Response, ClientError> {
-        let id = self.next_id;
-        self.next_id = self.next_id.wrapping_add(1);
-        let response = tokio::time::timeout(self.timeout, self.conn.request(id, body))
-            .await
-            .map_err(|_| {
-                ClientError::with_extra(
-                    IPC_TIMEOUT,
-                    format!(
-                        "Core request timed out after {} ms",
-                        self.timeout.as_millis()
-                    ),
-                    serde_json::json!({"timeout_ms": self.timeout.as_millis() as u64}),
-                )
-            })?
-            .map_err(ClientError::ipc_error)?;
-        match response {
-            Response::Error { code, message, details } => {
-                Err(ClientError::from_core_details(code, message, details))
-            }
-            other => Ok(other),
-        }
-    }
-}
+pub use crate::async_connection::AsyncConnection;
 
 /// Cloneable async Core client with a fixed audit `source`.
 #[derive(Debug, Clone)]
@@ -111,15 +52,18 @@ pub struct AsyncClient {
     client_name: String,
     call_timeout: Duration,
     connect_timeout: Duration,
+    shared: SharedAsyncPool,
 }
 
 impl AsyncClient {
     /// Create a client for `socket` with a fixed source (MCP adapter passes
     /// [`ClientSource::Mcp`], SDK passes [`ClientSource::Sdk`]). Never launches Core.
     pub fn new(socket: impl Into<String>, source: ClientSource) -> Self {
+        let socket = socket.into();
         let client_name = source_name(source).to_string();
         Self {
-            socket: socket.into(),
+            shared: SharedAsyncPool::new(socket.clone()),
+            socket,
             source,
             client_name,
             call_timeout: DEFAULT_CALL_TIMEOUT,
@@ -162,8 +106,9 @@ impl AsyncClient {
         self.source
     }
 
-    async fn connect(&self) -> Result<AsyncConnection, ClientError> {
-        AsyncConnection::connect_with_timeouts(&self.socket, self.connect_timeout, self.call_timeout)
+    async fn connect(&self) -> Result<SharedHandle, ClientError> {
+        self.shared
+            .connect(self.connect_timeout, self.call_timeout)
             .await
     }
 
@@ -189,7 +134,7 @@ impl AsyncClient {
         }
     }
 
-    async fn hello_on(&self, conn: &mut AsyncConnection) -> Result<HelloInfo, ClientError> {
+    async fn hello_on(&self, conn: &mut SharedHandle) -> Result<HelloInfo, ClientError> {
         let hello = conn
             .call(Request::SystemHello {
                 client_name: self.client_name.clone(),
@@ -384,6 +329,22 @@ impl AsyncClient {
         match conn.call(Request::ProfileList).await? {
             Response::Profiles(profiles) => Ok(ProfileListResult { profiles }),
             other => Err(unexpected_response("profiles", &other)),
+        }
+    }
+
+    /// Lightweight Profile revision check (`profile.revision`) for cache
+    /// invalidation without transferring Profile content.
+    pub async fn profile_revision(&self, id: &str) -> Result<u64, ClientError> {
+        crate::params::require_non_empty("id", id)?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::ProfileRevision {
+                id: id.to_string(),
+            })
+            .await?
+        {
+            Response::ProfileRevision { revision } => Ok(revision),
+            other => Err(unexpected_response("profileRevision", &other)),
         }
     }
 
@@ -796,36 +757,106 @@ impl AsyncClient {
         }
     }
 
+    async fn wait_snapshot_match(
+        &self,
+        params: &SessionWaitParams,
+    ) -> Result<Option<WaitMatch>, ClientError> {
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionSnapshot {
+                session_id: params.session_id.clone(),
+            })
+            .await?
+        {
+            Response::Snapshot(snapshot) => {
+                if snapshot_text(&snapshot).contains(&params.text) {
+                    Ok(Some(WaitMatch {
+                        matched: true,
+                        session_id: snapshot.session_id,
+                        seq: snapshot.seq,
+                        revision: snapshot.revision,
+                        text: params.text.clone(),
+                    }))
+                } else {
+                    Ok(None)
+                }
+            }
+            other => Err(unexpected_response("snapshot", &other)),
+        }
+    }
+
+    async fn open_wait_events(
+        &self,
+        session_id: &str,
+    ) -> Result<crate::events::AsyncEventConnection, ClientError> {
+        let mut conn = crate::events::AsyncEventConnection::connect_with_timeouts(
+            &self.socket,
+            self.source,
+            self.connect_timeout,
+            self.call_timeout,
+        )
+        .await?;
+        conn = conn.with_client_name(self.client_name.clone());
+        conn.session_set_visible(&[session_id.to_string()]).await?;
+        Ok(conn)
+    }
+
+    /// Wait until `text` appears in the rendered snapshot (`session.wait`).
+    /// Event-driven: a dedicated visibility-filtered connection wakes the
+    /// waiter on terminal deltas/resync instead of polling the full viewport
+    /// every `interval_ms`; snapshots are taken only on wakeups (plus a final
+    /// race-free check at the deadline). `interval_ms` remains the fallback
+    /// cadence only if the event connection cannot be established.
     pub async fn session_wait(&self, params: SessionWaitParams) -> Result<WaitMatch, ClientError> {
         let options = params.resolve()?;
-        let interval = Duration::from_millis(options.interval_ms);
         let deadline = Instant::now() + Duration::from_millis(options.timeout_ms);
-        let mut conn = self.connect().await?;
-        loop {
-            match conn
-                .call(Request::SessionSnapshot {
-                    session_id: params.session_id.clone(),
-                })
-                .await?
-            {
-                Response::Snapshot(snapshot) => {
-                    if snapshot_text(&snapshot).contains(&params.text) {
-                        return Ok(WaitMatch {
-                            matched: true,
-                            session_id: snapshot.session_id,
-                            seq: snapshot.seq,
-                            revision: snapshot.revision,
-                            text: params.text,
-                        });
-                    }
-                }
-                other => return Err(unexpected_response("snapshot", &other)),
+        if let Some(matched) = self.wait_snapshot_match(&params).await? {
+            return Ok(matched);
+        }
+        let mut events = self.open_wait_events(&params.session_id).await.ok();
+        if events.is_some() {
+            // Close the race between the first snapshot and visibility setup.
+            if let Some(matched) = self.wait_snapshot_match(&params).await? {
+                return Ok(matched);
             }
+        }
+        loop {
             let now = Instant::now();
             if now >= deadline {
                 break;
             }
-            tokio::time::sleep(interval.min(deadline.saturating_duration_since(now))).await;
+            let remaining = deadline.saturating_duration_since(now);
+            match events.as_mut() {
+                Some(conn) => match tokio::time::timeout(remaining, conn.next_event()).await {
+                    Ok(Ok(Event::TerminalDelta(delta)))
+                        if delta.session_id == params.session_id =>
+                    {
+                        if let Some(matched) = self.wait_snapshot_match(&params).await? {
+                            return Ok(matched);
+                        }
+                    }
+                    Ok(Ok(Event::TerminalResync { session_id, .. }))
+                        if session_id == params.session_id =>
+                    {
+                        if let Some(matched) = self.wait_snapshot_match(&params).await? {
+                            return Ok(matched);
+                        }
+                    }
+                    Ok(Ok(_)) => {}
+                    Ok(Err(_)) => events = None,
+                    Err(_) => break,
+                },
+                None => {
+                    let interval = Duration::from_millis(options.interval_ms);
+                    tokio::time::sleep(interval.min(remaining)).await;
+                    if let Some(matched) = self.wait_snapshot_match(&params).await? {
+                        return Ok(matched);
+                    }
+                }
+            }
+        }
+        if let Some(matched) = self.wait_snapshot_match(&params).await? {
+            return Ok(matched);
         }
         Err(crate::client_blocking::wait_timeout_error(
             &params,
@@ -1025,88 +1056,4 @@ impl AsyncClient {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use rabby_protocol::Request;
-
-    fn unique_socket(prefix: &str) -> String {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        format!("{prefix}-{}-{nanos}", std::process::id())
-    }
-
-    #[tokio::test]
-    async fn session_open_directory_uses_protocol_request() {
-        use rabby_protocol::{ConnectionType, Message, SessionInfo, SessionState};
-
-        let socket = unique_socket("rabby-cc-async-open-dir");
-        let listener = rabby_ipc::IpcListener::bind(&socket).await.unwrap();
-        let server = tokio::spawn(async move {
-            let mut conn = listener.accept().await.unwrap();
-            let Message::Request { id, body } = conn.read_message().await.unwrap() else {
-                panic!("expected request");
-            };
-            assert!(matches!(
-                body,
-                Request::SessionOpenDirectory { directory } if directory == "/tmp/work"
-            ));
-            conn.write_message(&Message::Response {
-                id,
-                body: Response::Session(SessionInfo {
-                    id: "s-async-dir".into(),
-                    profile_id: "windows-pwsh".into(),
-                    state: SessionState::Connected,
-                    connection_type: ConnectionType::Local,
-                    profile_revision: 2,
-                    recording: false,
-                    display_name: "Local Shell".into(),
-                    alias: None,
-                }),
-            })
-            .await
-            .unwrap();
-        });
-        let client = AsyncClient::new(socket, ClientSource::Mcp);
-        let err = client.session_open_directory(" ").await.unwrap_err();
-        assert_eq!(err.code, "invalid_argument");
-        let result = client.session_open_directory("/tmp/work").await.unwrap();
-        assert_eq!(result.session_id, "s-async-dir");
-        assert_eq!(result.profile_id, "windows-pwsh");
-        server.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn hung_core_request_times_out_with_structured_ipc_timeout() {
-        let socket = unique_socket("rabby-core-client-timeout");
-        let listener = rabby_ipc::IpcListener::bind(&socket).await.unwrap();
-        // Accept and hold the connection open without replying.
-        let server = tokio::spawn(async move {
-            let _conn = listener.accept().await.unwrap();
-            tokio::time::sleep(Duration::from_secs(5)).await;
-        });
-
-        let mut conn = AsyncConnection::connect_with_timeout(&socket, Duration::from_millis(80))
-            .await
-            .unwrap();
-        let started = Instant::now();
-        let err = conn.call(Request::SystemMetrics).await.unwrap_err();
-        assert_eq!(err.code, IPC_TIMEOUT);
-        assert!(started.elapsed() < Duration::from_secs(2), "timeout must be prompt");
-        let value = err.to_value();
-        assert_eq!(value["code"], IPC_TIMEOUT);
-        assert_eq!(value["timeout_ms"], 80);
-        assert!(err.message.contains("timed out"));
-        server.abort();
-
-        assert!(
-            DEFAULT_CALL_TIMEOUT >= Duration::from_secs(10),
-            "default timeout must allow slow SSH opens while still bounding hangs"
-        );
-        let client = AsyncClient::new("unused", ClientSource::Mcp);
-        assert_eq!(client.call_timeout(), DEFAULT_CALL_TIMEOUT);
-        let custom = client.with_call_timeout(Duration::from_millis(250));
-        assert_eq!(custom.call_timeout(), Duration::from_millis(250));
-    }
-}
+mod tests;
