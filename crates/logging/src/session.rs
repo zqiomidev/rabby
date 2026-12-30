@@ -254,27 +254,43 @@ impl SessionLogSink {
                     )
                 };
                 let mut out = String::new();
-                for ch in text.chars() {
+                // `\r`/`\n` are ASCII and can never appear inside a UTF-8
+                // multi-byte sequence, so scan bytes for terminators and copy
+                // whole non-newline segments in one `push_str` instead of
+                // iterating character by character on the Actor thread.
+                let bytes = text.as_bytes();
+                let mut i = 0;
+                while i < bytes.len() {
                     if skip_lf {
                         skip_lf = false;
-                        if ch == '\n' {
+                        if bytes[i] == b'\n' {
+                            i += 1;
                             continue;
                         }
                     }
-                    if ch == '\n' || ch == '\r' {
+                    let start = i;
+                    while i < bytes.len() && bytes[i] != b'\r' && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                    if i > start {
+                        self.append_line_segment(
+                            &mut out,
+                            &mut line,
+                            &text[start..i],
+                            stream,
+                            ts.as_deref(),
+                        );
+                    }
+                    if i < bytes.len() {
+                        let ch = bytes[i];
                         self.format_line(&mut out, stream, &line, ts.as_deref());
                         line.clear();
-                        if ch == '\r' {
+                        if ch == b'\r' {
                             // Swallow the LF of a CRLF pair even if it arrives
                             // in the next chunk.
                             skip_lf = true;
                         }
-                    } else {
-                        line.push(ch);
-                        if line.len() >= MAX_BUFFERED_LINE_BYTES {
-                            self.format_line(&mut out, stream, &line, ts.as_deref());
-                            line.clear();
-                        }
+                        i += 1;
                     }
                 }
                 let state = self.stream_state(stream);
@@ -283,6 +299,27 @@ impl SessionLogSink {
                 if !out.is_empty() {
                     self.writer.enqueue(out.into_bytes());
                 }
+            }
+        }
+    }
+
+    fn append_line_segment(
+        &self,
+        out: &mut String,
+        line: &mut String,
+        segment: &str,
+        stream: Stream,
+        ts: Option<&str>,
+    ) {
+        if line.len() + segment.len() < MAX_BUFFERED_LINE_BYTES {
+            line.push_str(segment);
+            return;
+        }
+        for ch in segment.chars() {
+            line.push(ch);
+            if line.len() >= MAX_BUFFERED_LINE_BYTES {
+                self.format_line(out, stream, line, ts);
+                line.clear();
             }
         }
     }
@@ -313,24 +350,21 @@ impl SessionLogSink {
                 out.push('\n');
             }
             SessionLogFormat::Jsonl => {
-                let mut obj = serde_json::Map::new();
+                // serde_json::Map's default BTreeMap ordering is
+                // component < level < message < session_id < ts. Write the
+                // same JSON directly to avoid allocating a Map plus 5 cloned
+                // Value::Strings per line on the Actor hot path.
+                out.push_str("{\"component\":");
+                push_json_string(out, stream.component());
+                out.push_str(",\"level\":\"info\",\"message\":");
+                push_json_string(out, line);
+                out.push_str(",\"session_id\":");
+                push_json_string(out, &self.session_id);
                 if let Some(ts) = ts {
-                    obj.insert("ts".into(), serde_json::Value::String(ts.to_string()));
+                    out.push_str(",\"ts\":");
+                    push_json_string(out, ts);
                 }
-                obj.insert("level".into(), serde_json::Value::String("info".into()));
-                obj.insert(
-                    "component".into(),
-                    serde_json::Value::String(stream.component().into()),
-                );
-                obj.insert(
-                    "session_id".into(),
-                    serde_json::Value::String(self.session_id.clone()),
-                );
-                obj.insert("message".into(), serde_json::Value::String(line.to_string()));
-                if let Ok(s) = serde_json::to_string(&serde_json::Value::Object(obj)) {
-                    out.push_str(&s);
-                    out.push('\n');
-                }
+                out.push_str("}\n");
             }
             SessionLogFormat::Raw => {
                 out.push_str(line);
@@ -387,20 +421,36 @@ fn unique_log_prefix(dir: &std::path::Path, stem: &str) -> String {
 /// Decode bytes to text while carrying an incomplete UTF-8 sequence over to
 /// the next chunk; invalid sequences become U+FFFD (lossy).
 fn decode_chunk(carry: &mut Vec<u8>, bytes: &[u8]) -> String {
+    // Fast path: no carried bytes and valid UTF-8 -> single allocation and
+    // no Vec growth/clear on the carry buffer.
+    if carry.is_empty() {
+        return match std::str::from_utf8(bytes) {
+            Ok(s) => s.to_owned(),
+            Err(e) if e.error_len().is_none() => {
+                let valid = e.valid_up_to();
+                carry.extend_from_slice(&bytes[valid..]);
+                std::str::from_utf8(&bytes[..valid])
+                    .map(str::to_owned)
+                    .unwrap_or_default()
+            }
+            Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+        };
+    }
     carry.extend_from_slice(bytes);
     match std::str::from_utf8(carry) {
         Ok(s) => {
-            let out = s.to_string();
+            let out = s.to_owned();
             carry.clear();
             out
         }
         Err(e) if e.error_len().is_none() => {
             let valid = e.valid_up_to();
             let out = std::str::from_utf8(&carry[..valid])
-                .map(str::to_string)
+                .map(str::to_owned)
                 .unwrap_or_default();
-            let tail: Vec<u8> = carry[valid..].to_vec();
-            *carry = tail;
+            // Drain in place so the carry buffer keeps its capacity instead of
+            // reallocating a fresh Vec on every split UTF-8 sequence.
+            carry.drain(..valid);
             out
         }
         Err(_) => {
@@ -409,6 +459,29 @@ fn decode_chunk(carry: &mut Vec<u8>, bytes: &[u8]) -> String {
             out
         }
     }
+}
+
+/// Append a JSON string literal escaping exactly the characters `serde_json`
+/// escapes, without building an intermediate `String`.
+fn push_json_string(out: &mut String, s: &str) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
 }
 
 impl Drop for SessionLogSink {
@@ -837,5 +910,39 @@ INFO output next
         };
         let res = SessionLogSink::with_clock("s-8", "prof", config, clock, 8);
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn push_json_string_matches_serde_json_escaping() {
+        let samples = [
+            "",
+            "plain",
+            "quote \" backslash \\ slash /",
+            "ctrl \x00 \x01 \x08 \x0c \n \r \t \x1f",
+            "unicode 中 \u{1f600} \u{2028}",
+        ];
+        for sample in samples {
+            let mut out = String::new();
+            push_json_string(&mut out, sample);
+            let expected = serde_json::to_string(sample).unwrap();
+            assert_eq!(out, expected, "sample={sample:?}");
+        }
+    }
+
+    #[test]
+    fn decode_chunk_fast_path_and_carry_are_equivalent() {
+        // Valid UTF-8 with no carry: no leftover carry bytes.
+        let mut carry = Vec::new();
+        assert_eq!(decode_chunk(&mut carry, b"hello "), "hello ");
+        assert!(carry.is_empty());
+        // Split multi-byte UTF-8 across chunks is carried and reassembled.
+        let zh = "中".as_bytes();
+        assert_eq!(decode_chunk(&mut carry, &zh[..2]), "");
+        assert_eq!(carry, &zh[..2]);
+        assert_eq!(decode_chunk(&mut carry, &zh[2..]), "中");
+        assert!(carry.is_empty());
+        // Invalid UTF-8 becomes U+FFFD and does not poison the carry.
+        assert_eq!(decode_chunk(&mut carry, b"a\xffb"), "a\u{fffd}b");
+        assert!(carry.is_empty());
     }
 }
