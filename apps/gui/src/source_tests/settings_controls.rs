@@ -847,3 +847,81 @@ fn about_update_controls_are_wired_and_use_shared_progress_bar() {
         }
     }
 }
+
+#[test]
+fn appearance_terminal_preview_is_pinned_and_reuses_terminal_font_resolution() {
+    let appearance = source("gpu_app/settings_view/appearance.rs");
+    let preview = source("gpu_app/settings_view/preview.rs");
+    let layout = source("gpu_app/widgets/layout.rs");
+    let zh = file("locales/zh-CN.yaml");
+    let en = file("locales/en-US.yaml");
+
+    // PageShell supports pinned children above an independently scrolling body.
+    assert!(layout.contains("pinned: Vec<AnyElement>"));
+    assert!(layout.contains("pub fn pinned("));
+    assert!(layout.contains("min_h(rp(0.0))"));
+    assert!(layout.contains("flex_shrink_0()"));
+    assert!(layout.contains("overflow_y_scroll()"));
+
+    // Appearance → Terminal pins title + tabs + preview card outside the scroll
+    // area while the three settings cards form the scrolling controls child.
+    let shell_start = appearance
+        .find("fn render_settings_appearance")
+        .expect("render_settings_appearance");
+    let shell_end = appearance
+        .find("fn render_appearance_interface_tab")
+        .expect("render_appearance_interface_tab");
+    let shell_fn = &appearance[shell_start..shell_end];
+    assert!(shell_fn.contains("PageShell::new"));
+    assert!(shell_fn.contains(".pinned(tabs)"));
+    assert!(shell_fn.contains(".pinned(parts.preview)"));
+    assert!(shell_fn.contains(".child(parts.controls)"));
+    assert!(!shell_fn.contains("render_font_preview("));
+
+    let tab_start = appearance
+        .find("fn render_appearance_terminal_tab")
+        .expect("render_appearance_terminal_tab");
+    let tab_fn = &appearance[tab_start..];
+    assert!(tab_fn.contains("render_font_preview("));
+    assert!(tab_fn.contains("settings.appearance.preview"));
+    assert!(tab_fn.contains("TerminalTabParts { preview: preview_card, controls }"));
+    for section in [
+        "settings.appearance.section.terminal_font",
+        "settings.appearance.section.style",
+        "settings.appearance.section.cursor",
+    ] {
+        assert!(tab_fn.contains(section), "terminal tab missing {section}");
+    }
+    // The preview card precedes the control cards in source order so it stays
+    // pinned while the controls scroll.
+    assert!(
+        tab_fn.find("preview_card").unwrap() < tab_fn.find("let controls").unwrap(),
+        "preview card must be constructed as the pinned part before controls"
+    );
+
+    // Preview uses the shared terminal font spec + GPUI text metrics instead of
+    // raw family strings or approximate cell widths.
+    assert!(preview.contains("fn preview_font_spec("));
+    assert!(preview.contains("terminal_font_spec(settings, appearance)"));
+    assert!(preview.contains("TerminalMetrics::measure(window, &spec)"));
+    assert!(preview.contains("font_preview_lines("));
+    assert!(preview.contains("FALLBACK_SAMPLE"));
+    assert!(preview.contains("preview_font_weight("));
+    assert!(preview.contains("preview_summary"));
+    assert!(preview.contains("preview_sample_locale"));
+    assert!(!preview.contains("font_size * 0.6"));
+    assert!(!preview.contains("style.font_family"));
+    assert!(!preview.contains("settings.mono_font"));
+
+    // Locale samples + summary strings exist in both locales and differ by language.
+    for text in [zh, en] {
+        for key in ["preview_summary:", "preview_sample_locale:"] {
+            assert!(text.contains(key), "missing preview locale key {key}");
+        }
+    }
+    assert!(zh.contains("快速终端"));
+    assert!(en.contains("The quick brown fox"));
+    for placeholder in ["%{family}", "%{size}", "%{weight}", "%{bold}", "%{line_height}"] {
+        assert!(zh.contains(placeholder) && en.contains(placeholder), "missing {placeholder}");
+    }
+}
