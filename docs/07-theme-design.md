@@ -29,7 +29,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `bg.terminal` | 终端默认背景 |
 | `bg.selection` | 文本选区 |
 | `bg.hover` | 列表 hover |
-| `bg.active` | 当前项背景 |
+| `bg.active` | 当前项/激活标签背景（顶部标签选中态与 `text.primary` 文本、`accent.primary` 下划线组合，保证所有主题下对比度） |
 
 ### 2.2 文本
 
@@ -54,7 +54,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 
 | Token | 用途 |
 | --- | --- |
-| `accent.primary` | 主操作、选中态 |
+| `accent.primary` | 主操作、选中态（含顶部激活标签底部指示条） |
 | `accent.secondary` | 次强调 |
 | `status.success` | 成功、已连接 |
 | `status.warning` | 警告、重连中 |
@@ -768,7 +768,7 @@ UI 间距、行高、控件高度、圆角与字号由主题 `metrics:` 令牌�
 - GUI 启动时验证所有必需 Token 与 metrics 范围（`ResolvedTheme::validate_required`）。
 
 - 主题切换通过修改 Global Profile 的 `app.theme`，不通过设置窗口；修改配置文件中的 `tokens:` / `icons:` / `metrics:` 即可换肤与调整疏密。
-- **主题导入**：GUI「外观 → 配色方案」的「导入主题」按钮通过原生文件选择器选取 `.yaml` / `.yml` / `.json`（仅普通文件、UTF-8、≤ 1 MiB）。`gpui-pre 0.3.12` 的 `PathPromptOptions` 不支持按扩展名过滤原生文件选择器，因此选择器提示文本标注可接受扩展名，选择后在读取前校验扩展名（缺失扩展名单独报错，其他扩展名给出明确提示），未通过校验的文件不读取、不落盘。
+- **主题导入**：GUI「外观 → 配色方案」的「导入主题」按钮通过原生文件选择器选取 `.yaml` / `.yml` / `.json`（仅普通文件、UTF-8、≤ 1 MiB）。Windows 使用原生文件对话框精确筛选主题格式（`Theme files (*.yaml;*.yml;*.json)`，不再出现通用文件类型大列表或“所有文件”）；其他平台因 `gpui-pre 0.3.12` 的 `PathPromptOptions` 不支持按扩展名过滤，由选择器提示文本标注可接受扩展名并在选择后校验（缺失扩展名单独报错，其他扩展名给出明确提示），未通过校验的文件不读取、不落盘。
   - 文件名规范化：扩展名大小写不敏感；主题 id/name 由 `file_stem` 推导时移除 `.yaml`/`.yml`/`.json`/`.theme` 等已知后缀链（如 `Ocean Breeze.theme.yaml` → name `Ocean Breeze`、id `ocean-breeze`），分隔符规范为空格；非 ASCII 或纯标点文件名保留合法显示名（无可用名称时回退 `Imported Theme`），id 仅由 ASCII 字母/数字/`-`/`_` 组成（无法生成时回退 `theme`，冲突时以数字后缀重命名）。
   - Rabby 主题 YAML：要求 `schema_version: 1`（整数）、`kind: theme`、合法 `id`（字母/数字/`-`/`_`，≤128）与 `name`，可选 `mode`（`dark`/`light`，缺省按 `extends` 或背景亮度推断）、`extends`、`tokens`/`ansi`/`icons`/`metrics`；YAML/JSON 语法解析失败、schema 字段类型或分区形态错误（非映射/非十六进制字符串）、未知字段、未知 token/图标键/metrics、非法颜色/尺寸、缺失必需 token/ANSI/metrics、继承循环或父主题缺失均在落盘前拒绝并返回明确错误。
   - 常见终端配色 JSON/YAML：识别 Windows Terminal color scheme（含单元素 `schemes` 列表）与 Tabby 风格 `colors` 映射（`background`/`foreground`/`cursorColor`/`selectionBackground`/`black`..`brightWhite` 等），映射到语义 `tokens` 与 ANSI 16 色并规范化输出 `kind: theme` YAML；无法识别或颜色非法时给出明确错误且不落盘。

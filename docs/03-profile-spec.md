@@ -310,25 +310,21 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
   logging:
     level: info
     terminal_input: false
-    environment: false
     timezone: local
     app:
       enabled: true
-      rotation:
-        schedule: daily
-        max_size_mb: 20
-        max_files: 10
-        max_age_days: 14
-        compress: false
+      # dir: <data-root>/logs
+      format: text              # text | jsonl（轮转固定 5 × 1 MiB，不提供 rotation；默认文件 logs/rabby.log）
     sessions:
       feature_enabled: true   # 会话日志功能总开关（默认 true）；false 时不自动录制且隐藏录制入口
       enabled: false          # 持久化“默认开启录制”标志：true 时新会话自动录制（状态栏可实时开关）
-      format: raw             # raw | text | jsonl（raw 忽略时间戳/空行跳过）
+      format: raw             # raw | text | jsonl（raw 忽略时间戳/空行跳过/ANSI 剥离）
       timestamps: true        # 仅 text/jsonl 生效
       timestamp_template: "{rfc3339}"   # 内容时间戳模板（docs/08 §2）
       filename_template: "{profile}-{session}"  # 文件名主干模板（docs/08 §2）
       scope: output           # output | input | both（记录范围）
       skip_empty_lines: false # text/jsonl 跳过空行
+      strip_ansi: true        # text/jsonl 剥离 ANSI/控制序列（默认 true）；raw 忽略
       group_dirs: false       # 按 Profile 分组创建子目录（默认关闭）
       rotation:
         schedule: daily
@@ -345,6 +341,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         style: { fg: "#FF6B6B", bold: true }
         priority: 100
     highlight_default_group: default   # 缺省/空/default=隐式默认组；命名组 id=该组作为默认组（见 docs/08 §6）
+    highlight_default_name: 常用规则   # 可选：隐式默认高亮组显示名（空回退本地化「默认组」；≤64 字符/无控制字符，见 docs/08 §6）
 
 详细字段/轮转/高亮规则见 [08-logging.md](08-logging.md)。
   ```
@@ -819,7 +816,7 @@ Profile 可以覆盖全局外观：
         max_size_mb: 50
   ```
 
-`runtime.logging` 覆盖 `global.logging.sessions` 的开关/格式/时间戳/轮转；默认会话日志关闭，开启前提示可能记录敏感输出。`global.logging.sessions.feature_enabled` 是会话日志功能总开关（默认 `true`）：为 `false` 时不自动录制（覆盖 `enabled`、分组/会话默认与 `runtime.logging`），显式 `session.logging` 开启返回 `logging_disabled`，热更新关闭时停止当前录制，GUI 隐藏会话日志配置内容与状态栏录制入口但保留会话日志子配置。`global.logging.sessions.enabled: true` 是持久化的“默认开启录制”标志：功能开启时新建会话自动开始录制；GUI 右下角状态栏的录制开关可对当前会话实时开始/停止（写入同一安全会话日志目录，权限/秘密永不出现在日志中），不会改变默认标志。`logging.sessions` 还支持 `filename_template`/`timestamp_template`/`scope`/`skip_empty_lines`/`group_dirs` 与轮转字段 `max_duration_hours`/`max_lines`（模板变量、`raw` 语义与分组目录规则见 [08-logging.md](08-logging.md) §2–§4）。
+`runtime.logging` 覆盖 `global.logging.sessions` 的开关/格式/时间戳/轮转；默认会话日志关闭，开启前提示可能记录敏感输出。`global.logging.sessions.feature_enabled` 是会话日志功能总开关（默认 `true`）：为 `false` 时不自动录制（覆盖 `enabled`、分组/会话默认与 `runtime.logging`），显式 `session.logging` 开启返回 `logging_disabled`，热更新关闭时停止当前录制，GUI 隐藏会话日志配置内容与状态栏录制入口但保留会话日志子配置。`global.logging.sessions.enabled: true` 是持久化的“默认开启录制”标志：功能开启时新建会话自动开始录制；GUI 右下角状态栏的录制开关可对当前会话实时开始/停止（写入同一安全会话日志目录，权限/秘密永不出现在日志中），不会改变默认标志。`logging.sessions` 还支持 `filename_template`/`timestamp_template`/`scope`/`skip_empty_lines`/`strip_ansi`/`group_dirs` 与轮转字段 `max_duration_hours`/`max_lines`（模板变量、`raw` 语义与分组目录规则见 [08-logging.md](08-logging.md) §2–§4）。`logging.environment` 已移除，配置中出现按未知字段（`deny_unknown_fields`）拒绝。
 
 `restart_on_profile_change`：`none` / `new-sessions-only` / `restart` / `prompt`。
 

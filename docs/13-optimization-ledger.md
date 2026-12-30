@@ -101,6 +101,8 @@ tags: [process, ledger, improvement]
 | 2026-12-30 | pre-commit 工具二进制缓存（`scripts/dev/repo-tool.sh`） | 修复 pre-commit 直接 `cargo run` 与并行 worktree 争用共享 Cargo target 锁导致提交阻塞/超时中止的问题：工具经 `.deps/bin`（gitignore）预编译二进制执行，`tools`/`crates`/`Cargo.toml`/`Cargo.lock` 变更时自动经 `cargo-parallel.sh build` 重建并刷新缓存；pre-commit 三项检查改走缓存；`AGENTS.md`、`docs/11-i18n.md` §6、`docs/16-repo-guard.md` §6 同步说明。验证：`rabby-docs`/`rabby-i18n`/`rabby-guard` 缓存执行均通过且耗时约 1–2s/项；未跑 E2E。 |
 | 2026-12-30 | 终端换行统一、剪贴板完善与括号粘贴接线（WT2 `feat/terminal-input-clipboard`） | 删除 `connection.line_ending`/`terminal.line_ending`/`terminal.local_echo` 并同步模板/检测/表单/文档/测试；串口适配器字节透明（0xFF/hex 安全、无 lossy/二次换行），Telnet 严格 NVT（裸 CR/LF→CRLF、0xFF 转义）与缺省默认 local-echo/crlf；GUI 剪贴板全部入口统一 CR 归一化/Tabby trim/多行确认共享 Dialog（`terminal.warn_on_multiline_paste` 默认 true，根捕获层独占 Esc/Enter）/括号粘贴仅按实际 DECSET 2004；新增 `terminal.ctrl_c`、`Ctrl+Insert`/`Shift+Insert` 默认键位；协议 `TerminalModes` + `PROTOCOL_VERSION=2`；验证 GUI lib 292 passed/1 ignored、GUI no-default 213 passed/1 ignored、受影响 crate 单测与 docs/i18n/conventions 通过（按用户约束未跑真机 GUI/e2e） |
 
+| 2026-12-30 | 日志/i18n/UI 控件缺陷与运维日志命名（logging-i18n-settings） | 默认运维日志改 `rabby.log`（Core/日志默认与 e2e 临时日志同步）；locale Core 术语/键改「后台服务」/`daemon_*` 且 `grep -in core apps/gui/locales` 无结果，`status_bar`/`term_menu` 硬编码中文改 locale；新增 `logging.sessions.strip_ansi`（纯函数跨块状态机 + GUI/Profile 校验/测试/文档）并移除无效 `logging.environment`、修正 docs/03 `logging.app.rotation` 漂移；新增 `logging.highlight_default_name` 及默认组重命名（复用组对话框、不提供删除）；修复下拉/菜单/状态段行高裁剪 descender、顶栏激活标签语义令牌对比度（含主题对比度测试）、统一 `OpenFolderField` 打开/选择/导入图标与日志目录打开+选择、主题导入精确文件筛选（Windows `GetOpenFileNameW` filter）；同步 docs/03/07/08/09/12 与测试；未跑真机 e2e/daemon（遵守无头验证约束） |
+
 ## 5. 新增条目模板
 
 ```markdown
