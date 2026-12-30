@@ -780,6 +780,9 @@ function Disable-Ime {
 function Start-GuiWindow {
   $e = $script:E2E
   Write-Host "[gui-e2e][$($e.Module)] starting GUI"
+  # A fresh GUI process starts on the default General settings page; clear any
+  # active-page tracker left from a previous GUI process or E2E module.
+  $script:E2ESettingsActivePage = $null
   $e.Hwnd = [IntPtr]::Zero
   $e.Width = 0
   $e.Height = 0
@@ -1043,6 +1046,14 @@ function Wait-E2EUiaAbsent {
   return $false
 }
 
+function Wait-TerminalMounted {
+  param([string]$SessionId, [int]$TimeoutMs = 8000)
+  $termId = "terminal-$SessionId"
+  $el = Wait-E2EUiaId -Id $termId -TimeoutMs $TimeoutMs
+  if ($null -eq $el) { Fail "terminal surface not mounted for $SessionId ($termId)" }
+  return $el
+}
+
 function Find-E2EUiaPrefix {
   param([string]$Prefix, [int]$TimeoutMs = 300)
   $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
@@ -1225,13 +1236,13 @@ function Set-E2EEditAt {
 }
 
 function Select-E2EUiaDropdown {
-  param([string]$TriggerId, [int]$RowIndex, [int]$TimeoutMs = 5000)
-  $rowId = "settings-dropdown-$RowIndex"
+  param([string]$TriggerId, [int]$RowIndex, [int]$TimeoutMs = 5000, [string]$RowIdPrefix = "")
+  $rowId = if ($RowIdPrefix) { "$RowIdPrefix-$RowIndex" } else { "settings-dropdown-$RowIndex" }
   $row = $null
   for ($attempt = 1; $attempt -le 3; $attempt++) {
     Click-E2EUiaId $TriggerId $TimeoutMs | Out-Null
     $row = Wait-E2EUiaId -Id $rowId -TimeoutMs 1200
-    if ($null -eq $row) {
+    if ($null -eq $row -and -not $RowIdPrefix) {
       # Connections page dropdown rows use the shared ui-dropdown-row-N id.
       $rowId = "ui-dropdown-row-$RowIndex"
       $row = Wait-E2EUiaId -Id $rowId -TimeoutMs 1200
@@ -1329,7 +1340,16 @@ function Open-ProfilePicker {
 function Open-Settings {
   $e = $script:E2E
   for ($attempt = 1; $attempt -le 4; $attempt++) {
-    if ($null -ne (Find-E2EUiaId -Id "settings-nav-general" -TimeoutMs 150)) { return }
+    if ($null -ne (Find-E2EUiaId -Id "settings-nav-general" -TimeoutMs 150)) {
+      # Settings opened (possibly on a previous attempt whose 300ms probe
+      # timed out). A fresh open shows the default General page, so keep the
+      # active-page tracker in sync or Open-SettingsPage "general" would
+      # compare identical region hashes and fail.
+      if ($null -eq $script:E2ESettingsActivePage -or $script:E2ESettingsActivePage -eq "") {
+        $script:E2ESettingsActivePage = "general"
+      }
+      return
+    }
     $gear = Find-E2EUiaId -Id "open-global" -TimeoutMs 400
     if ($null -ne $gear) {
       $pt = Get-E2EUiaPoint -Id "open-global" -TimeoutMs 500
