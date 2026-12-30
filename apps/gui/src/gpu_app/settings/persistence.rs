@@ -224,7 +224,11 @@ impl GuiApp {
         let preserve_layout = self.settings_dirty;
         let previous_layout = self.settings.layout.clone();
         let previous_bottom_bar_sessions = self.settings.bottom_bar_visible_sessions.clone();
-        let parsed: GuiSettings = parse_global_settings(content);
+        // One YAML parse feeds both settings views (PERF-10); keystrokes no
+        // longer deserialize the entire `global.yaml` twice.
+        let value = serde_yaml::from_str::<serde_yaml::Value>(content)
+            .unwrap_or(serde_yaml::Value::Null);
+        let parsed: GuiSettings = parse_global_settings_from_value(&value);
         apply_locale(parsed.locale.as_deref());
         self.sync_tray_labels();
         self.settings = parsed;
@@ -239,7 +243,7 @@ impl GuiApp {
             &self.settings.keymap_disabled_bindings,
         );
         self.highlight_cache.invalidate();
-        let extra: ExtraSettings = parse_extra_settings(content);
+        let extra: ExtraSettings = parse_extra_settings_from_value(&value, content);
         self.theme_light = extra.theme_light;
         self.theme_mode = extra.theme_mode;
         self.density = extra.density;
@@ -253,8 +257,12 @@ impl GuiApp {
             .theme
             .clone()
             .unwrap_or_else(|| "graphite-dark".to_string());
-        self.theme_id.clear();
-        self.cached_metrics = None;
+        // `refresh_theme` already no-ops when the resolved theme id is
+        // unchanged. Clearing `theme_id` (and invalidating font metrics) on
+        // every keystroke forced a full theme rebuild even for unrelated edits.
+        if self.resolve_active_theme_id() != self.theme_id {
+            self.cached_metrics = None;
+        }
         self.refresh_theme(cx);
         self.sync_command_rows(cx);
         self.rebuild_picker_items();

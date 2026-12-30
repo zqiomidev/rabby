@@ -488,6 +488,7 @@ impl GuiApp {
     }
 }
 
+#[derive(Debug, Clone)]
 pub(in crate::gpu_app) struct UiGroupDef {
     pub(in crate::gpu_app) id: String,
     pub(in crate::gpu_app) name: String,

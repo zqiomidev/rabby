@@ -10,6 +10,7 @@ impl GuiApp {
     ) -> AnyElement {
         let p = self.palette();
         let page = self.settings_ui.page;
+        self.ensure_settings_inputs_for_page(page, window, cx);
         let nav = self.render_settings_nav(&p, cx);
         let right = if page == SettingsPage::Connections {
             // Connections page: Agent C owns the centered PageShell layout

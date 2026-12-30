@@ -15,7 +15,7 @@
 //! goes through the GUI Core client (`session.input`, `source=gui`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -34,8 +34,12 @@ pub const MAX_GROUPS: usize = 64;
 pub const MAX_COMMANDS_PER_GROUP: usize = 100;
 const DEFAULT_VISIBLE_KEY: &str = "__default__";
 
-fn lock_or_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+fn read_or_recover<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn write_or_recover<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// One quick command inside a `kind: quick-commands` Profile.
@@ -339,7 +343,9 @@ impl QuickCommandsProfile {
 #[derive(Default)]
 struct QuickCommandsState {
     visible: HashMap<String, bool>,
-    profile: QuickCommandsProfile,
+    /// Immutable snapshot replaced only on mutations; render paths clone the
+    /// `Arc` instead of deep-cloning the whole Profile every frame (PERF-10).
+    profile: Arc<QuickCommandsProfile>,
     /// Last Profile state confirmed by Core (`profile.read` or a successful
     /// save); used to roll back optimistic local edits on save failure.
     persisted: QuickCommandsProfile,
@@ -357,15 +363,15 @@ struct QuickCommandsState {
 /// `profile.save` / `profile.create`.
 #[derive(Clone)]
 pub struct QuickCommandsStore {
-    state: Arc<Mutex<QuickCommandsState>>,
+    state: Arc<RwLock<QuickCommandsState>>,
 }
 
 impl QuickCommandsStore {
     pub fn new() -> Self {
         Self {
-            state: Arc::new(Mutex::new(QuickCommandsState {
+            state: Arc::new(RwLock::new(QuickCommandsState {
                 visible: HashMap::new(),
-                profile: QuickCommandsProfile::default(),
+                profile: Arc::new(QuickCommandsProfile::default()),
                 persisted: QuickCommandsProfile::default(),
                 revision: None,
                 loaded: false,
@@ -407,11 +413,11 @@ impl QuickCommandsStore {
     /// Returns `true` when the loaded document differs from the cached one.
     pub fn load_from_profile(&self, yaml: &str, revision: u64) -> Result<bool, String> {
         let parsed = QuickCommandsProfile::parse(yaml)?;
-        let mut state = lock_or_recover(&self.state);
+        let mut state = write_or_recover(&self.state);
         let changed = !state.loaded
             || state.revision != Some(revision)
-            || state.profile != parsed;
-        state.profile = parsed.clone();
+            || *state.profile != parsed;
+        state.profile = Arc::new(parsed.clone());
         state.persisted = parsed;
         state.revision = Some(revision);
         state.loaded = true;
@@ -425,8 +431,8 @@ impl QuickCommandsStore {
         profile: QuickCommandsProfile,
     ) -> Result<QuickCommandsProfile, String> {
         let sanitized = profile.sanitize()?;
-        let mut state = lock_or_recover(&self.state);
-        state.profile = sanitized.clone();
+        let mut state = write_or_recover(&self.state);
+        state.profile = Arc::new(sanitized.clone());
         state.edit_seq = state.edit_seq.saturating_add(1);
         Ok(sanitized)
     }
@@ -434,52 +440,57 @@ impl QuickCommandsStore {
     /// Reset the in-memory Profile to built-in defaults (clear/help).
     pub fn reset_local_to_defaults(&self) -> QuickCommandsProfile {
         let default = QuickCommandsProfile::default();
-        let mut state = lock_or_recover(&self.state);
-        state.profile = default.clone();
+        let mut state = write_or_recover(&self.state);
+        state.profile = Arc::new(default.clone());
         state.edit_seq = state.edit_seq.saturating_add(1);
         default
     }
 
+    /// Cheap immutable snapshot for render paths (no deep Profile clone).
+    pub fn profile_arc(&self) -> Arc<QuickCommandsProfile> {
+        Arc::clone(&read_or_recover(&self.state).profile)
+    }
+
     /// Current parsed quick-commands Profile.
     pub fn profile(&self) -> QuickCommandsProfile {
-        lock_or_recover(&self.state).profile.clone()
+        (*self.profile_arc()).clone()
     }
 
     /// Serialize the current Profile for a Core `profile.save`/`create` call.
     pub fn profile_yaml(&self) -> Result<String, String> {
-        lock_or_recover(&self.state).profile.to_yaml()
+        read_or_recover(&self.state).profile.to_yaml()
     }
 
     pub fn revision(&self) -> Option<u64> {
-        lock_or_recover(&self.state).revision
+        read_or_recover(&self.state).revision
     }
 
     /// Update the last known Core revision after a successful save/create.
     /// When `sent_seq` matches the latest local edit the current Profile is
     /// recorded as the Core-confirmed state.
     pub fn set_revision(&self, revision: u64, sent_seq: u64) {
-        let mut state = lock_or_recover(&self.state);
+        let mut state = write_or_recover(&self.state);
         state.revision = Some(revision);
         if state.edit_seq == sent_seq {
-            state.persisted = state.profile.clone();
+            state.persisted = (*state.profile).clone();
         }
     }
 
     /// Roll back optimistic local edits to the last Core-confirmed Profile
     /// (used when a save fails and no Core reload is available).
     pub fn revert_to_persisted(&self) -> QuickCommandsProfile {
-        let mut state = lock_or_recover(&self.state);
-        state.profile = state.persisted.clone();
+        let mut state = write_or_recover(&self.state);
+        state.profile = Arc::new(state.persisted.clone());
         state.edit_seq = state.edit_seq.saturating_add(1);
-        state.profile.clone()
+        (*state.profile).clone()
     }
 
     pub fn is_loaded(&self) -> bool {
-        lock_or_recover(&self.state).loaded
+        read_or_recover(&self.state).loaded
     }
 
     pub fn edit_seq(&self) -> u64 {
-        lock_or_recover(&self.state).edit_seq
+        read_or_recover(&self.state).edit_seq
     }
 
     /// Default-group quick commands (legacy callers / quick-command add dialog).
@@ -506,11 +517,11 @@ impl QuickCommandsStore {
 
     /// Feature master switch (`enabled` in the quick-commands Profile).
     pub fn feature_enabled(&self) -> bool {
-        lock_or_recover(&self.state).profile.enabled
+        read_or_recover(&self.state).profile.enabled
     }
 
     pub fn visible_for(&self, session_id: &str) -> bool {
-        lock_or_recover(&self.state)
+        read_or_recover(&self.state)
             .visible
             .get(session_id_key(session_id))
             .copied()
@@ -518,14 +529,14 @@ impl QuickCommandsStore {
     }
 
     pub fn set_visible(&self, session_id: &str, visible: bool) {
-        lock_or_recover(&self.state)
+        write_or_recover(&self.state)
             .visible
             .insert(session_id_key(session_id).to_string(), visible);
     }
 
     pub fn toggle_visible(&self, session_id: &str) -> bool {
         let key = session_id_key(session_id).to_string();
-        let mut state = lock_or_recover(&self.state);
+        let mut state = write_or_recover(&self.state);
         let next = !state.visible.get(&key).copied().unwrap_or(false);
         state.visible.insert(key, next);
         next

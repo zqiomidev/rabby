@@ -20,7 +20,6 @@ use crate::config_file_edit::{
     patch_yaml_fields, FieldPatch,
 };
 use crate::i18n::t;
-use crate::profile_parse::parse_global_profiles_ui;
 
 use gpui::{InteractiveElement as _, StatefulInteractiveElement as _};
 use super::*;
@@ -327,41 +326,21 @@ impl GuiApp {
     }
 
     pub(in crate::gpu_app) fn ui_global_profiles_ui(&self) -> crate::profile_parse::GlobalProfilesUi {
-        parse_global_profiles_ui(&self.ui_global_yaml())
+        let yaml = self.ui_global_yaml();
+        self.global_yaml_cache
+            .borrow_mut()
+            .resolve(&yaml)
+            .1
+            .to_owned()
     }
 
     pub(in crate::gpu_app) fn ui_groups_map(&self) -> BTreeMap<String, UiGroupDef> {
-        let Ok(value) = serde_yaml::from_str::<YamlValue>(&self.ui_global_yaml()) else {
-            return BTreeMap::new();
-        };
-        let Some(groups) = value
-            .get("profiles")
-            .and_then(|p| p.get("groups"))
-            .and_then(YamlValue::as_mapping)
-        else {
-            return BTreeMap::new();
-        };
-        let mut out = BTreeMap::new();
-        for (key, group) in groups {
-            let Some(id) = key.as_str() else { continue };
-            let name = yaml_str(group, "name").unwrap_or("").to_string();
-            if name.trim().is_empty() {
-                continue;
-            }
-            out.insert(
-                id.to_string(),
-                UiGroupDef {
-                    id: id.to_string(),
-                    name,
-                    parent: yaml_str(group, "parent").unwrap_or("").to_string(),
-                    icon: yaml_str(group, "icon")
-                        .unwrap_or("far fa-folder")
-                        .to_string(),
-                    color: yaml_str(group, "color").unwrap_or("").to_string(),
-                },
-            );
-        }
-        out
+        let yaml = self.ui_global_yaml();
+        self.global_yaml_cache
+            .borrow_mut()
+            .resolve(&yaml)
+            .2
+            .to_owned()
     }
 
     /// Resolve a user group id to its full display path ("Parent / Child").
@@ -414,9 +393,9 @@ impl GuiApp {
     }
 
     pub(in crate::gpu_app) fn ui_defaults_value(&self, target: &DefaultsTarget, kind: UiKind) -> YamlValue {
-        let Ok(value) = serde_yaml::from_str::<YamlValue>(&self.ui_global_yaml()) else {
-            return YamlValue::Null;
-        };
+        let yaml = self.ui_global_yaml();
+        let mut cache = self.global_yaml_cache.borrow_mut();
+        let value = cache.resolve(&yaml).0;
         let kind_key = kind.id();
         let defaults = match target {
             DefaultsTarget::Global => value.get("profiles").and_then(|p| p.get("defaults")),
