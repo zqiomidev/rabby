@@ -1048,10 +1048,18 @@ function Wait-E2EUiaAbsent {
 
 function Wait-TerminalMounted {
   param([string]$SessionId, [int]$TimeoutMs = 8000)
-  $termId = "terminal-$SessionId"
-  $el = Wait-E2EUiaId -Id $termId -TimeoutMs $TimeoutMs
-  if ($null -eq $el) { Fail "terminal surface not mounted for $SessionId ($termId)" }
-  return $el
+  # The custom TerminalElement exposes its AccessKit node as a Document with
+  # a localized name (empty AutomationId). Wait until that surface is painted
+  # so the following click targets the terminal container instead of the
+  # startup placeholder (which would leave keyboard input unfocused).
+  $doc = Wait-Until {
+    foreach ($el in @(Get-E2EUiaElements ([System.Windows.Automation.ControlType]::Document))) {
+      $r = Get-E2EUiaRect $el
+      if ($null -ne $r -and $r.W -ge 200 -and $r.H -ge 200) { return $el }
+    }
+    $null
+  } $TimeoutMs "terminal surface mounted for $SessionId"
+  return $doc
 }
 
 function Find-E2EUiaPrefix {
@@ -1091,11 +1099,13 @@ function Get-E2EUiaRect {
 }
 
 function Wheel-ScrollContent {
-  param([int]$Notches = 3)
+  param([int]$Notches = 3, [int]$X = -1, [int]$Y = -1)
   $e = $script:E2E
+  if ($X -lt 0) { $X = [int]($e.Width / 2) }
+  if ($Y -lt 0) { $Y = [int]($e.Height / 2) }
   Ensure-Foreground
   [RabbyGuiE2E]::EnsureForegroundFor($e.Hwnd)
-  [RabbyGuiE2E]::SetCursorPos($e.Left + [int]($e.Width / 2), $e.Top + [int]($e.Height / 2)) | Out-Null
+  [RabbyGuiE2E]::SetCursorPos($e.Left + $X, $e.Top + $Y) | Out-Null
   Start-Sleep -Milliseconds 90
   $count = [Math]::Abs($Notches)
   $delta = if ($Notches -gt 0) { -240 } else { 240 }
@@ -1122,8 +1132,12 @@ function Get-E2EUiaPoint {
       return @{ X = [int]($r.X + $r.W / 2); Y = [int]$cy }
     }
     if ($attempt -eq 10) { break }
-    # Scroll the centered page content toward the offscreen element.
-    if ($cy -gt ($e.Height - 34)) { Wheel-ScrollContent 2 } else { Wheel-ScrollContent -2 }
+    # Scroll from the lower-center of the window: pinned PageShell pages keep
+    # their preview/tabs above the scrollable body (window center may sit in
+    # the pinned region, where wheel events never reach the scroll container).
+    $probeX = [int]($e.Width / 2)
+    $probeY = [int]($e.Height * 0.70)
+    if ($cy -gt ($e.Height - 34)) { Wheel-ScrollContent 2 -X $probeX -Y $probeY } else { Wheel-ScrollContent -2 -X $probeX -Y $probeY }
   }
   $el = Find-E2EUiaId -Id $Id -TimeoutMs 300
   $r = Get-E2EUiaRect $el
