@@ -863,17 +863,26 @@ impl SessionSupervisor {
 
     /// Close every open session (used by Core graceful shutdown). Returns how
     /// many sessions were closed; individual errors are logged and do not stop
-    /// the remaining cleanup.
+    /// the remaining cleanup. Bounded concurrency (4) keeps per-session close
+    /// timeouts/final log flushes from serializing shutdown.
     pub async fn close_all(&self) -> usize {
+        use futures::stream::{self, StreamExt};
+        const CONCURRENCY: usize = 4;
         let ids: Vec<String> = self.sessions.read().unwrap().keys().cloned().collect();
-        let mut closed = 0;
-        for id in ids {
-            match self.close(&id).await {
-                Ok(()) => closed += 1,
-                Err(e) => tracing::warn!(session = %id, error = %e, "failed to close session"),
-            }
-        }
-        closed
+        let results: Vec<bool> = stream::iter(ids)
+            .map(|id| async move {
+                match self.close(&id).await {
+                    Ok(()) => true,
+                    Err(e) => {
+                        tracing::warn!(session = %id, error = %e, "failed to close session");
+                        false
+                    }
+                }
+            })
+            .buffer_unordered(CONCURRENCY)
+            .collect()
+            .await;
+        results.into_iter().filter(|closed| *closed).count()
     }
 
     fn emit(&self, event: SupervisorEvent) {

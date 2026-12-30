@@ -768,9 +768,13 @@ quick_commands:
         dir: &Path,
         profiles: Vec<rabby_profile_detect::AutoProfile>,
     ) -> ProfileStore {
-        ProfileStore::with_dirs(vec![(dir.to_path_buf(), ProfileScope::User)]).with_auto_detector(
-            Arc::new(move || profiles.clone()),
-        )
+        let store =
+            ProfileStore::with_dirs(vec![(dir.to_path_buf(), ProfileScope::User)]).with_auto_detector(
+                Arc::new(move || profiles.clone()),
+            );
+        // Tests inject an immediate fake detector; prime it deterministically.
+        store.refresh_auto_blocking();
+        store
     }
 
     #[test]
@@ -850,6 +854,7 @@ quick_commands:
                 vec![fake_auto_ssh("auto-ssh-cached", "Cached")]
             }),
         );
+        store.refresh_auto_blocking();
         assert!(store.list_summaries().iter().any(|s| s.id == "auto-ssh-cached"));
         assert!(store.read_document("auto-ssh-cached").is_ok());
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -926,4 +931,79 @@ quick_commands:
                 Err(_) => return None,
             }
         }
+    }
+
+    #[test]
+    fn slow_auto_detector_never_blocks_lookup_and_updates_in_background() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&calls);
+        let store = ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)]).with_auto_detector(
+            Arc::new(move || {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // Simulates a slow WSL/System probe that must never be awaited by
+                // startup/profile list responses.
+                std::thread::sleep(Duration::from_millis(250));
+                vec![fake_auto_ssh("auto-ssh-slow", "Slow")]
+            }),
+        );
+        let started = Instant::now();
+        let first = store.list_summaries();
+        assert!(
+            started.elapsed() < Duration::from_millis(150),
+            "list_summaries blocked on slow auto detector: {:?}",
+            started.elapsed()
+        );
+        assert!(!first.iter().any(|s| s.id == "auto-ssh-slow"));
+        assert!(store.wait_for_auto_idle(Duration::from_secs(2)));
+        let second = store.list_summaries();
+        assert!(second.iter().any(|s| s.id == "auto-ssh-slow"));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // Still fresh: no duplicate detector run.
+        let _ = store.list_summaries();
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn slow_wsl_detector_is_deferred_while_fast_profiles_are_immediately_available() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let wsl_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&wsl_calls);
+        let store = ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)])
+            .with_auto_detector(Arc::new(|| vec![fake_auto_ssh("auto-ssh-fast", "Fast")]))
+            .with_wsl_detector(Arc::new(move || {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // Worst-case hung WSL probe simulation (must stay off the lookup
+                // critical path).
+                std::thread::sleep(Duration::from_millis(300));
+                vec![rabby_profile_detect::AutoProfile {
+                    id: "auto-wsl-ubuntu".into(),
+                    name: "WSL · Ubuntu".into(),
+                    origin: rabby_profile_detect::AutoOrigin::Wsl,
+                    content: "schema_version: 1
+id: auto-wsl-ubuntu
+kind: terminal
+name: \"WSL · Ubuntu\"
+connection:
+  type: wsl
+  distro: \"Ubuntu\"
+  shell:
+    preset: auto
+".into(),
+                }]
+            }));
+        store.refresh_auto_blocking();
+        let started = Instant::now();
+        let summaries = store.list_summaries();
+        assert!(started.elapsed() < Duration::from_millis(150));
+        assert!(summaries.iter().any(|s| s.id == "auto-ssh-fast"));
+        assert!(!summaries.iter().any(|s| s.id == "auto-wsl-ubuntu"));
+        assert!(store.wait_for_auto_idle(Duration::from_secs(2)));
+        assert_eq!(wsl_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let summaries = store.list_summaries();
+        assert!(summaries.iter().any(|s| s.id == "auto-wsl-ubuntu"));
+        let _ = fs::remove_dir_all(dir);
     }

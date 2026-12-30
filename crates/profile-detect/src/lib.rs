@@ -87,14 +87,29 @@ pub fn home_dir() -> Option<std::path::PathBuf> {
 }
 
 /// Run every detector. Never fails: each detector silently degrades to empty.
+///
+/// Includes WSL (`wsl.exe --list`, up to 2.5s × 2 worst case). Startup paths
+/// must use [`detect_all_without_wsl`] and defer WSL detection to a background
+/// refresh so a slow/hung WSL service can never block Core/GUI startup.
 pub fn detect_all() -> Vec<AutoProfile> {
+    if auto_detect_disabled() {
+        return Vec::new();
+    }
+    let mut out = detect_all_without_wsl();
+    out.extend(detect_wsl_profiles());
+    dedupe_profiles(out)
+}
+
+/// Run the fast, non-blocking detectors (local shells, `~/.ssh/config` and
+/// serial devices) without invoking `wsl.exe`. Safe for startup paths and
+/// stale-while-revalidate caches.
+pub fn detect_all_without_wsl() -> Vec<AutoProfile> {
     if auto_detect_disabled() {
         return Vec::new();
     }
     let mut out = Vec::new();
     out.extend(detect_shells());
     out.extend(detect_ssh_profiles());
-    out.extend(detect_wsl_profiles());
     out.extend(detect_serial_profiles());
     dedupe_profiles(out)
 }

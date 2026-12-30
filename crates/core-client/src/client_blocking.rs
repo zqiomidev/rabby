@@ -74,6 +74,17 @@ impl BlockingClient {
         }
     }
 
+    /// Perform a long-running RPC (SSH connect, transfer, plugin action)
+    /// without the default 2s read timeout; the connection's previous timeout
+    /// is restored afterwards.
+    fn call_long(&mut self, body: Request) -> Result<Response, ClientError> {
+        let previous = self.conn.read_timeout();
+        self.conn.set_read_timeout(None);
+        let result = self.call(body);
+        self.conn.set_read_timeout(previous);
+        result
+    }
+
     /// Handshake + status (`system.status`).
     pub fn system_status(&mut self) -> Result<SystemStatus, ClientError> {
         let hello = self.system_hello()?;
@@ -180,7 +191,7 @@ impl BlockingClient {
         params: PluginActionParams,
     ) -> Result<PluginActionResult, ClientError> {
         params.validate()?;
-        match self.call(Request::PluginAction {
+        match self.call_long(Request::PluginAction {
             plugin_id: params.plugin_id,
             action_id: params.action_id,
             session_id: params.session_id,
@@ -221,6 +232,17 @@ impl BlockingClient {
         match self.call(Request::ProfileList)? {
             Response::Profiles(profiles) => Ok(ProfileListResult { profiles }),
             other => Err(unexpected_response("profiles", &other)),
+        }
+    }
+
+    /// Lightweight Profile revision check (`profile.revision`) for cache
+    /// invalidation without transferring Profile content.
+    pub fn profile_revision(&mut self, id: &str) -> Result<u64, ClientError> {
+        let id = id.trim();
+        crate::params::require_non_empty("id", id)?;
+        match self.call(Request::ProfileRevision { id: id.to_string() })? {
+            Response::ProfileRevision { revision } => Ok(revision),
+            other => Err(unexpected_response("profileRevision", &other)),
         }
     }
 
@@ -319,7 +341,7 @@ impl BlockingClient {
         params: SessionOpenParams,
     ) -> Result<SessionOpenResult, ClientError> {
         params.validate()?;
-        match self.call(Request::SessionOpen {
+        match self.call_long(Request::SessionOpen {
             profile_id: params.profile_id,
             background: params.background,
         })? {
@@ -337,7 +359,7 @@ impl BlockingClient {
         directory: &str,
     ) -> Result<SessionOpenResult, ClientError> {
         crate::params::require_non_empty("directory", directory)?;
-        match self.call(Request::SessionOpenDirectory {
+        match self.call_long(Request::SessionOpenDirectory {
             directory: directory.to_string(),
         })? {
             Response::Session(info) => Ok(SessionOpenResult::from(info)),
@@ -378,7 +400,7 @@ impl BlockingClient {
         params: SessionReconnectParams,
     ) -> Result<SessionReconnectResult, ClientError> {
         params.validate()?;
-        match self.call(Request::SessionReconnect {
+        match self.call_long(Request::SessionReconnect {
             session_id: params.session_id,
         })? {
             Response::SessionReconnect { accepted, session } => {
@@ -547,32 +569,107 @@ impl BlockingClient {
         }
     }
 
+    fn wait_snapshot_match(
+        &mut self,
+        params: &SessionWaitParams,
+    ) -> Result<Option<WaitMatch>, ClientError> {
+        match self.call(Request::SessionSnapshot {
+            session_id: params.session_id.clone(),
+        })? {
+            Response::Snapshot(snapshot) => {
+                if snapshot_text(&snapshot).contains(&params.text) {
+                    Ok(Some(WaitMatch {
+                        matched: true,
+                        session_id: snapshot.session_id,
+                        seq: snapshot.seq,
+                        revision: snapshot.revision,
+                        text: params.text.clone(),
+                    }))
+                } else {
+                    Ok(None)
+                }
+            }
+            other => Err(unexpected_response("snapshot", &other)),
+        }
+    }
+
+    fn open_wait_events(&self, session_id: &str, timeout: Duration) -> Option<BlockingConnection> {
+        let connect_timeout = timeout.min(Duration::from_millis(500));
+        if connect_timeout.is_zero() {
+            return None;
+        }
+        let mut conn =
+            BlockingConnection::connect_with_timeout(&self.socket, Some(connect_timeout)).ok()?;
+        match conn.call(Request::SessionSetVisible {
+            session_ids: vec![session_id.to_string()],
+        }) {
+            Ok(Response::Ok) => {
+                conn.set_read_timeout(None);
+                Some(conn)
+            }
+            _ => None,
+        }
+    }
+
+    /// Wait until `text` appears in the rendered snapshot (`session.wait`).
+    /// Event-driven: a dedicated visibility-filtered connection wakes the
+    /// waiter on terminal deltas/resync instead of polling the full viewport
+    /// every `interval_ms`; snapshots are taken only on wakeups (plus a final
+    /// race-free check at the deadline). `interval_ms` remains the fallback
+    /// cadence only if the event connection cannot be established.
     pub fn session_wait(&mut self, params: SessionWaitParams) -> Result<WaitMatch, ClientError> {
         let options = params.resolve()?;
-        let interval = Duration::from_millis(options.interval_ms);
         let deadline = Instant::now() + Duration::from_millis(options.timeout_ms);
-        loop {
-            match self.call(Request::SessionSnapshot {
-                session_id: params.session_id.clone(),
-            })? {
-                Response::Snapshot(snapshot) => {
-                    if snapshot_text(&snapshot).contains(&params.text) {
-                        return Ok(WaitMatch {
-                            matched: true,
-                            session_id: snapshot.session_id,
-                            seq: snapshot.seq,
-                            revision: snapshot.revision,
-                            text: params.text,
-                        });
-                    }
-                }
-                other => return Err(unexpected_response("snapshot", &other)),
+        if let Some(matched) = self.wait_snapshot_match(&params)? {
+            return Ok(matched);
+        }
+        let mut events = self.open_wait_events(&params.session_id, deadline.saturating_duration_since(Instant::now()));
+        if events.is_some() {
+            // Close the race between the first snapshot and visibility setup.
+            if let Some(matched) = self.wait_snapshot_match(&params)? {
+                return Ok(matched);
             }
+        }
+        loop {
             let now = Instant::now();
             if now >= deadline {
                 break;
             }
-            std::thread::sleep(interval.min(deadline.saturating_duration_since(now)));
+            let remaining = deadline.saturating_duration_since(now);
+            match events.as_mut() {
+                Some(conn) => {
+                    conn.set_read_timeout(Some(remaining));
+                    match conn.read_message() {
+                        Ok(rabby_protocol::Message::Event(rabby_protocol::Event::TerminalDelta(
+                            delta,
+                        ))) if delta.session_id == params.session_id => {
+                            if let Some(matched) = self.wait_snapshot_match(&params)? {
+                                return Ok(matched);
+                            }
+                        }
+                        Ok(rabby_protocol::Message::Event(
+                            rabby_protocol::Event::TerminalResync { session_id, .. },
+                        )) if session_id == params.session_id => {
+                            if let Some(matched) = self.wait_snapshot_match(&params)? {
+                                return Ok(matched);
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(rabby_ipc::IpcError::Timeout { .. }) => break,
+                        Err(_) => events = None,
+                    }
+                }
+                None => {
+                    let interval = Duration::from_millis(options.interval_ms);
+                    std::thread::sleep(interval.min(remaining));
+                    if let Some(matched) = self.wait_snapshot_match(&params)? {
+                        return Ok(matched);
+                    }
+                }
+            }
+        }
+        if let Some(matched) = self.wait_snapshot_match(&params)? {
+            return Ok(matched);
         }
         Err(wait_timeout_error(&params, options.timeout_ms))
     }
@@ -697,7 +794,7 @@ impl BlockingClient {
 
     pub fn sftp_upload(&mut self, params: SftpUploadParams) -> Result<SftpTransferResult, ClientError> {
         params.validate()?;
-        match self.call(Request::SftpUpload {
+        match self.call_long(Request::SftpUpload {
             session_id: params.session_id,
             local_paths: params.local_paths,
             remote_dir: params.remote_dir,
@@ -710,7 +807,7 @@ impl BlockingClient {
 
     pub fn sftp_download(&mut self, params: SftpDownloadParams) -> Result<SftpTransferResult, ClientError> {
         params.validate()?;
-        match self.call(Request::SftpDownload {
+        match self.call_long(Request::SftpDownload {
             session_id: params.session_id,
             remote_paths: params.remote_paths,
             local_dir: params.local_dir,
@@ -742,7 +839,7 @@ impl BlockingClient {
 
     pub fn sftp_stage_download(&mut self, params: SftpDownloadParams) -> Result<SftpStagedResult, ClientError> {
         params.validate()?;
-        match self.call(Request::SftpStageDownload {
+        match self.call_long(Request::SftpStageDownload {
             session_id: params.session_id,
             remote_paths: params.remote_paths,
         })? {
@@ -755,7 +852,7 @@ impl BlockingClient {
 
     pub fn scp_upload(&mut self, params: ScpUploadParams) -> Result<SftpTransferResult, ClientError> {
         params.validate()?;
-        match self.call(Request::ScpUpload {
+        match self.call_long(Request::ScpUpload {
             session_id: params.session_id,
             local_paths: params.local_paths,
             remote_target: params.remote_target,
@@ -769,7 +866,7 @@ impl BlockingClient {
 
     pub fn scp_download(&mut self, params: ScpDownloadParams) -> Result<SftpTransferResult, ClientError> {
         params.validate()?;
-        match self.call(Request::ScpDownload {
+        match self.call_long(Request::ScpDownload {
             session_id: params.session_id,
             remote_paths: params.remote_paths,
             local_target: params.local_target,

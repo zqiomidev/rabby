@@ -85,7 +85,7 @@ GUI 直连会导致：
 
 - Profile 发现、解析、继承、Schema 校验、语义校验。
 
-- Profile Registry 与 revision 管理；含只读动态自动检测（本机 Shell、`~/.ssh/config`、WSL 发行版、串口设备），以 `auto-*` Profile 暴露在同一个 Registry（不写盘，详见 `03-profile-spec.md` §6.7）。
+- Profile Registry 与 revision 管理；含只读动态自动检测（本机 Shell、`~/.ssh/config`、WSL 发行版、串口设备），以 `auto-*` Profile 暴露在同一个 Registry（不写盘，详见 `03-profile-spec.md` §6.7）。启动路径只同步做快速检测（Shell/SSH config/串口）；**WSL 自动检测延后到后台且从不被启动或 `profile.list` 等待**（WSL 慢/挂起时返回陈旧快照），`bind`/发现发布后立即进入 `accept` 处理 hello，不被自动检测阻塞。
 
 - Session 创建、关闭、重连、输入、resize、快照、事件流。
 
@@ -95,7 +95,7 @@ GUI 直连会导致：
 
 - `global.mcp_server` 配置的校验与读取下发（认证 Token 引用、工具权限配置）；MCP Tool 调用统一经 `session.input` / `command.run` 路由并记录来源 `mcp` 审计。
 
-- 可选嵌入式 MCP Streamable HTTP 监听（docs/06 §4.3–§4.5）：按 `global.mcp_server.http.auto_start`（默认 false）在 Core 进程内复用 `rabby-mcp-server` 库启动 `/mcp`，通过本地 IPC 自连保持 `source=mcp` 与单一操作层；负责 Token/keychain 解析、IP/CIDR、Host/Origin、限额、热更新、状态（`mcp.httpStatus` / `rabby daemon status`）与优雅退出释放端口；不在 GUI 显示/管理。
+- 可选嵌入式 MCP Streamable HTTP 监听（docs/06 §4.3–§4.5）：按 `global.mcp_server.http.auto_start`（默认 false）在 Core 进程内复用 `rabby-mcp-server` 库启动 `/mcp`，通过本地 IPC 自连保持 `source=mcp` 与单一操作层；负责 Token/keychain 解析、IP/CIDR、Host/Origin、限额、热更新、状态（`mcp.httpStatus` / `rabby daemon status`）与优雅退出释放端口；不在 GUI 显示/管理。停止/关闭监听有 2s 上限，超时 abort 监听任务并强制释放端口，绝不挂死 Core 优雅退出。
 
 - 用户 Profile YAML 配置同步（`rabby-config-sync` + `apps/core/src/sync.rs`，见 [14-config-sync.md](14-config-sync.md)）：按 `global.sync` 将用户 Profile 目录直属 YAML 双向同步到本地文件夹或 WebDAV；独占清单/冲突/明文秘密扫描与 OS 钥匙串密码解析，`sync.status` / `sync.run` / `sync.setPassword` RPC 与 `syncStatus` 事件；Profile 变更后按 `sync.auto_sync` 防抖自动同步并重载 ProfileStore/全局子系统。GUI/CLI/MCP 不直接读写同步目录、WebDAV 或密码。
 
@@ -126,7 +126,7 @@ Core **不做**：
 GPUI 进程，负责：
 
 - 启动时直接连接 Core；若 Core 未运行则自动拉起（detached、每用户唯一 daemon 锁、等 socket 就绪），已运行则直连。GUI 真正退出时（`app.close_behavior: exit` 关闭窗口或托盘「退出 Rabby」）默认先经 `system.shutdown` RPC 优雅停止 Core daemon（`app.exit_daemon_on_gui_close: true`，2s 超时兜底不阻塞退出；Core 不可用/失败仅退出 GUI）；`close_behavior: tray` 隐藏到托盘不退出 GUI 也不停止 Core；关闭 `exit_daemon_on_gui_close` 后仅退出 GUI、Core 与会话继续运行。普通客户端 IPC 断开不会触发 daemon 退出。GUI 与 CLI/MCP 共用 `crates/core-client` 的端点解析/握手探测逻辑：显式 `--socket`/`RABBY_SOCKET` → 发现文件中的 endpoint（握手验证）→ 默认 per-user socket。
-- **不维护/展示 Core 状态**：顶栏、状态栏、设置中都不显示 Core 在线/版本/重连状态；若 Core 拉起或连接失败，弹出错误对话框并退出 GUI（不进入离线主界面）。
+- **不维护/展示 Core 状态**：顶栏、状态栏、设置中都不显示 Core 在线/版本/重连状态；若 Core 拉起或连接失败，弹出错误对话框并退出 GUI（不进入离线主界面）。GUI 启动的 `system.hello` 探测有界（单次 2s 读超时，且不超过 10s 总 deadline 的剩余时间），接受连接但不回包的挂起 Core 不会拖穿 deadline 误弹错误框。
 
 - 会话标签、底部命令 dock 与分段状态栏（标签/配置选择器/外观/终端交互等 UI 由 GUI 负责；底部命令 dock 与状态栏命令栏显隐段为 GUI 原生功能，录制段调用 Core 原生 `session.logging` RPC；状态栏右下操作段固定顺序 `[插件更多（有外部插件工具栏动作时）] → [SFTP 文件（仅 SSH）] → [命令栏显隐（快捷命令总开关开启）] → [日志录制（会话日志总开关开启）] → [外部插件状态段（如有）] → [修改波特率（仅串口）] → [重新连接（最右）]`，省略的原生段不占位，详见 docs/12 §4）；水平/垂直分屏暂缓。
 - SSH 会话的右侧停靠 SFTP 文件侧边栏（`apps/gui/src/gpu_app/sftp/`，docs/15）：只经 `sftp.*` RPC 与 `sftpTransferProgress` 事件读写远程文件，不持有 SSH/SFTP 连接或密钥；支持外部文件拖入上传与已 staging 文件的拖出下载（真实本地路径由 Core 准备）。
@@ -400,6 +400,7 @@ GUI **不持有**：
 | `system.status` | Core 状态、版本、运行时间 |
 | `system.shutdown` | 请求 Core 优雅退出（返回 `Ok` 后主循环停止 MCP HTTP、关闭会话并收尾日志/状态、持久化恢复快照、广播 `core.shutdown`、释放 IPC socket 后进程退出；插件连接被拒绝；普通 IPC 断开不触发退出） |
 | `profile.list` | Profile 摘要列表 |
+| `profile.revision` | 轻量 revision 查询（不传 Profile 正文；供 MCP 配置缓存按 revision 失效，无需重复传输/解析 YAML） |
 | `profile.read` | 原始文本、revision、来源 |
 | `profile.validate` | 语法、Schema、语义诊断 |
 | `profile.save` | 乐观锁保存，返回新 revision |
@@ -563,7 +564,7 @@ GUI **不持有**：
   - 若 Core 仍在运行且会话仍存在，直接附着现有 Session（不重复打开）；
   - 若 Core 已重启/会话不存在，则按 `open_profiles` 重新 `session.open` 重连恢复；`open_profiles` 为空时回退到 `workspace.default_profile`（未配置则回退到检测到的具体本地 Shell / 首个终端 Profile）。
   - 焦点与未保存草稿仍属于纯运行时状态，不写回 Profile；是否恢复布局几何由 `workspace.restore_layout` 决定。GUI 在 `restore_layout: false` 时保留 `app.*`、`default_profile`、`open_profiles` 等设置但以默认底栏几何启动（不套用上次保存的尺寸/隐藏状态），用户调整后仍写回 `global.yaml`。
-- 会话级 `runtime.restore`（Core 默认状态目录 `<data-root>/state`，`--state-dir`/`RABBY_STATE_DIR` 可覆盖；启动参数 `--restore-sessions` 显式开启恢复）恢复 Profile 允许的 Session 元数据，并复用持久化的 `session_id`、显式 `alias` 与 `recording` 状态（见 §5.7）；GUI 打开后通过 `session.list` 看到恢复出的 Session，并按同一 `session_id` 恢复底部命令栏显隐（`workspace.bottom_bar_visible_sessions`）。**scrollback 内容恢复**（`runtime.restore.include_scrollback`/`max_scrollback_mb`）为 opt-in：
+- 会话级 `runtime.restore`（Core 默认状态目录 `<data-root>/state`，`--state-dir`/`RABBY_STATE_DIR` 可覆盖；启动参数 `--restore-sessions` 显式开启恢复）恢复 Profile 允许的 Session 元数据，并复用持久化的 `session_id`、显式 `alias` 与 `recording` 状态（见 §5.7）；恢复按有界并发（最多 4 个）执行；**WSL 会话不在启动恢复中打开**（不调用 `wsl.exe`/不等待发行版，记为跳过并记录需手动重连，由用户显式 `session.reconnect`/重新连接），确保 WSL 慢或挂起不阻塞启动；GUI 打开后通过 `session.list` 看到恢复出的 Session，并按同一 `session_id` 恢复底部命令栏显隐（`workspace.bottom_bar_visible_sessions`）。**scrollback 内容恢复**（`runtime.restore.include_scrollback`/`max_scrollback_mb`）为 opt-in：
   - Core 只在优雅退出时把 `runtime.restore.enabled` 且 `include_scrollback: true` 的会话渲染为**纯文本**（不含扩展样式、不重放控制序列），按 `max_scrollback_mb`（0 视为默认 16 MiB，硬上限 16 MiB）截断，写入 `runtime-state.json` 的会话条目 `scrollback` 字段；崩溃退出仅恢复元数据；不写日志、不包含 keychain/secret 解析值（终端显示内容由用户自行评估敏感性）。
   - 恢复时 Core 重新打开 Session 并把持久化文本回注到该 Session 终端历史（终端的可见网格随后由新连接输出覆盖/追加）；`Closed`、未启用 `restore` 或未开启 `include_scrollback` 的 Profile 不回注。
   - 协议新增 `session.history`（能力 `session.history`，返回 `TerminalHistory`：仅视口上方的历史行 + 完整样式表，`max_lines` 默认 0 表示全部，超过 IPC 单帧上限时保留最新行并置 `truncated`），可见网格仍由 `session.snapshot` 提供。GUI 按配置的 `terminal.scrollback_lines`（Profile 显式覆盖优先于全局，默认 10000）设置本地 scrollback 行数容量，并叠加单会话 12 MiB 估算字节预算（`TerminalGrid::MAX_HISTORY_BYTES`，与 Core `MAX_SCROLLBACK_BYTES` 对齐，超限先淘汰最旧行）；收到 snapshot 后若本地滚动历史为空则以 `max_lines: 0` 拉取 Core 完整历史填充本地 scrollback，并在 reconnect/resize 的 snapshot 替换时保留本地历史（`TerminalGrid::take_history`/`set_history`）；输出期间本地按 delta 增量捕获，用户向上滚动时若期间有新输出则以 `history.seq` 对齐刷新 Core 完整历史（grid seq 一致时整段替换、落后时挂起等待 delta 追平），避免快速输出跨多屏时丢失历史行；GUI 在 Core 声明 `session.history` 能力时拉取，未声明则不请求。

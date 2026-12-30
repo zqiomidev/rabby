@@ -15,6 +15,7 @@ pub mod auth;
 pub mod config;
 #[cfg(feature = "http")]
 pub mod connections;
+mod context;
 pub mod runner;
 #[cfg(feature = "http")]
 pub mod security;

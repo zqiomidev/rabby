@@ -181,7 +181,7 @@ Windows 上通过：
 
 - 枚举发行版：`wsl.exe --list --quiet`（`WSL_UTF8=1`，正确解码 UTF-16LE/UTF-8；空结果回退 `--list --verbose`，包含 `*` 默认标记与表头过滤）。
 
-- 自动检测（docs/03 §6.7）：每个已安装发行版生成只读 `auto-wsl-<slug>` Profile（`shell.preset: auto`）；过滤 `docker-desktop*` 辅助发行版与非法/提示行；单条命令超时 2.5 秒并短 TTL 缓存，失败静默降级；仅 Windows 启用。
+- 自动检测（docs/03 §6.7）：每个已安装发行版生成只读 `auto-wsl-<slug>` Profile（`shell.preset: auto`）；过滤 `docker-desktop*` 辅助发行版与非法/提示行；单条命令超时 2.5 秒，失败静默降级；仅 Windows 启用。**WSL 不做启动等待**：Core/GUI 启动路径与 Profile 查询从不同步等待 WSL 列表/连接探测，WSL 自动检测仅在后台刷新（陈旧值先返回）；`runtime.restore` 跳过 WSL 会话并提示需手动重连；用户显式打开/重连 WSL 会话仍正常执行 `ensure_distro_exists` 与 ConPTY 启动。
 
 - 检查发行版存在。
 

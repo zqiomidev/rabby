@@ -248,6 +248,12 @@ impl HttpListenerHandle {
         self.last_error.lock().expect("http listener error lock").clone()
     }
 
+    /// Abort handle for the serve task; used by Core's bounded shutdown
+    /// timeout to force-release the listener when graceful drain stalls.
+    pub fn abort_handle(&self) -> tokio::task::AbortHandle {
+        self.task.abort_handle()
+    }
+
     /// Stop accepting new connections, wait briefly for in-flight requests to
     /// finish, then abort and release the listening socket.
     pub async fn shutdown(mut self) {

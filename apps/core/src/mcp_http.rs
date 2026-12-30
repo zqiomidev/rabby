@@ -11,7 +11,13 @@
 //! (`mcp.httpStatus`, CLI `daemon status`) plus redacted logs. Graceful Core
 //! shutdown stops the listener and releases the port.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
 
 use rabby_mcp_server::config::parse_settings;
 use rabby_mcp_server::{
@@ -24,6 +30,10 @@ use rabby_protocol::{McpHttpConnection, McpServerStatus, McpState};
 
 /// Identifier used for the embedded listener in `Response::McpHttpStatus`.
 pub const EMBEDDED_MCP_HTTP_ID: &str = "embedded";
+/// Upper bound for graceful MCP HTTP shutdown during Core exit. After this
+/// the listener task is aborted (and its socket released) so a stuck
+/// long-poll/in-flight request can never hang Core `system.shutdown`.
+pub const MCP_HTTP_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 struct Running {
     config: HttpRuntimeConfig,
@@ -41,6 +51,7 @@ pub struct McpHttpManager {
     manual_override: Mutex<Option<bool>>,
     running: Mutex<Option<Running>>,
     status: Mutex<McpServerStatus>,
+    shutdown_timeouts: AtomicU64,
 }
 
 impl std::fmt::Debug for McpHttpManager {
@@ -81,7 +92,15 @@ impl McpHttpManager {
             manual_override: Mutex::new(None),
             running: Mutex::new(None),
             status: Mutex::new(base_status()),
+            shutdown_timeouts: AtomicU64::new(0),
         }
+    }
+
+    /// Number of listener shutdowns that exceeded
+    /// [`MCP_HTTP_SHUTDOWN_TIMEOUT`] and had to abort the listener task.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn shutdown_timeout_count(&self) -> u64 {
+        self.shutdown_timeouts.load(Ordering::Relaxed)
     }
 
     /// Read-only current status (never contains token values).
@@ -387,11 +406,27 @@ impl McpHttpManager {
     async fn stop_running(&self) {
         let running = self.running.lock().expect("mcp http running lock").take();
         if let Some(running) = running {
+            let address = running.handle.local_addr();
+            let abort = running.handle.abort_handle();
             tracing::info!(
-                address = %running.handle.local_addr(),
+                %address,
                 "stopping embedded MCP Streamable HTTP listener"
             );
-            running.handle.shutdown().await;
+            match tokio::time::timeout(MCP_HTTP_SHUTDOWN_TIMEOUT, running.handle.shutdown()).await {
+                Ok(()) => {}
+                Err(_) => {
+                    // Force-release the listener/socket; the handler's own
+                    // 3s drain deadline must never outlive Core shutdown.
+                    abort.abort();
+                    let total = self.shutdown_timeouts.fetch_add(1, Ordering::Relaxed) + 1;
+                    tracing::warn!(
+                        %address,
+                        timeout_ms = MCP_HTTP_SHUTDOWN_TIMEOUT.as_millis() as u64,
+                        total,
+                        "embedded MCP Streamable HTTP listener shutdown timed out; listener aborted"
+                    );
+                }
+            }
         }
     }
 
@@ -546,5 +581,67 @@ mod tests {
             .as_deref()
             .unwrap_or_default()
             .contains("mcp_http_non_loopback_not_allowed"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stuck_http_request_shutdown_is_bounded_and_aborts_listener() {
+        use std::net::SocketAddr;
+        use std::time::Instant;
+        use tokio::io::AsyncWriteExt;
+
+        let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let config = HttpRuntimeConfig {
+            addr,
+            max_body_bytes: rabby_mcp_server::MAX_HTTP_REQUEST_BYTES,
+            max_concurrent_requests: 8,
+            request_timeout: Duration::from_secs(30),
+            rate_limit_per_minute: 0,
+            access: rabby_mcp_server::AccessPolicy::loopback_only(addr),
+        };
+        let ctx = Arc::new(ServerContext::new("unit-sock", TransportMode::Http));
+        let token = rabby_secrets::SecretValue::from_plain("test-token-shutdown-001");
+        let handle = start_http_listener(ctx, token, config.clone())
+            .await
+            .expect("start listener");
+        let local = handle.local_addr();
+
+        // Open an authenticated request whose declared body never completes:
+        // hyper considers it in-flight, so graceful shutdown would wait for
+        // the 30s request timeout unless Core aborts the listener task.
+        let mut stream = tokio::net::TcpStream::connect(local).await.unwrap();
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {local}\r\nAuthorization: Bearer test-token-shutdown-001\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: 100000\r\n\r\n{{"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        stream.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        let mgr = Arc::new(McpHttpManager::new(Some("unit-sock".into()), false));
+        *mgr.running.lock().expect("running lock") = Some(Running { config, handle });
+        let started = Instant::now();
+        mgr.stop_running().await;
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= Duration::from_secs(1),
+            "graceful path should be attempted before timeout: {elapsed:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(4),
+            "shutdown waited too long: {elapsed:?}"
+        );
+        assert_eq!(mgr.shutdown_timeout_count(), 1);
+        drop(stream);
+
+        // The aborted listener task must release the bound port promptly.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut rebound = false;
+        while Instant::now() < deadline {
+            if std::net::TcpListener::bind(local).is_ok() {
+                rebound = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(rebound, "listener port {local} was not released after forced abort");
     }
 }
