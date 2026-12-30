@@ -7,7 +7,7 @@
 - **提交信息（强制）**：`<type>(<scope>): <中文摘要>`（`type` 同上，另允许 `merge`；`scope` 可省略且为小写英文模块名；摘要与正文统一使用中文，代码标识符与标准缩写如 GUI/MCP/IPC/SSH 可保留）；禁止整条英文或中英文混用，禁止 merge commit。
 - **PR / MR 描述（强制）**：标题必须符合提交信息格式；正文使用 [.github/pull_request_template.md](.github/pull_request_template.md)，必须保留并填写 `## 变更摘要`、`## 改动文件`、`## 验证结果`、`## 已知限制 / 未完成项`、`## 检查清单` 五个章节，并勾选全部检查项。验证结果必须贴真实命令与结果，未实测项明确说明。
 - **CHANGELOG 规范**：历史变更唯一入口为 [CHANGELOG.md](CHANGELOG.md)，由主智能体在合并后统一更新，功能分支禁止修改；顶部按日期倒序追加 `### YYYY-MM-DD（中文摘要）`，自 2026-12-29 起顶层条目必须使用 `- **中文主题**：内容` 或 `- **中文主题**（补充）：内容` 格式（更早历史条目保留旧样式），且内容统一中文。`docs/PROGRESS.md` 同样仅由主智能体合并后更新。
-- **自动校验**：PR 由 GitHub Actions `PR 规范校验`（`pr-conventions`）校验标题、分支名、提交信息、PR 描述模板与 CHANGELOG 格式；本地可运行 `node scripts/dev/check-conventions.mjs --local` 执行同一套规则（构建 CI 仍只在推送 tag 时运行）。`bash scripts/dev/install-git-hooks.sh` 可启用仓库 Git 钩子：`pre-commit` 在改动文档时自动 `rabby-docs --write` 更新索引并 `--check`，每次提交运行 `node scripts/dev/check-i18n.mjs`（locale 规范/缺失翻译/未使用 key）。
+- **自动校验**：PR 由 GitHub Actions `PR 规范校验`（`pr-conventions`）校验标题、分支名、提交信息、PR 描述模板与 CHANGELOG 格式；本地可运行 `node scripts/dev/check-conventions.mjs --local` 执行同一套规则（构建 CI 仍只在推送 tag 时运行）。`bash scripts/dev/install-git-hooks.sh` 可启用仓库 Git 钩子：`pre-commit` 在改动文档时自动 `rabby-docs --write` 更新索引并 `--check`，每次提交运行 `cargo run -p rabby-i18n -- --check`（locale 规范/缺失翻译/未使用 key）。
 - 文档优先：需求/设计变更先改 `docs/`，再改代码。文档规范见 [docs/00-index.md](docs/00-index.md)：新增/修改文档需补头部 YAML front matter，索引由脚本生成（`cargo run -p rabby-docs -- --write`），提交前运行 `cargo run -p rabby-docs -- --check`（启用上述 Git 钩子后自动执行）。
 - 代码结构：Core 为唯一事实来源；GUI/CLI/MCP Server 只做薄客户端；CLI/MCP Server 共用 `crates/core-client`；Profile 仅支持 YAML。
 - 安全：不提交密钥/密码/Token；日志与错误必须脱敏；MCP 不允许读取密钥值。

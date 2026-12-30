@@ -26,9 +26,9 @@ if [ -n "$staged_docs" ]; then
   fi
 fi
 
-if [ -f "$root/scripts/dev/check-i18n.mjs" ]; then
+if [ -f "$root/tools/i18n/Cargo.toml" ]; then
   echo "[pre-commit] checking i18n resources..."
-  if ! node "$root/scripts/dev/check-i18n.mjs" --root "$root"; then
+  if ! cargo run --quiet -p rabby-i18n -- --check --root "$root"; then
     echo "[pre-commit] i18n check failed; fix locale YAML and retry." >&2
     exit 1
   fi
