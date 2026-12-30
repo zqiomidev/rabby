@@ -136,7 +136,8 @@ impl GuiApp {
         self.term_menu = None;
         match action {
             TermMenuAction::Copy => {
-                self.copy_terminal_selection(cx);
+                // Context-menu Copy keeps the selection (Tabby behavior).
+                self.copy_terminal_selection_with_clear(false, cx);
                 self.focus_terminal(window, cx);
             }
             TermMenuAction::Paste => {

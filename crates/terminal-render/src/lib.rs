@@ -6,8 +6,8 @@
 //! [`ResolvedStyle`] (foreground/background colors and attribute flags).
 
 use rabby_protocol::{
-    GlyphRun, LineDelta, StyleTableUpdate, TerminalDelta, TerminalHistory, TerminalSnapshot,
-    TerminalSnapshotSlice,
+    GlyphRun, LineDelta, StyleTableUpdate, TerminalDelta, TerminalHistory, TerminalModes,
+    TerminalSnapshot, TerminalSnapshotSlice,
 };
 use std::cell::RefCell;
 pub use rabby_protocol::{CellStyle, StyleColor};
@@ -332,6 +332,7 @@ pub struct SnapshotAssembler {
     lines: Vec<LineDelta>,
     cursor_row: u16,
     cursor_column: u16,
+    modes: TerminalModes,
     styles: StyleTableUpdate,
     next_row: u16,
     done: bool,
@@ -358,6 +359,7 @@ impl SnapshotAssembler {
             lines: first.lines.clone(),
             cursor_row: first.cursor_row,
             cursor_column: first.cursor_column,
+            modes: first.modes,
             styles: first.styles.clone(),
             next_row,
             done: first.done,
@@ -417,6 +419,7 @@ impl SnapshotAssembler {
             lines: self.lines,
             cursor_row: self.cursor_row,
             cursor_column: self.cursor_column,
+            modes: self.modes,
             styles: self.styles,
         }
     }
@@ -614,6 +617,7 @@ pub struct TerminalGrid {
     revision: u64,
     cursor_row: u16,
     cursor_column: u16,
+    modes: TerminalModes,
     cells: Vec<Vec<CellSlot>>,
     styles: StyleTable,
     history: std::collections::VecDeque<DrawLine>,
@@ -644,6 +648,7 @@ impl TerminalGrid {
             revision: 0,
             cursor_row: 0,
             cursor_column: 0,
+            modes: TerminalModes::default(),
             cells: vec![vec![CellSlot::default(); cols as usize]; rows as usize],
             styles: StyleTable::default(),
             history: std::collections::VecDeque::new(),
@@ -825,6 +830,16 @@ impl TerminalGrid {
         (self.cursor_row, self.cursor_column)
     }
 
+    /// Terminal protocol modes mirrored from Core snapshots/deltas.
+    pub fn modes(&self) -> TerminalModes {
+        self.modes
+    }
+
+    /// Whether the application enabled DECSET 2004 bracketed paste.
+    pub fn bracketed_paste(&self) -> bool {
+        self.modes.bracketed_paste
+    }
+
     /// Read-only view of the mirrored extended style table.
     pub fn styles(&self) -> &StyleTable {
         &self.styles
@@ -853,6 +868,7 @@ impl TerminalGrid {
         self.revision = snapshot.revision;
         self.cursor_row = snapshot.cursor_row;
         self.cursor_column = snapshot.cursor_column;
+        self.modes = snapshot.modes;
         self.version_counter = self.version_counter.wrapping_add(1);
         self.row_versions.fill(self.version_counter);
         Ok(())
@@ -903,6 +919,7 @@ impl TerminalGrid {
         self.revision = delta.revision;
         self.cursor_row = delta.cursor_row;
         self.cursor_column = delta.cursor_column;
+        self.modes = delta.modes;
         if let Some(old_signature) = old_signature {
             self.capture_scrolled_lines(&old_signature, delta.lines.len());
         }
@@ -1215,6 +1232,7 @@ mod tests {
             lines,
             cursor_row: 0,
             cursor_column: 0,
+            modes: Default::default(),
             styles: Default::default(),
         }
     }
@@ -1227,6 +1245,7 @@ mod tests {
             lines,
             cursor_row: 0,
             cursor_column: 0,
+            modes: Default::default(),
             styles: Default::default(),
         }
     }
@@ -1412,9 +1431,30 @@ mod tests {
                 .collect(),
             cursor_row: 1,
             cursor_column: 1,
+            modes: Default::default(),
             styles,
             done,
         }
+    }
+
+    #[test]
+    fn grid_mirrors_modes_from_snapshot_and_mode_only_delta() {
+        let mut grid = TerminalGrid::new(4, 2);
+        let mut snap = snapshot(vec![], 4, 2);
+        snap.modes = TerminalModes {
+            bracketed_paste: true,
+            application_cursor_keys: true,
+        };
+        grid.apply_snapshot(&snap).unwrap();
+        assert!(grid.bracketed_paste());
+        assert!(grid.modes().application_cursor_keys);
+
+        // Mode-only delta (no damaged lines) still updates bracketed paste.
+        let mut mode_delta = delta(11, vec![]);
+        mode_delta.modes = TerminalModes::default();
+        grid.apply_delta(&mode_delta).unwrap();
+        assert!(!grid.bracketed_paste());
+        assert!(!grid.modes().application_cursor_keys);
     }
 
     #[test]
@@ -1818,6 +1858,7 @@ mod tests {
             lines,
             cursor_row: 2,
             cursor_column: 0,
+            modes: Default::default(),
             styles: Default::default(),
         }
     }
@@ -1888,6 +1929,7 @@ mod tests {
                 ],
                 cursor_row: 3,
                 cursor_column: 0,
+                modes: Default::default(),
                 styles: Default::default(),
             })
             .unwrap();

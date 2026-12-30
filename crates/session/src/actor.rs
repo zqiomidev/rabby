@@ -423,6 +423,7 @@ impl ActorState {
             lines,
             cursor_row: snap.cursor_row,
             cursor_column: snap.cursor_column,
+            modes: snap.modes,
             styles: if start == 0 {
                 snap.styles.clone()
             } else {

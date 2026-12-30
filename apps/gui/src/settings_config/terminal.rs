@@ -90,6 +90,15 @@ pub struct TerminalUiSettings {
     pub copy_on_select: bool,
     pub right_click: RightClickMode,
     pub paste_on_middle_click: bool,
+    /// Ask for confirmation when pasted text contains line breaks
+    /// (`terminal.warn_on_multiline_paste`, default true).
+    pub warn_on_multiline_paste: bool,
+    /// Trim surrounding whitespace / a single trailing newline on paste
+    /// (`terminal.trim_whitespace_on_paste`, default true).
+    pub trim_whitespace_on_paste: bool,
+    /// Wrap pastes in `ESC[200~`/`ESC[201~` when the application enabled
+    /// DECSET 2004 (`terminal.bracketed_paste`, default true).
+    pub bracketed_paste: bool,
     pub scroll_on_input: bool,
     pub scroll_on_output: bool,
     pub cursor_shape: CursorShapePref,
@@ -105,6 +114,9 @@ impl Default for TerminalUiSettings {
             copy_on_select: false,
             right_click: RightClickMode::Menu,
             paste_on_middle_click: false,
+            warn_on_multiline_paste: true,
+            trim_whitespace_on_paste: true,
+            bracketed_paste: true,
             scroll_on_input: true,
             scroll_on_output: true,
             cursor_shape: CursorShapePref::Block,
@@ -150,6 +162,30 @@ pub fn patch_terminal_paste_on_middle_click(yaml: &str, enabled: bool) -> String
     patch_yaml_path(
         yaml,
         &["terminal", "paste_on_middle_click"],
+        PatchValue::Bool(enabled),
+    )
+}
+
+pub fn patch_terminal_warn_on_multiline_paste(yaml: &str, enabled: bool) -> String {
+    patch_yaml_path(
+        yaml,
+        &["terminal", "warn_on_multiline_paste"],
+        PatchValue::Bool(enabled),
+    )
+}
+
+pub fn patch_terminal_trim_whitespace_on_paste(yaml: &str, enabled: bool) -> String {
+    patch_yaml_path(
+        yaml,
+        &["terminal", "trim_whitespace_on_paste"],
+        PatchValue::Bool(enabled),
+    )
+}
+
+pub fn patch_terminal_bracketed_paste(yaml: &str, enabled: bool) -> String {
+    patch_yaml_path(
+        yaml,
+        &["terminal", "bracketed_paste"],
         PatchValue::Bool(enabled),
     )
 }

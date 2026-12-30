@@ -89,6 +89,42 @@ impl GuiApp {
             ))
             .render(p);
 
+        let warn_multiline = self.terminal_ui.warn_on_multiline_paste;
+        let warn_multiline_row = FormRow::new(t("settings.terminal.warn_on_multiline_paste"))
+            .description(t("settings.terminal.warn_on_multiline_paste_desc"))
+            .control(toggle_switch(
+                "settings-terminal-warn-multiline-paste",
+                p,
+                warn_multiline,
+                cx,
+                move |this, cx| this.set_terminal_warn_on_multiline_paste(!warn_multiline, cx),
+            ))
+            .render(p);
+
+        let trim_paste = self.terminal_ui.trim_whitespace_on_paste;
+        let trim_paste_row = FormRow::new(t("settings.terminal.trim_whitespace_on_paste"))
+            .description(t("settings.terminal.trim_whitespace_on_paste_desc"))
+            .control(toggle_switch(
+                "settings-terminal-trim-paste-whitespace",
+                p,
+                trim_paste,
+                cx,
+                move |this, cx| this.set_terminal_trim_whitespace_on_paste(!trim_paste, cx),
+            ))
+            .render(p);
+
+        let bracketed_paste = self.terminal_ui.bracketed_paste;
+        let bracketed_paste_row = FormRow::new(t("settings.terminal.bracketed_paste"))
+            .description(t("settings.terminal.bracketed_paste_desc"))
+            .control(toggle_switch(
+                "settings-terminal-bracketed-paste",
+                p,
+                bracketed_paste,
+                cx,
+                move |this, cx| this.set_terminal_bracketed_paste(!bracketed_paste, cx),
+            ))
+            .render(p);
+
         let scrollback_error = self.settings_field_error("scrollback_lines");
         let scrollback_invalid = scrollback_error.is_some();
         let numeric_width = p.metric(MetricsKey::ControlWidthNumeric);
@@ -127,7 +163,7 @@ impl GuiApp {
             .child(section_card(
                 p,
                 Some(&t("settings.terminal.group.clipboard")),
-                vec![cos_row],
+                vec![cos_row, warn_multiline_row, trim_paste_row, bracketed_paste_row],
             ))
             .child(section_card(
                 p,

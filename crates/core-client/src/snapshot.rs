@@ -182,6 +182,7 @@ mod tests {
             ],
             cursor_row: 1,
             cursor_column: 6,
+            modes: Default::default(),
             styles: StyleTableUpdate::default(),
         }
     }
@@ -212,6 +213,7 @@ mod tests {
             }],
             cursor_row: 0,
             cursor_column: 6,
+            modes: Default::default(),
             styles: StyleTableUpdate::default(),
         };
         assert_eq!(snapshot_text(&snapshot), "中文 x");
@@ -260,6 +262,7 @@ mod tests {
             }],
             cursor_row: 2,
             cursor_column: 4,
+            modes: Default::default(),
             styles: StyleTableUpdate::default(),
         });
         let text = screen.render_text();

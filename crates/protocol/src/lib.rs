@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Current protocol version. Bump on breaking change; negotiate via `system.hello`.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Maximum single frame payload size (bytes).
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
@@ -371,6 +371,18 @@ pub struct LineDelta {
     pub runs: Vec<GlyphRun>,
 }
 
+/// Terminal-emulated protocol modes tracked by the Core terminal model from
+/// DECSET/DECRST (alacritty `TermMode`). Clients use these to encode input
+/// (DECCKM arrows) and bracket pastes only when the application enabled
+/// DECSET 2004.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalModes {
+    /// DECSET 2004 bracketed paste currently enabled by the application.
+    pub bracketed_paste: bool,
+    /// DECCKM (`ESC [ ? 1 h`) application cursor keys enabled.
+    pub application_cursor_keys: bool,
+}
+
 /// Increment of visible grid changes. Monotonic `seq` per session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TerminalDelta {
@@ -380,6 +392,8 @@ pub struct TerminalDelta {
     pub lines: Vec<LineDelta>,
     pub cursor_row: u16,
     pub cursor_column: u16,
+    /// Active terminal protocol modes after this delta.
+    pub modes: TerminalModes,
     /// Newly interned extended styles referenced by this delta.
     #[serde(default, skip_serializing_if = "StyleTableUpdate::is_empty")]
     pub styles: StyleTableUpdate,
@@ -396,6 +410,8 @@ pub struct TerminalSnapshot {
     pub lines: Vec<LineDelta>,
     pub cursor_row: u16,
     pub cursor_column: u16,
+    /// Active terminal protocol modes at snapshot time.
+    pub modes: TerminalModes,
     /// Full extended style table (`start_id == 1` when non-empty).
     #[serde(default, skip_serializing_if = "StyleTableUpdate::is_empty")]
     pub styles: StyleTableUpdate,
@@ -418,6 +434,8 @@ pub struct TerminalSnapshotSlice {
     pub lines: Vec<LineDelta>,
     pub cursor_row: u16,
     pub cursor_column: u16,
+    /// Active terminal protocol modes for the snapshot (identical on every slice).
+    pub modes: TerminalModes,
     /// Full extended style table on the first slice (`start_row == 0`); empty on
     /// later slices so the table is not repeated.
     #[serde(default, skip_serializing_if = "StyleTableUpdate::is_empty")]
@@ -1459,6 +1477,7 @@ mod tests {
             lines: vec![LineDelta { row: 8, runs: vec![GlyphRun { column: 0, text: "x".into(), style: 0 }] }],
             cursor_row: 2,
             cursor_column: 3,
+            modes: TerminalModes::default(),
             styles: StyleTableUpdate::default(),
             done: false,
         });
@@ -1597,6 +1616,7 @@ mod tests {
             }],
             cursor_row: 0,
             cursor_column: 5,
+            modes: TerminalModes::default(),
             styles: StyleTableUpdate::default(),
         };
         let json = serde_json::to_string(&Event::TerminalDelta(d)).unwrap();
@@ -1614,7 +1634,8 @@ mod tests {
                 "revision": 1,
                 "lines": [],
                 "cursor_row": 0,
-                "cursor_column": 0
+                "cursor_column": 0,
+                "modes": { "bracketed_paste": false, "application_cursor_keys": false }
             }
         }"#;
         let parsed: Event = serde_json::from_str(plain_delta).unwrap();
@@ -1631,7 +1652,8 @@ mod tests {
             "rows": 24,
             "lines": [],
             "cursor_row": 0,
-            "cursor_column": 0
+            "cursor_column": 0,
+            "modes": { "bracketed_paste": false, "application_cursor_keys": false }
         }"#;
         let snapshot: TerminalSnapshot = serde_json::from_str(plain_snapshot).unwrap();
         assert!(snapshot.styles.is_empty());
@@ -1648,6 +1670,7 @@ mod tests {
             lines: vec![],
             cursor_row: 0,
             cursor_column: 0,
+            modes: TerminalModes::default(),
             styles: StyleTableUpdate {
                 start_id: 1,
                 entries: vec![

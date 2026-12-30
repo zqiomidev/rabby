@@ -459,6 +459,7 @@ impl GuiApp {
             dialog.group_id.hash(&mut hasher);
             dialog.edit_id.hash(&mut hasher);
         }
+        self.paste_confirm.is_some().hash(&mut hasher);
         self.term_search.open.hash(&mut hasher);
         self.bottom_menu_open.hash(&mut hasher);
         self.term_menu.is_some().hash(&mut hasher);

@@ -10,11 +10,12 @@ use std::sync::{Arc, Mutex};
 use alacritty_terminal::{
     event::{Event, EventListener},
     grid::Dimensions,
-    term::{point_to_viewport, Config, LineDamageBounds, Term, TermDamage},
+    term::{point_to_viewport, Config, LineDamageBounds, Term, TermDamage, TermMode},
     vte::ansi::Processor,
 };
 use rabby_protocol::{
-    GlyphRun, LineDelta, StyleTableUpdate, TerminalDelta, TerminalHistory, TerminalSnapshot,
+    GlyphRun, LineDelta, StyleTableUpdate, TerminalDelta, TerminalHistory, TerminalModes,
+    TerminalSnapshot,
 };
 
 pub use style::{pack_cell_style, CellStyle, StyleColor, StyleTable};
@@ -98,6 +99,8 @@ pub struct Terminal {
     styles: StyleTable,
     /// Number of style table entries already delivered to clients.
     delivered_styles: usize,
+    /// Protocol modes last delivered by a delta/snapshot (for mode-only deltas).
+    delivered_modes: TerminalModes,
     /// Effective scrollback capacity actually configured on the terminal.
     history_lines: usize,
 }
@@ -135,6 +138,7 @@ impl Terminal {
             &Size { columns: cols, screen_lines: rows },
             NoticeCollector { notices: Arc::clone(&notices) },
         );
+        let delivered_modes = modes_of(&term);
         Self {
             session_id: session_id.into(),
             term,
@@ -144,8 +148,14 @@ impl Terminal {
             revision: 0,
             styles: StyleTable::default(),
             delivered_styles: 0,
+            delivered_modes,
             history_lines,
         }
+    }
+
+    /// Current terminal protocol modes (DECSET 2004 bracketed paste, DECCKM).
+    pub fn modes(&self) -> TerminalModes {
+        modes_of(&self.term)
     }
 
     /// Effective scrollback capacity (after the per-session memory budget cap).
@@ -173,14 +183,16 @@ impl Terminal {
     }
 
     /// Consume accumulated grid damage and emit a `TerminalDelta` with a new `seq`.
-    /// Returns `None` when neither the grid nor the cursor changed.
+    /// Returns `None` when neither the grid, the cursor nor protocol modes changed.
     pub fn delta(&mut self) -> Option<TerminalDelta> {
+        let current_modes = modes_of(&self.term);
         let damage = self.term.damage();
+        let modes_changed = current_modes != self.delivered_modes;
         let lines = match damage {
             TermDamage::Full => self.visible_lines(0..self.rows() as usize),
             TermDamage::Partial(iter) => {
                 let bounds: Vec<LineDamageBounds> = iter.collect();
-                if bounds.is_empty() {
+                if bounds.is_empty() && !modes_changed {
                     self.term.reset_damage();
                     return None;
                 }
@@ -194,6 +206,7 @@ impl Terminal {
         self.seq += 1;
         let (cursor_row, cursor_column) = self.cursor();
         let styles = self.take_style_update();
+        self.delivered_modes = current_modes;
         Some(TerminalDelta {
             session_id: self.session_id.clone(),
             seq: self.seq,
@@ -201,6 +214,7 @@ impl Terminal {
             lines,
             cursor_row,
             cursor_column,
+            modes: current_modes,
             styles,
         })
     }
@@ -209,8 +223,10 @@ impl Terminal {
     pub fn snapshot(&mut self) -> TerminalSnapshot {
         self.seq += 1;
         let (cursor_row, cursor_column) = self.cursor();
+        let modes = modes_of(&self.term);
         let lines = self.visible_lines(0..self.rows() as usize);
         let styles = self.full_style_update();
+        self.delivered_modes = modes;
         TerminalSnapshot {
             session_id: self.session_id.clone(),
             seq: self.seq,
@@ -220,6 +236,7 @@ impl Terminal {
             lines,
             cursor_row,
             cursor_column,
+            modes,
             styles,
         }
     }
@@ -487,6 +504,14 @@ impl Terminal {
     }
 }
 
+fn modes_of(term: &Term<NoticeCollector>) -> TerminalModes {
+    let mode = term.mode();
+    TerminalModes {
+        bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
+        application_cursor_keys: mode.contains(TermMode::APP_CURSOR),
+    }
+}
+
 /// Helper to concatenate all glyph runs of a line (ignoring gap columns).
 /// Trailing blank cells are trimmed for convenient text inspection.
 pub fn line_text(line: &LineDelta) -> String {
@@ -500,6 +525,45 @@ mod tests {
 
     fn render(t: &mut Terminal) -> Vec<String> {
         t.snapshot().lines.iter().map(line_text).collect()
+    }
+
+    #[test]
+    fn tracks_bracketed_paste_and_application_cursor_modes() {
+        let mut t = Terminal::new("s1", 10, 2);
+        let initial = t.delta().expect("initial damage");
+        assert!(!initial.modes.bracketed_paste);
+        assert!(!initial.modes.application_cursor_keys);
+
+        // DECSET 2004 with no grid damage still emits a mode-only delta.
+        t.feed(b"\x1b[?2004h");
+        let d = t.delta().expect("mode change delta");
+        assert!(d.modes.bracketed_paste);
+        assert!(!d.modes.application_cursor_keys);
+        assert!(
+            d.lines.iter().all(|line| line_text(line).is_empty()),
+            "mode change must not repaint visible content: {:?}",
+            d.lines
+        );
+
+        // DECRST 2004 clears it; DECCKM sets application cursor keys.
+        t.feed(b"\x1b[?2004l\x1b[?1h");
+        let d = t.delta().expect("mode change delta");
+        assert!(!d.modes.bracketed_paste);
+        assert!(d.modes.application_cursor_keys);
+
+        let snap = t.snapshot();
+        assert!(snap.modes.application_cursor_keys);
+        assert!(!snap.modes.bracketed_paste);
+        assert_eq!(t.modes(), snap.modes);
+        // Any residual delta after the snapshot carries the same modes.
+        if let Some(d) = t.delta() {
+            assert_eq!(d.modes, snap.modes);
+        }
+
+        t.feed(b"\x1b[?1l\x1b[?2004h");
+        let snap = t.snapshot();
+        assert!(!snap.modes.application_cursor_keys);
+        assert!(snap.modes.bracketed_paste);
     }
 
     #[test]

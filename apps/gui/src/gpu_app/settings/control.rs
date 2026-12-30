@@ -450,6 +450,42 @@ impl GuiApp {
 
 }
 impl GuiApp {
+    pub(in crate::gpu_app) fn set_terminal_warn_on_multiline_paste(
+        &mut self,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_terminal_warn_on_multiline_paste(yaml, enabled)
+        });
+    }
+
+}
+impl GuiApp {
+    pub(in crate::gpu_app) fn set_terminal_trim_whitespace_on_paste(
+        &mut self,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_terminal_trim_whitespace_on_paste(yaml, enabled)
+        });
+    }
+
+}
+impl GuiApp {
+    pub(in crate::gpu_app) fn set_terminal_bracketed_paste(
+        &mut self,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_terminal_bracketed_paste(yaml, enabled)
+        });
+    }
+
+}
+impl GuiApp {
     pub(in crate::gpu_app) fn set_terminal_scroll_on_input(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.settings_apply_patch(cx, true, move |yaml| {
             patch_terminal_scroll_on_input(yaml, enabled)

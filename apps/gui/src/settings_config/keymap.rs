@@ -121,13 +121,19 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionSpec] = &[
         action: "terminal.copy",
         label_key: "settings.hotkeys.action.terminal_copy",
         tab_index: None,
-        default_keys: &["Ctrl+Shift+C"],
+        default_keys: &["Ctrl+Shift+C", "Ctrl+Insert"],
     },
     HotkeyActionSpec {
         action: "terminal.paste",
         label_key: "settings.hotkeys.action.terminal_paste",
         tab_index: None,
-        default_keys: &["Ctrl+Shift+V"],
+        default_keys: &["Ctrl+Shift+V", "Shift+Insert"],
+    },
+    HotkeyActionSpec {
+        action: "terminal.ctrl_c",
+        label_key: "settings.hotkeys.action.terminal_ctrl_c",
+        tab_index: None,
+        default_keys: &["Ctrl+C"],
     },
     HotkeyActionSpec {
         action: "session.retry",

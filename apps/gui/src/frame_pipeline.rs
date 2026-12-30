@@ -198,6 +198,7 @@ mod tests {
             }],
             cursor_row: 0,
             cursor_column: 1,
+            modes: Default::default(),
             styles: Default::default(),
         }
     }
@@ -327,6 +328,7 @@ mod tests {
             lines: rows_lines(1),
             cursor_row: ROWS - 1,
             cursor_column: 0,
+            modes: Default::default(),
             styles: Default::default(),
         };
         snapshot.seq = 1;
@@ -338,6 +340,7 @@ mod tests {
             lines: rows_lines(2),
             cursor_row: ROWS - 1,
             cursor_column: 0,
+            modes: Default::default(),
             styles: Default::default(),
         };
 

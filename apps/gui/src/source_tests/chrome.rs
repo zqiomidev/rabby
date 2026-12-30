@@ -421,6 +421,46 @@ fn picker_enter_has_single_handler_and_layout_save_is_timer_armed() {
 }
 
 #[test]
+fn terminal_clipboard_paste_and_bracketed_paste_are_wired() {
+    let app = source("gpu_app");
+    let keymap = source("keymap.rs");
+    let settings_config = source("settings_config");
+    // Single clipboard pipeline shared by shortcuts/mouse/menu/native paste.
+    assert!(app.contains("request_clipboard_paste_text"));
+    assert!(app.contains("prepare_paste_text("));
+    assert!(app.contains("paste_target_ready"));
+    assert!(app.contains("send_paste_to_session"));
+    assert!(app.contains("self.confirm_paste_confirm"));
+    assert!(app.contains("self.cancel_paste_confirm"));
+    assert!(app.contains("render_paste_confirm_dialog"));
+    assert!(app.contains("Dialog::new(\"paste-confirm-dialog\")"));
+    // GPUI native paste routes through the shared pipeline (no raw send).
+    let input = source("gpu_app/controller/input.rs");
+    let paste_impl = input
+        .split("fn paste(")
+        .nth(1)
+        .and_then(|rest| rest.split("fn replace_text_in_range").next())
+        .expect("EntityInputHandler::paste body");
+    assert!(paste_impl.contains("request_clipboard_paste_text"));
+    assert!(!paste_impl.contains("session_input"));
+    // Bracketed paste combines user config with actual DECSET 2004 state.
+    assert!(app.contains("self.terminal_ui.bracketed_paste && session.grid.bracketed_paste()"));
+    assert!(app.contains("config.application_cursor_keys = modes.application_cursor_keys"));
+    // Intelligent Ctrl+C + Windows/Linux Insert shortcuts are configurable.
+    assert!(keymap.contains("Shortcut::IntelligentCtrlC"));
+    assert!(keymap.contains("terminal.ctrl_c"));
+    assert!(keymap.contains("if key == \"insert\" && !mods.alt"));
+    assert!(settings_config.contains("terminal.ctrl_c"));
+    assert!(settings_config.contains("\"Ctrl+Insert\""));
+    assert!(settings_config.contains("\"Shift+Insert\""));
+    // New terminal settings are wired to YAML patches.
+    assert!(app.contains("warn_on_multiline_paste"));
+    assert!(app.contains("trim_whitespace_on_paste"));
+    assert!(settings_config.contains("patch_terminal_warn_on_multiline_paste"));
+    assert!(settings_config.contains("patch_terminal_bracketed_paste"));
+}
+
+#[test]
 fn windows_gui_uses_gui_subsystem_and_embeds_multi_size_icon() {
     let main_src = file("src/main.rs");
     assert!(main_src.contains("windows_subsystem = \"windows\""));

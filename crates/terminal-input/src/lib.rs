@@ -341,6 +341,97 @@ pub fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
     out
 }
 
+/// Normalize clipboard text line endings for terminal paste:
+/// `CRLF -> CR` and `LF -> CR` on every platform (Windows and POSIX alike),
+/// while bare `CR` is preserved. The terminal sends `CR` for Enter, so
+/// normalized paste matches typed input (Tabby behavior).
+pub fn normalize_paste_newlines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push('\r');
+            }
+            '\n' => out.push('\r'),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Result of preparing clipboard text before it is sent to a terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastePreparation {
+    /// Normalized (and, when no confirmation is needed, trimmed) paste text.
+    pub text: String,
+    /// True when the text contains newlines and the caller must confirm first.
+    pub needs_confirm: bool,
+}
+
+/// Prepare clipboard text using Tabby-compatible rules:
+/// 1. Normalize line endings to `CR` (`normalize_paste_newlines`).
+/// 2. When trimming is enabled, a single trailing newline with no other line
+///    breaks is removed first (so copying one command line does not trigger
+///    the multiline warning).
+/// 3. If the remaining text contains a line break and `warn_on_multiline` is
+///    true, request confirmation and leave the text untrimmed (Tabby does not
+///    trim content shown in the multiline confirmation).
+/// 4. Otherwise, when trimming is enabled, trim trailing whitespace and, for
+///    single-line text, leading whitespace too.
+pub fn prepare_paste_text(
+    raw: &str,
+    warn_on_multiline: bool,
+    trim_whitespace: bool,
+) -> PastePreparation {
+    let mut text = normalize_paste_newlines(raw);
+    if trim_whitespace && text.ends_with('\r') && text.matches('\r').count() == 1 {
+        text.pop();
+    }
+    if warn_on_multiline && text.contains('\r') {
+        return PastePreparation { text, needs_confirm: true };
+    }
+    if trim_whitespace {
+        text = text.trim_end().to_string();
+        if !text.contains('\r') {
+            text = text.trim_start().to_string();
+        }
+    }
+    PastePreparation { text, needs_confirm: false }
+}
+
+/// Number of lines in normalized paste text (`1` for single-line non-empty text).
+pub fn paste_line_count(text: &str) -> usize {
+    if text.is_empty() {
+        0
+    } else {
+        text.split('\r').count()
+    }
+}
+
+/// Build a bounded single-text preview for the multiline paste confirmation.
+/// Line breaks are shown as `\n`; at most `max_chars` characters are kept and
+/// a trailing ellipsis marks truncation. Callers must not log the result.
+pub fn paste_preview(text: &str, max_chars: usize) -> String {
+    let normalized = normalize_paste_newlines(text);
+    let mut out = String::new();
+    let mut truncated = false;
+    for (idx, ch) in normalized.chars().enumerate() {
+        if idx >= max_chars {
+            truncated = true;
+            break;
+        }
+        out.push(if ch == '\r' { '\n' } else { ch });
+    }
+    if truncated {
+        out.push('…');
+    }
+    out
+}
+
 /// Encode an SGR (1006) mouse report. Coordinates are 1-based on the wire.
 pub fn encode_mouse(event: MouseEvent) -> Vec<u8> {
     let base = match event.kind {
@@ -442,6 +533,65 @@ mod tests {
         assert_eq!(s(KeyEvent::new(Key::Delete, Modifiers::CTRL)), "\x1b[3;5~");
         // Alt is emitted as an ESC prefix; xterm parameter covers ctrl+shift.
         assert_eq!(s(KeyEvent::new(Key::Up, Modifiers::new(true, true, true, false))), "\x1b\x1b[1;6A");
+    }
+
+    #[test]
+    fn paste_newline_normalization_crlf_lf_bare_cr() {
+        assert_eq!(normalize_paste_newlines("a\r\nb\nc\rd"), "a\rb\rc\rd");
+        assert_eq!(normalize_paste_newlines("a\r\nb\r\n"), "a\rb\r");
+        assert_eq!(normalize_paste_newlines("bare\rcr"), "bare\rcr");
+        assert_eq!(normalize_paste_newlines("plain"), "plain");
+        assert_eq!(normalize_paste_newlines(""), "");
+        // CRLF is consumed as one break before bare LF handling.
+        assert_eq!(normalize_paste_newlines("\r\n\n\r"), "\r\r\r");
+    }
+
+    #[test]
+    fn prepare_paste_text_matches_tabby_trim_and_multiline_rules() {
+        // Single line: trim both ends, no confirmation.
+        let p = prepare_paste_text("  ls -la  ", true, true);
+        assert_eq!(p.text, "ls -la");
+        assert!(!p.needs_confirm);
+
+        // A single trailing newline is trimmed first (no multiline prompt).
+        let p = prepare_paste_text("  ls -la\n", true, true);
+        assert_eq!(p.text, "ls -la");
+        assert!(!p.needs_confirm);
+
+        // Multiline: normalized to CR, confirmation requested, no trim applied.
+        let p = prepare_paste_text("  a\nb\n", true, true);
+        assert_eq!(p.text, "  a\rb\r");
+        assert!(p.needs_confirm);
+        assert_eq!(paste_line_count(&p.text), 3);
+
+        // Multiline with warning disabled: trim trailing whitespace only
+        // (leading whitespace is kept for multi-line content).
+        let p = prepare_paste_text("  a\nb  \n", false, true);
+        assert_eq!(p.text, "  a\rb");
+        assert!(!p.needs_confirm);
+
+        // Trim disabled: only newline normalization and confirmation apply.
+        let p = prepare_paste_text("  a\nb  ", true, false);
+        assert_eq!(p.text, "  a\rb  ");
+        assert!(p.needs_confirm);
+        let p = prepare_paste_text("  a  ", true, false);
+        assert_eq!(p.text, "  a  ");
+        assert!(!p.needs_confirm);
+
+        // Windows CRLF and bare CR are normalized consistently.
+        let p = prepare_paste_text("one\r\ntwo", false, true);
+        assert_eq!(p.text, "one\rtwo");
+        assert_eq!(paste_line_count(&p.text), 2);
+    }
+
+    #[test]
+    fn paste_preview_bounds_output_and_marks_truncation() {
+        let preview = paste_preview("a\r\nb", 1000);
+        assert_eq!(preview, "a\nb");
+        let preview = paste_preview("中文abc", 3);
+        assert_eq!(preview, "中文a…");
+        assert_eq!(paste_line_count("a\rb\r"), 3);
+        assert_eq!(paste_line_count(""), 0);
     }
 
     #[test]

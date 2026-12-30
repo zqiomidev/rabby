@@ -52,6 +52,8 @@ pub(in crate::gpu_app) enum FocusLayer {
     PendingPanelDelete,
     ThemeImportDialog,
     ResetDefaultsDialog,
+    /// Multiline clipboard paste confirmation dialog.
+    PasteConfirm,
 }
 
 /// Where keyboard focus was before a layer opened. Known app controls are
@@ -307,6 +309,9 @@ impl GuiApp {
         if settings_open && self.settings_ui.reset_defaults_dialog {
             layers.push(FocusLayer::ResetDefaultsDialog);
         }
+        if self.paste_confirm.is_some() {
+            layers.push(FocusLayer::PasteConfirm);
+        }
         layers
     }
 
@@ -362,6 +367,7 @@ impl GuiApp {
                 | FocusLayer::ConnectionsDeleteConfirm
                 | FocusLayer::ThemeImportDialog
                 | FocusLayer::ResetDefaultsDialog
+                | FocusLayer::PasteConfirm
                 | FocusLayer::BaudDialog => {
                     self.focus_root(window, cx);
                 }
@@ -743,6 +749,10 @@ impl GuiApp {
             return false;
         };
         match top {
+            FocusLayer::PasteConfirm => {
+                self.cancel_paste_confirm(cx);
+                true
+            }
             FocusLayer::PendingPanelDelete => {
                 self.settings_ui.config_panels.pending_delete = None;
                 true

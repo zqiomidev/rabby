@@ -364,6 +364,21 @@ pub(super) struct QuickCommandDialog {
     pub busy: bool,
 }
 
+/// Pending multiline clipboard paste awaiting user confirmation. Intentionally
+/// not `Debug` (contains clipboard text) and never logged.
+#[derive(Clone)]
+pub(super) struct PasteConfirm {
+    /// Session that was active when the paste was requested; re-validated
+    /// before sending after confirmation.
+    pub session_id: String,
+    /// Normalized, untrimmed paste text (sent verbatim on confirm).
+    pub text: String,
+    /// Bounded UI preview (first 1000 chars, line breaks shown as `\n`).
+    pub preview: String,
+    /// Number of lines in `text`.
+    pub line_count: usize,
+}
+
 /// Terminal right-click context menu anchor (window coordinates).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TermContextMenu {
@@ -544,6 +559,8 @@ pub struct GuiApp {
     pub(super) quick_name_input: Option<Entity<InputState>>,
     pub(super) quick_command_input: Option<Entity<TextareaState>>,
     pub(super) quick_trigger_input: Option<Entity<InputState>>,
+    /// Multiline clipboard paste confirmation dialog (shared `Dialog`).
+    pub(super) paste_confirm: Option<PasteConfirm>,
 
     // Terminal interaction
     pub(super) term_search: rabby_terminal_render::SearchState,
@@ -691,6 +708,7 @@ impl GuiApp {
             quick_name_input: None,
             quick_command_input: None,
             quick_trigger_input: None,
+            paste_confirm: None,
             term_search: rabby_terminal_render::SearchState::default(),
             term_search_entity: None,
             term_geometry: TermGeometry::default(),

@@ -760,6 +760,10 @@ impl Render for GuiApp {
         };
         let connection_dialogs = self.render_connection_dialogs(cx);
         let connections_ui_overlays = self.render_connections_ui_overlays(window, cx);
+        let paste_confirm_dialog = {
+            let p = self.palette();
+            self.render_paste_confirm_dialog(&p, cx)
+        };
         self.sync_focus_post(window, cx);
         let root_focus = self.root_focus.clone();
 
@@ -836,5 +840,6 @@ impl Render for GuiApp {
             .children(connection_dialogs)
             .children(connections_ui_overlays)
             .children(mcp_connections_overlay)
+            .children(paste_confirm_dialog)
     }
 }

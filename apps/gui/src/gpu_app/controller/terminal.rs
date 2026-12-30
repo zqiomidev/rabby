@@ -3,13 +3,22 @@
 use super::super::*;
 
 use gpui::{
-    px, Context, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollEvent, Window,
+    div, px, AnyElement, Context, InteractiveElement as _, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, ScrollEvent, SharedString,
+    Styled as _, Window,
 };
-use rabby_protocol::Target;
-use rabby_terminal_input::encode_paste;
+use rabby_protocol::{SessionState, Target};
+use rabby_terminal_input::{
+    encode_paste, paste_line_count, paste_preview, prepare_paste_text,
+};
 use rabby_terminal_render::{selected_text, CellPos, Selection};
+use rabby_theme::MetricsKey;
 
-use crate::i18n::t;
+use super::super::util::Palette;
+use super::super::widgets::{
+    border_w, primary_button, secondary_button, Dialog, DialogWidth,
+};
+use crate::i18n::{t, t_args};
 use crate::ime_composition::is_text_input_key;
 use crate::ipc_client::ConnectionStatus;
 use crate::keymap::{
@@ -17,6 +26,10 @@ use crate::keymap::{
 };
 use crate::terminal_layout::cell_at;
 use crate::settings_config::RightClickMode;
+
+/// Preview length cap shown in the multiline paste confirmation dialog
+/// (matches Tabby's 1000-character detail cap).
+const PASTE_PREVIEW_CHARS: usize = 1000;
 
 
 impl GuiApp {
@@ -66,6 +79,13 @@ impl GuiApp {
             }
             RightClickMode::Clipboard => {
                 if self.copy_selection_silent(cx) {
+                    // Tabby clears the selection after right-click copy.
+                    if let Some(session_id) = self.active_session_id() {
+                        if let Some(session) = self.sessions.get_mut(&session_id) {
+                            session.selection = None;
+                        }
+                    }
+                    cx.notify();
                     cx.stop_propagation();
                     return;
                 }
@@ -330,28 +350,96 @@ impl GuiApp {
         cx.stop_propagation();
     }
 
-    pub(crate) fn copy_terminal_selection(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(session_id) = self.active_session_id() else {
-            return false;
-        };
-        let Some(session) = self.sessions.get(&session_id) else {
-            return false;
-        };
-        let Some(selection) = session.selection.filter(|s| !s.is_empty()) else {
-            self.notice_info(t("notices.copy_no_selection"), cx);
-            return false;
-        };
+    /// Copy the active terminal selection. Returns `Some(true)` on success,
+    /// `Some(false)` when the selection has no text, and `None` when there is
+    /// no non-empty selection. `clear_selection` mirrors Tabby: the copy
+    /// shortcut / intelligent Ctrl+C clear the selection, while context-menu
+    /// copy and copy-on-select leave it visible.
+    pub(crate) fn copy_active_selection(
+        &mut self,
+        clear_selection: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        let session_id = self.active_session_id()?;
+        let session = self.sessions.get(&session_id)?;
+        let selection = session.selection.filter(|s| !s.is_empty())?;
         let frame = session.grid.frame();
         let text = selected_text(&frame, &selection);
         if text.is_empty() {
-            self.notice_info(t("notices.copy_empty"), cx);
-            return false;
+            return Some(false);
         }
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        true
+        if clear_selection {
+            if let Some(session) = self.sessions.get_mut(&session_id) {
+                session.selection = None;
+            }
+        }
+        Some(true)
     }
 
+    pub(crate) fn copy_terminal_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        self.copy_terminal_selection_with_clear(true, cx)
+    }
+
+    /// Shared copy action for shortcuts and the terminal context menu.
+    /// `clear_selection` is `true` for keyboard copy (Tabby clears selection)
+    /// and `false` for the context-menu Copy item (Tabby keeps it).
+    pub(crate) fn copy_terminal_selection_with_clear(
+        &mut self,
+        clear_selection: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match self.copy_active_selection(clear_selection, cx) {
+            Some(true) => {
+                // No success toast (docs/ui cleanup); only redraw selection.
+                cx.notify();
+                true
+            }
+            Some(false) => {
+                self.notice_info(t("notices.copy_empty"), cx);
+                false
+            }
+            None => {
+                self.notice_info(t("notices.copy_no_selection"), cx);
+                false
+            }
+        }
+    }
+
+    /// Validate the active paste target (session exists, is connected, not a
+    /// placeholder, and Core is online). Emits the same user-facing notices as
+    /// the existing clipboard paste path.
+    fn paste_target_ready(&mut self, session_id: Option<String>, cx: &mut Context<Self>) -> Option<String> {
+        let Some(session_id) = session_id else {
+            self.notice_warning(t("notices.no_active_session_paste"), cx);
+            return None;
+        };
+        let Some(session) = self.sessions.get(&session_id) else {
+            self.notice_warning(t("notices.no_active_session_paste"), cx);
+            return None;
+        };
+        if session.pending_open {
+            return None;
+        }
+        if !matches!(session.info.state, SessionState::Connected) {
+            self.notice_warning(t("notices.no_active_session_paste"), cx);
+            return None;
+        }
+        if !matches!(self.connection, ConnectionStatus::Online { .. }) {
+            self.notice_error(t("notices.core_offline_paste"), cx);
+            return None;
+        }
+        Some(session_id)
+    }
+
+    /// Read the clipboard and route it through the single clipboard-paste
+    /// pipeline (newline normalization, trim, multiline confirmation, bracketed
+    /// paste). Used by shortcuts, mouse buttons, right-click modes and the
+    /// context menu.
     pub(crate) fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+        if self.paste_confirm.is_some() {
+            return;
+        }
         let Some(item) = cx.read_from_clipboard() else {
             self.notice_info(t("notices.clipboard_empty"), cx);
             return;
@@ -360,32 +448,169 @@ impl GuiApp {
             self.notice_info(t("notices.clipboard_no_text"), cx);
             return;
         };
-        if text.is_empty() {
+        self.request_clipboard_paste_text(text, cx);
+    }
+
+    /// Single clipboard paste entry point for both the clipboard reader and
+    /// GPUI's native `EntityInputHandler::paste` item.
+    pub(crate) fn request_clipboard_paste_text(
+        &mut self,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        if text.is_empty() || self.paste_confirm.is_some() {
             return;
         }
-        let Some(session_id) = self.active_session_id() else {
-            self.notice_warning(t("notices.no_active_session_paste"), cx);
+        let Some(session_id) = self.paste_target_ready(self.active_session_id(), cx) else {
             return;
         };
-        if self
-            .sessions
-            .get(&session_id)
-            .is_some_and(|session| session.pending_open)
-        {
+        let prep = prepare_paste_text(
+            &text,
+            self.terminal_ui.warn_on_multiline_paste,
+            self.terminal_ui.trim_whitespace_on_paste,
+        );
+        if prep.text.is_empty() {
             return;
+        }
+        if prep.needs_confirm {
+            let preview = paste_preview(&prep.text, PASTE_PREVIEW_CHARS);
+            let line_count = paste_line_count(&prep.text);
+            self.paste_confirm = Some(PasteConfirm {
+                session_id,
+                text: prep.text,
+                preview,
+                line_count,
+            });
+            cx.notify();
+            return;
+        }
+        self.send_paste_to_session(&session_id, &prep.text, cx);
+    }
+
+    /// Encode and send prepared paste text to the session. Re-validates the
+    /// target before sending (important after the confirmation dialog) and
+    /// applies bracketed paste only when both the user config and the
+    /// terminal's actual DECSET 2004 mode are enabled.
+    fn send_paste_to_session(
+        &mut self,
+        session_id: &str,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(session) = self.sessions.get(session_id) else {
+            self.notice_warning(t("notices.no_active_session_paste"), cx);
+            return false;
+        };
+        if session.pending_open {
+            return false;
+        }
+        if !matches!(session.info.state, SessionState::Connected) {
+            self.notice_warning(t("notices.no_active_session_paste"), cx);
+            return false;
         }
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.notice_error(t("notices.core_offline_paste"), cx);
-            return;
+            return false;
         }
+        let bracketed = self.terminal_ui.bracketed_paste && session.grid.bracketed_paste();
         if self.terminal_ui.scroll_on_input {
-            if let Some(session) = self.sessions.get_mut(&session_id) {
+            if let Some(session) = self.sessions.get_mut(session_id) {
                 session.grid.scroll_to_bottom();
             }
         }
-        let bytes = encode_paste(&text, false);
-        let rid = self.ipc.session_input(&session_id, Target::Active, &bytes);
-        self.track(rid, Pending::SessionInput { session_id });
+        let bytes = encode_paste(text, bracketed);
+        let rid = self.ipc.session_input(session_id, Target::Active, &bytes);
+        self.track(
+            rid,
+            Pending::SessionInput {
+                session_id: session_id.to_string(),
+            },
+        );
+        true
+    }
+
+    pub(crate) fn cancel_paste_confirm(&mut self, cx: &mut Context<Self>) {
+        if self.paste_confirm.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Confirm the pending multiline paste: re-check that the target session is
+    /// still valid/online, then send the stored normalized text.
+    pub(crate) fn confirm_paste_confirm(&mut self, cx: &mut Context<Self>) {
+        let Some(pending) = self.paste_confirm.take() else {
+            return;
+        };
+        if self.paste_target_ready(Some(pending.session_id.clone()), cx).is_some() {
+            self.send_paste_to_session(&pending.session_id, &pending.text, cx);
+        }
+        cx.notify();
+    }
+
+    /// Shared `Dialog` confirmation for multiline clipboard pastes.
+    pub(crate) fn render_paste_confirm_dialog(
+        &mut self,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let pending = self.paste_confirm.clone()?;
+        let (vw, vh) = self.viewport;
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(p.metric_rem(MetricsKey::SpaceSm))
+            .w_full()
+            .child(
+                div()
+                    .text_size(p.text_metric(MetricsKey::TextBody))
+                    .line_height(p.text_metric(MetricsKey::LineHeightBody))
+                    .text_color(p.text_primary)
+                    .child(SharedString::from(t_args(
+                        "paste.confirm_desc",
+                        &[("lines", pending.line_count.to_string())],
+                    ))),
+            )
+            .child(
+                div()
+                    .id("paste-confirm-preview")
+                    .w_full()
+                    .rounded(p.metric_rem(MetricsKey::RadiusSm))
+                    .bg(p.bg_surface)
+                    .border(border_w(p))
+                    .border_color(p.border_subtle)
+                    .px(p.metric_rem(MetricsKey::SpaceSm))
+                    .py(p.metric_rem(MetricsKey::SpaceXs))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                    .text_color(p.text_secondary)
+                    .child(SharedString::from(pending.preview)),
+            );
+        let cancel = secondary_button(
+            p,
+            "paste-confirm-cancel",
+            t("common.cancel"),
+            None,
+            cx,
+            |this, _window, cx| this.cancel_paste_confirm(cx),
+        );
+        let confirm = primary_button(
+            p,
+            "paste-confirm-confirm",
+            t("paste.confirm_action"),
+            None,
+            true,
+            cx,
+            |this, _window, cx| this.confirm_paste_confirm(cx),
+        );
+        Some(
+            Dialog::new("paste-confirm-dialog")
+                .title(t("paste.confirm_title"))
+                .width(DialogWidth::Medium)
+                .body(body)
+                .footer_items([cancel, confirm])
+                .on_close(|this, _window, cx| this.cancel_paste_confirm(cx))
+                .render(p, vw, vh, cx),
+        )
     }
 
     pub(crate) fn open_terminal_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -469,5 +694,36 @@ impl GuiApp {
             self.jump_to_current_match();
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multiline_paste_confirm_state_uses_bounded_preview_and_line_count() {
+        let prep = prepare_paste_text("first\nsecond\n", true, true);
+        assert!(prep.needs_confirm);
+        let pending = PasteConfirm {
+            session_id: "s1".into(),
+            preview: paste_preview(&prep.text, PASTE_PREVIEW_CHARS),
+            line_count: paste_line_count(&prep.text),
+            text: prep.text,
+        };
+        assert_eq!(pending.line_count, 3);
+        assert_eq!(pending.preview, "first\nsecond\n");
+        assert!(pending.text.contains('\r'));
+
+        // Single-line paste (including a lone trailing newline) never asks.
+        let single = prepare_paste_text("ls -la\n", true, true);
+        assert!(!single.needs_confirm);
+        assert_eq!(single.text, "ls -la");
+
+        // Preview is truncated at PASTE_PREVIEW_CHARS with an ellipsis.
+        let large = "x".repeat(PASTE_PREVIEW_CHARS + 10);
+        let preview = paste_preview(&large, PASTE_PREVIEW_CHARS);
+        assert_eq!(preview.chars().count(), PASTE_PREVIEW_CHARS + 1);
+        assert!(preview.ends_with('…'));
     }
 }

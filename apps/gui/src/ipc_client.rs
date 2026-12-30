@@ -918,6 +918,7 @@ mod tests {
                             }],
                             cursor_row: 0,
                             cursor_column: 2,
+                            modes: Default::default(),
                             styles: Default::default(),
                         };
                         conn.write_message(&Message::Event(CoreEvent::TerminalDelta(delta)))
