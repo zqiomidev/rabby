@@ -32,6 +32,10 @@ pub struct GuiSettings {
     /// `workspace.restore_sessions` (default `true`): restore the sessions
     /// recorded in `workspace.open_profiles` on GUI startup.
     pub restore_sessions: bool,
+    /// `workspace.bottom_bar_visible_sessions`: per-session command-dock
+    /// visibility keyed by immutable session id (ISSUE-003; survives restart
+    /// and restored sessions keep the same id).
+    pub bottom_bar_visible_sessions: Vec<String>,
     /// `app.auto_update`: check for new releases automatically.
     pub auto_update: bool,
     pub ui_font: String,
@@ -126,6 +130,7 @@ impl Default for GuiSettings {
             layout: WorkspaceLayout::default(),
             restore_layout: true,
             restore_sessions: true,
+            bottom_bar_visible_sessions: Vec::new(),
             auto_update: false,
             ui_font: DEFAULT_UI_FONT.to_string(),
             mono_font: DEFAULT_MONO_FONT.to_string(),
@@ -285,6 +290,18 @@ pub fn parse_global_settings(yaml: &str) -> GuiSettings {
         }
         if let Some(r) = ws.get("restore_sessions").and_then(Value::as_bool) {
             settings.restore_sessions = r;
+        }
+        if let Some(list) = ws
+            .get("bottom_bar_visible_sessions")
+            .and_then(Value::as_sequence)
+        {
+            settings.bottom_bar_visible_sessions = list
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+                .collect();
         }
         // `restore_layout: false` means: keep app settings but start from
         // default bottom-bar geometry instead of the last saved size.
@@ -685,6 +702,24 @@ pub fn patch_global_workspace(yaml: &str, layout: &WorkspaceLayout) -> String {
         2,
     );
     out
+}
+
+/// Update `workspace.bottom_bar_visible_sessions` (session ids whose bottom
+/// command dock is visible) while preserving comments and other lines.
+pub fn patch_workspace_bottom_bar_visible_sessions(yaml: &str, sessions: &[String]) -> String {
+    let list = sessions
+        .iter()
+        .filter(|id| !id.trim().is_empty())
+        .map(|id| format!("\"{}\"", id.trim().replace('\\', "\\\\").replace('"', "\\\"")))
+        .collect::<Vec<_>>()
+        .join(", ");
+    patch_block_value(
+        yaml,
+        "workspace",
+        "bottom_bar_visible_sessions",
+        &format!("[{list}]"),
+        2,
+    )
 }
 
 /// Update `workspace.restore_sessions` in a `global.yaml` document while

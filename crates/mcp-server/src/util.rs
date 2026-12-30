@@ -184,6 +184,18 @@ mod tests {
     }
 
     #[test]
+    fn sftp_unsupported_error_preserves_code_and_scp_hint() {
+        let message = "SFTP is not supported by host:22: the SSH server rejected the 'sftp' subsystem request; use `rabby scp` (CLI) or `scp_upload`/`scp_download` (MCP) instead";
+        let client = ClientError::new("sftp_unsupported", message);
+        let result = finish(Err::<Value, ToolError>(client.into()));
+        assert_eq!(result.is_error, Some(true));
+        let payload = result.structured_content.as_ref().unwrap();
+        assert_eq!(payload["code"], "sftp_unsupported");
+        assert!(payload["message"].as_str().unwrap().contains("scp_upload"));
+        assert!(result.content[0].as_text().unwrap().text.contains("rabby scp"));
+    }
+
+    #[test]
     fn parse_args_rejects_missing_and_unknown_fields() {
         let empty = JsonObject::new();
         let err = parse_args::<rabby_core_client::ProfileIdParams>(empty).unwrap_err();

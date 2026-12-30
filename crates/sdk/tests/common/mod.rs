@@ -336,6 +336,8 @@ async fn handle_connection(mut conn: IpcConnection, state: Arc<FakeState>) {
                     connection_type: ConnectionType::Local,
                     profile_revision: 1,
                     recording: false,
+                    display_name: format!("Session {n}"),
+                    alias: None,
                 };
                 state.sessions.lock().unwrap().push(info.clone());
                 Response::Session(info)

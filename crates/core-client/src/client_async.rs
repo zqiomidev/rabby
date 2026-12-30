@@ -10,7 +10,7 @@ use std::time::Duration;
 use rabby_ipc::IpcConnection;
 use rabby_protocol::{
     ClientSource, CoreMetrics, McpServerStatus, PluginActionResult, PluginStatus, Request,
-    Response, SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
+    Response, SessionInfo, SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
 };
 use tokio::time::Instant;
 
@@ -27,7 +27,7 @@ use crate::params::{
     CommandRunParams, PluginActionParams, PluginStatusParams, ProfileCreateParams, ProfileIdParams,
     ProfileImportParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
     SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReadParams,
-    SessionReconnectParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
+    SessionReconnectParams, SessionRenameParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
     SessionWaitParams, ScpDownloadParams, ScpUploadParams, SftpCancelParams, SftpDeleteParams,
     SftpDownloadParams, SftpPathParams, SftpRenameParams, SftpSessionParams, SftpUploadParams,
 };
@@ -638,6 +638,25 @@ impl AsyncClient {
         }
     }
 
+    /// Set (`Some`) or clear (`None`) the explicit per-session display alias.
+    pub async fn session_rename(
+        &self,
+        params: SessionRenameParams,
+    ) -> Result<SessionInfo, ClientError> {
+        params.validate()?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionRename {
+                session_id: params.session_id,
+                alias: params.alias,
+            })
+            .await?
+        {
+            Response::SessionRenamed(info) => Ok(info),
+            other => Err(unexpected_response("sessionRenamed", &other)),
+        }
+    }
+
     /// Query or toggle live session-log recording.
     pub async fn session_logging(
         &self,
@@ -1042,6 +1061,8 @@ mod tests {
                     connection_type: ConnectionType::Local,
                     profile_revision: 2,
                     recording: false,
+                    display_name: "Local Shell".into(),
+                    alias: None,
                 }),
             })
             .await

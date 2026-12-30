@@ -445,6 +445,13 @@ impl ProfileStore {
             .iter()
             .map(|(_, p)| (p.raw.display_path.to_string_lossy().into_owned(), p.spans.clone()))
             .collect();
+        let known_groups: std::collections::BTreeSet<String> = winners
+            .get("global")
+            .and_then(|p| p.value.get("profiles"))
+            .and_then(|v| v.get("groups"))
+            .and_then(serde_json::Value::as_object)
+            .map(|groups| groups.keys().cloned().collect())
+            .unwrap_or_default();
         let nodes: HashMap<String, ProfileNode> = winners
             .iter()
             .map(|(id, p)| {
@@ -462,6 +469,7 @@ impl ProfileStore {
             known_ids: Some(&known_ids),
             known_themes: Some(&known_themes),
             id_owner: Some(&id_owner),
+            known_groups: Some(&known_groups),
         };
 
         let mut discovered: BTreeMap<String, ProfileEntry> = BTreeMap::new();
@@ -865,20 +873,39 @@ impl ProfileStore {
         if hash == old_hash {
             return Ok(old_revision);
         }
-        atomic_write(&path, content)?;
-        let meta = fs::metadata(&path)?;
         let format = format_from_path(&path);
+        let known_groups: std::collections::BTreeSet<String> = self
+            .global_profiles_config()
+            .groups
+            .keys()
+            .cloned()
+            .collect();
         let new_ctx = rabby_profile::SemanticContext {
             known_themes: Some(&known_themes),
+            known_groups: Some(&known_groups),
             ..Default::default()
         };
-        let (value, diagnostics) = match rabby_profile::parse::parse(content, format, &path.to_string_lossy()) {
+        let parsed = rabby_profile::parse::parse(content, format, &path.to_string_lossy());
+        if let Ok(parsed) = &parsed {
+            // Profile ids are immutable: a save must keep the same top-level
+            // `id` as the addressed Profile file.
+            if let Some(content_id) = parsed.value.get("id").and_then(serde_json::Value::as_str) {
+                if content_id != id {
+                    return Err(StoreError::Invalid(format!(
+                        "Profile id is immutable: document id '{content_id}' does not match Profile '{id}'"
+                    )));
+                }
+            }
+        }
+        let (value, diagnostics) = match parsed {
             Ok(parsed) => {
                 let (_, diags) = validate_value(&parsed.value, &parsed.spans, &path.to_string_lossy(), &new_ctx);
                 (Some(parsed.value), diags)
             }
             Err(diags) => (None, diags),
         };
+        atomic_write(&path, content)?;
+        let meta = fs::metadata(&path)?;
         let new_revision = old_revision.saturating_add(1);
         let entry = ProfileEntry {
             id: id.to_string(),
@@ -924,13 +951,6 @@ impl ProfileStore {
             .ok_or_else(|| StoreError::Invalid("no writable user Profile directory configured".into()))?;
         fs::create_dir_all(&user_dir)?;
         let path = user_dir.join(format!("{id}.yaml"));
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
-        file.write_all(content.as_bytes())?;
-        file.flush()?;
-        let meta = fs::metadata(&path)?;
         let format = format_from_path(&path);
         let themes = self
             .entries
@@ -943,11 +963,28 @@ impl ProfileStore {
             })
             .map(|e| e.id.clone())
             .collect::<std::collections::HashSet<_>>();
+        let known_groups: std::collections::BTreeSet<String> = self
+            .global_profiles_config()
+            .groups
+            .keys()
+            .cloned()
+            .collect();
         let new_ctx = rabby_profile::SemanticContext {
             known_themes: Some(&themes),
+            known_groups: Some(&known_groups),
             ..Default::default()
         };
-        let (value, diagnostics) = match rabby_profile::parse::parse(content, format, &path.to_string_lossy()) {
+        let parsed = rabby_profile::parse::parse(content, format, &path.to_string_lossy());
+        if let Ok(parsed) = &parsed {
+            if let Some(content_id) = parsed.value.get("id").and_then(serde_json::Value::as_str) {
+                if content_id != id {
+                    return Err(StoreError::Invalid(format!(
+                        "Profile id is immutable: document id '{content_id}' does not match Profile '{id}'"
+                    )));
+                }
+            }
+        }
+        let (value, diagnostics) = match parsed {
             Ok(parsed) => {
                 let (_, diags) = validate_value(
                     &parsed.value,
@@ -959,6 +996,13 @@ impl ProfileStore {
             }
             Err(diags) => (None, diags),
         };
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        file.write_all(content.as_bytes())?;
+        file.flush()?;
+        let meta = fs::metadata(&path)?;
         let hash = content_hash(content);
         let entry = ProfileEntry {
             id: id.to_string(),
@@ -1010,13 +1054,7 @@ impl ProfileStore {
 }
 
 fn is_valid_new_profile_id(id: &str) -> bool {
-    let mut chars = id.chars();
-    match chars.next() {
-        Some(c) if c.is_ascii_alphanumeric() => {}
-        _ => return false,
-    }
-    id.len() <= 128
-        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    rabby_profile::is_valid_profile_id(id)
 }
 
 /// Write to a sibling temp file, fsync, then atomically rename into place.
@@ -1254,6 +1292,77 @@ quick_commands:
   - id: logs
     command: tail -f app.log
 "#;
+
+    #[test]
+    fn profile_id_is_immutable_and_group_references_are_validated() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("global.yaml"),
+            "schema_version: 1\nid: global\nkind: global\nprofiles:\n  groups:\n    work:\n      name: Work\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("dev.yaml"),
+            "schema_version: 1\nid: dev\nkind: terminal\nname: Dev\ngroup: work\nconnection:\n  type: local\n  shell:\n    preset: auto\n",
+        )
+        .unwrap();
+        let store = ProfileStore::with_dirs(vec![(dir.clone(), ProfileScope::User)]);
+        assert!(store.diagnostics("dev").unwrap().is_empty());
+
+        // Changing the top-level id on save is rejected and nothing is written.
+        let before = fs::read_to_string(dir.join("dev.yaml")).unwrap();
+        let err = store
+            .save(
+                "dev",
+                1,
+                "schema_version: 1\nid: renamed\nkind: terminal\nname: Dev\nconnection:\n  type: local\n  shell:\n    preset: auto\n",
+            )
+            .unwrap_err();
+        assert!(matches!(err, StoreError::Invalid(ref msg) if msg.contains("immutable")), "{err}");
+        assert_eq!(fs::read_to_string(dir.join("dev.yaml")).unwrap(), before);
+
+        // Creating a Profile whose document id differs from the target id fails.
+        let err = store
+            .create(
+                "other",
+                "schema_version: 1\nid: mismatch\nkind: terminal\nname: Other\nconnection:\n  type: local\n  shell:\n    preset: auto\n",
+            )
+            .unwrap_err();
+        assert!(matches!(err, StoreError::Invalid(ref msg) if msg.contains("immutable")), "{err}");
+        assert!(!dir.join("other.yaml").exists());
+
+        // Unknown / virtual group references produce diagnostics on reload.
+        fs::write(
+            dir.join("bad-group.yaml"),
+            "schema_version: 1\nid: bad-group\nkind: terminal\nname: Bad\ngroup: missing\nconnection:\n  type: local\n  shell:\n    preset: auto\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("virtual-group.yaml"),
+            "schema_version: 1\nid: virtual-group\nkind: terminal\nname: Virtual\ngroup: __builtin__\nconnection:\n  type: local\n  shell:\n    preset: auto\n",
+        )
+        .unwrap();
+        store.reload().unwrap();
+        assert!(store
+            .diagnostics("bad-group")
+            .unwrap()
+            .iter()
+            .any(|d| d.code == "profile.semantic.group_unknown"));
+        assert!(store
+            .diagnostics("virtual-group")
+            .unwrap()
+            .iter()
+            .any(|d| d.code == "profile.semantic.group_virtual"));
+
+        // Dotted ids are rejected by the shared id rule.
+        assert!(store
+            .create(
+                "bad.id",
+                "schema_version: 1\nid: bad.id\nkind: terminal\nname: Bad\nconnection:\n  type: local\n  shell:\n    preset: auto\n",
+            )
+            .is_err());
+    }
 
     #[test]
     fn yaml_profile_is_discovered_validated_and_saved() {

@@ -28,7 +28,8 @@ use rabby_protocol::{
 };
 use rabby_session::{
     IoConnectFuture, PersistedRuntimeState, PersistedScrollback, ReconnectPolicy, ReconnectSetup,
-    RuntimeStateStore, SessionMiddleware, SessionSupervisor, SupervisorEvent, TerminalIo,
+    RuntimeStateStore, SessionCreateOptions, SessionMiddleware, SessionSupervisor, SupervisorEvent,
+    TerminalIo,
 };
 use tokio::sync::{broadcast, mpsc};
 use tracing::{info, warn};
@@ -121,6 +122,7 @@ pub const CAPABILITIES: &[&str] = &[
     "session.focus",
     "session.background",
     "session.reconnect",
+    "session.rename",
     "session.stats",
     "session.logging",
     "session.subscribe",
@@ -206,6 +208,7 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         Request::SessionOpen { .. } => PluginDecision::Denied("session.open"),
         Request::SessionOpenDirectory { .. } => PluginDecision::Denied("session.openDirectory"),
         Request::SessionClose { .. } => PluginDecision::Denied("session.close"),
+        Request::SessionRename { .. } => PluginDecision::Denied("session.rename"),
         Request::SessionFocus { .. } => PluginDecision::Denied("session.focus"),
         Request::SessionResize { .. } => PluginDecision::Denied("session.resize"),
         Request::SessionReconnect { .. } => PluginDecision::Denied("session.reconnect"),
@@ -259,6 +262,7 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::SessionOpenDirectory { .. } => "session.openDirectory",
         Request::SessionList => "session.list",
         Request::SessionClose { .. } => "session.close",
+        Request::SessionRename { .. } => "session.rename",
         Request::SessionFocus { .. } => "session.focus",
         Request::SessionInput { .. } => "session.input",
         Request::SessionResize { .. } => "session.resize",
@@ -358,6 +362,13 @@ pub struct CoreState {
     /// main loop watches `shutdown_notify` and performs graceful teardown.
     shutdown_requested: std::sync::atomic::AtomicBool,
     shutdown_notify: tokio::sync::Notify,
+}
+
+/// Per-open overrides (restore reuses the persisted session id/alias).
+#[derive(Debug, Clone, Default)]
+pub struct OpenSessionOptions {
+    pub explicit_id: Option<String>,
+    pub alias: Option<String>,
 }
 
 /// Outcome of restoring persisted sessions after a Core restart.
@@ -606,8 +617,43 @@ impl CoreState {
                     }
                     bounded.to_string()
                 });
-            match self.session_open(&persisted.profile_id).await {
+            match self
+                .session_open_with_options(
+                    &persisted.profile_id,
+                    OpenSessionOptions {
+                        explicit_id: Some(persisted.id.clone()),
+                        alias: persisted.alias.clone(),
+                    },
+                )
+                .await
+            {
                 Response::Session(info) => {
+                    // ISSUE-003: per-session log recording state survives
+                    // restart along with the restored session (keyed by the
+                    // reused session id, never by display name).
+                    let current_recording = self
+                        .supervisor
+                        .logging_status(&info.id)
+                        .await
+                        .unwrap_or(info.recording);
+                    if current_recording != persisted.recording {
+                        match self
+                            .session_logging(&info.id, Some(persisted.recording))
+                            .await
+                        {
+                            Ok(recording) => info!(
+                                session = %info.id,
+                                recording,
+                                "restored session logging state"
+                            ),
+                            Err(resp) => warn!(
+                                session = %info.id,
+                                requested = persisted.recording,
+                                response = ?resp,
+                                "failed to restore session logging state"
+                            ),
+                        }
+                    }
                     if let Some(text) = scrollback_text {
                         let bytes = text.len();
                         match self.supervisor.seed_scrollback(&info.id, text).await {
@@ -628,7 +674,9 @@ impl CoreState {
                     info!(
                         profile = %persisted.profile_id,
                         session = %info.id,
-                        previous_session = %persisted.id,
+                        restored_id = %persisted.id,
+                        recording = persisted.recording,
+                        alias_present = persisted.alias.is_some(),
                         "restored session metadata"
                     );
                     summary.restored += 1;
@@ -776,6 +824,9 @@ impl CoreState {
                         });
                     }
                     state.reload_triggers_on_profile(&change.id);
+                    // Profile rename / disable_dynamic_title edits refresh the
+                    // default display name of open sessions (aliases win).
+                    state.refresh_session_naming(&change.id);
                     state.schedule_auto_sync();
                 }
             }
@@ -790,6 +841,17 @@ impl CoreState {
                         let _ = core.events.send(Event::SessionStateChanged { session_id, state });
                         core.persist_runtime_state();
                     }
+                    Ok(SupervisorEvent::Renamed {
+                        session_id,
+                        display_name,
+                        alias,
+                    }) => {
+                        let _ = core.events.send(Event::SessionRenamed {
+                            session_id,
+                            display_name,
+                            alias,
+                        });
+                    }
                     Ok(SupervisorEvent::Closed { session_id }) => {
                         core.sftp.close_session(&session_id).await;
                         core.persist_runtime_state();
@@ -801,6 +863,63 @@ impl CoreState {
                 }
             }
         });
+    }
+
+    /// Forward OSC title updates from the session actor into the unified
+    /// display-name pipeline (`Supervisor::set_dynamic_title` resolves
+    /// alias > title > Profile name > Profile id and emits `SessionRenamed`).
+    fn forward_session_titles(self: &Arc<Self>, session_id: &str) {
+        let Some(mut rx) = self.supervisor.subscribe_title(session_id) else {
+            return;
+        };
+        let core = Arc::clone(self);
+        let sid = session_id.to_string();
+        tokio::spawn(async move {
+            let mut last: Option<Option<String>> = None;
+            loop {
+                let current = rx.borrow_and_update().clone();
+                if last.as_ref() != Some(&current) {
+                    let first = last.is_none();
+                    last = Some(current.clone());
+                    // Skip the initial `None`; always emit real titles/resets.
+                    if !first || current.is_some() {
+                        let _ = core.events.send(Event::TerminalTitleChanged {
+                            session_id: sid.clone(),
+                            title: current.clone().unwrap_or_default(),
+                        });
+                        let _ = core.supervisor.set_dynamic_title(&sid, current.as_deref());
+                    }
+                }
+                if rx.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    /// Refresh Profile-derived naming for all sessions using `profile_id`.
+    /// Missing/deleted Profiles fall back to the Profile id.
+    fn refresh_session_naming(&self, profile_id: &str) {
+        if profile_id == "global" {
+            return;
+        }
+        let (profile_name, disable_dynamic_title) = match self.store.resolve(profile_id) {
+            Ok(resolved) => (
+                resolved
+                    .profile
+                    .name
+                    .clone()
+                    .filter(|name| !name.trim().is_empty())
+                    .or_else(|| Some(resolved.profile.id.clone())),
+                resolved.profile.disable_dynamic_title,
+            ),
+            Err(_) => (Some(profile_id.to_string()), false),
+        };
+        let _ = self.supervisor.refresh_profile_naming(
+            profile_id,
+            profile_name.as_deref(),
+            disable_dynamic_title,
+        );
     }
 
     fn forward_session_deltas(self: &Arc<Self>, session_id: &str) {
@@ -1046,6 +1165,7 @@ impl CoreState {
                             });
                         }
                         self.reload_triggers_on_profile(&pid);
+                        self.refresh_session_naming(&pid);
                         self.schedule_auto_sync();
                         Response::Saved { revision }
                     }
@@ -1080,6 +1200,7 @@ impl CoreState {
                             });
                         }
                         self.reload_triggers_on_profile(&pid);
+                        self.refresh_session_naming(&pid);
                         self.schedule_auto_sync();
                         Response::Saved { revision }
                     }
@@ -1101,6 +1222,7 @@ impl CoreState {
                         id: result.id.clone(),
                         diagnostics: result.diagnostics.clone(),
                     });
+                    self.refresh_session_naming(&result.id);
                     self.schedule_auto_sync();
                     Response::ProfileImport(result)
                 }
@@ -1131,6 +1253,7 @@ impl CoreState {
                                 st.reload_session_logging().await;
                             });
                         }
+                        self.refresh_session_naming(&pid);
                         self.schedule_auto_sync();
                         Response::Ok
                     }
@@ -1165,6 +1288,41 @@ impl CoreState {
                 }
                 Err(e) => rpc_err(e),
             },
+            Request::SessionRename { session_id, alias } => {
+                let normalized = match alias.as_deref() {
+                    None => None,
+                    Some(raw) => {
+                        let trimmed = raw.trim();
+                        if trimmed.is_empty() {
+                            return error(
+                                "invalid_argument",
+                                "alias must not be empty; pass null/omit alias to clear it",
+                            );
+                        }
+                        if trimmed.chars().count() > 128
+                            || trimmed.chars().any(char::is_control)
+                        {
+                            return error(
+                                "invalid_argument",
+                                "alias must be at most 128 characters without control characters",
+                            );
+                        }
+                        Some(trimmed.to_string())
+                    }
+                };
+                match self.supervisor.rename(&session_id, normalized.as_deref()) {
+                    Ok(info) => {
+                        self.persist_runtime_state();
+                        info!(
+                            session = %info.id,
+                            alias_present = info.alias.is_some(),
+                            "session renamed"
+                        );
+                        Response::SessionRenamed(info)
+                    }
+                    Err(e) => rpc_err(e),
+                }
+            }
             Request::SessionFocus { session_id } => {
                 let previous = self.supervisor.focused_session();
                 match self.supervisor.focus(session_id.as_deref()) {
@@ -1271,6 +1429,9 @@ impl CoreState {
                 match self.session_logging(&session_id, enabled).await {
                     Ok(recording) => {
                         info!(session = %session_id, recording, "session logging updated");
+                        if enabled.is_some() {
+                            self.persist_runtime_state();
+                        }
                         Response::SessionLogging { session_id, recording }
                     }
                     Err(response) => response,
@@ -1594,6 +1755,15 @@ impl CoreState {
     }
 
     async fn session_open(self: &Arc<Self>, profile_id: &str) -> Response {
+        self.session_open_with_options(profile_id, OpenSessionOptions::default())
+            .await
+    }
+
+    async fn session_open_with_options(
+        self: &Arc<Self>,
+        profile_id: &str,
+        options: OpenSessionOptions,
+    ) -> Response {
         let resolved = match self.store.resolve(profile_id) {
             Ok(r) => r,
             Err(e) => return rpc_err(e),
@@ -1609,11 +1779,47 @@ impl CoreState {
             }
         };
         match connection_type {
-            ConnectionType::Local => self.open_local_session(profile_id, &resolved.profile),
-            ConnectionType::Ssh => self.open_ssh_session(profile_id, &resolved.profile).await,
-            ConnectionType::Wsl => self.open_wsl_session(profile_id, &resolved.profile).await,
-            ConnectionType::Serial => self.open_serial_session(profile_id, &resolved.profile).await,
-            ConnectionType::Telnet => self.open_telnet_session(profile_id, &resolved.profile).await,
+            ConnectionType::Local => self.open_local_session(profile_id, &resolved.profile, &options),
+            ConnectionType::Ssh => {
+                self.open_ssh_session(profile_id, &resolved.profile, &options)
+                    .await
+            }
+            ConnectionType::Wsl => {
+                self.open_wsl_session(profile_id, &resolved.profile, &options)
+                    .await
+            }
+            ConnectionType::Serial => {
+                self.open_serial_session(profile_id, &resolved.profile, &options)
+                    .await
+            }
+            ConnectionType::Telnet => {
+                self.open_telnet_session(profile_id, &resolved.profile, &options)
+                    .await
+            }
+        }
+    }
+
+    /// Build the supervisor creation options (naming metadata + restore
+    /// overrides) shared by all session open paths.
+    fn session_create_options_for(
+        profile: &rabby_profile::Profile,
+        options: &OpenSessionOptions,
+        middleware: SessionMiddleware,
+        history_lines: usize,
+    ) -> SessionCreateOptions {
+        let profile_name = profile
+            .name
+            .clone()
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .or_else(|| Some(profile.id.clone()));
+        SessionCreateOptions {
+            explicit_id: options.explicit_id.clone(),
+            alias: options.alias.clone(),
+            profile_name,
+            disable_dynamic_title: profile.disable_dynamic_title,
+            middleware,
+            history_lines,
         }
     }
 
@@ -1656,6 +1862,7 @@ impl CoreState {
         }
         let auto_shells = [
             "auto-shell-powershell",
+            "auto-shell-pwsh",
             "auto-shell-cmd",
             "auto-shell-zsh",
             "auto-shell-fish",
@@ -1707,7 +1914,12 @@ impl CoreState {
                 "no local shell profile is available for opening a directory",
             );
         };
-        self.open_local_session_with_cwd(&profile_id, &profile, Some(dir))
+        self.open_local_session_with_cwd(
+            &profile_id,
+            &profile,
+            Some(dir),
+            &OpenSessionOptions::default(),
+        )
     }
 
     /// Build a manual-only reconnect setup (local PTY / WSL): the connect
@@ -1875,8 +2087,13 @@ impl CoreState {
         }
     }
 
-    fn open_local_session(self: &Arc<Self>, profile_id: &str, profile: &rabby_profile::Profile) -> Response {
-        self.open_local_session_with_cwd(profile_id, profile, None)
+    fn open_local_session(
+        self: &Arc<Self>,
+        profile_id: &str,
+        profile: &rabby_profile::Profile,
+        options: &OpenSessionOptions,
+    ) -> Response {
+        self.open_local_session_with_cwd(profile_id, profile, None, options)
     }
 
     fn open_local_session_with_cwd(
@@ -1884,6 +2101,7 @@ impl CoreState {
         profile_id: &str,
         profile: &rabby_profile::Profile,
         cwd_override: Option<&str>,
+        options: &OpenSessionOptions,
     ) -> Response {
         let mut spec = match PtySpawnSpec::from_profile_with_cwd(profile, 80, 24, cwd_override) {
             Ok(s) => s,
@@ -1921,19 +2139,24 @@ impl CoreState {
             })
         };
         let scrollback_lines = self.effective_scrollback_lines(profile);
-        let info = match self.supervisor.create_with_scrollback(
+        let create_options = Self::session_create_options_for(
+            profile,
+            options,
+            SessionMiddleware::default(),
+            scrollback_lines,
+        );
+        let info = match self.supervisor.create_session(
             profile_id,
             ConnectionType::Local,
             revision,
-            || Ok(Box::new(
-                LocalPtyAdapter::spawn(&spec).map_err(std::io::Error::other)?,
-            )),
             80,
             24,
             Some(reconnect),
             session_log,
-            SessionMiddleware::default(),
-            scrollback_lines,
+            create_options,
+            || Ok(Box::new(
+                LocalPtyAdapter::spawn(&spec).map_err(std::io::Error::other)?,
+            )),
         ) {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
@@ -1949,6 +2172,7 @@ impl CoreState {
         self: &Arc<Self>,
         profile_id: &str,
         profile: &rabby_profile::Profile,
+        options: &OpenSessionOptions,
     ) -> Response {
         let spec = match WslSpawnSpec::from_profile(profile, 80, 24) {
             Ok(s) => s,
@@ -2004,17 +2228,22 @@ impl CoreState {
             })
         };
         let scrollback_lines = self.effective_scrollback_lines(profile);
-        let info = match self.supervisor.create_with_scrollback(
+        let create_options = Self::session_create_options_for(
+            profile,
+            options,
+            SessionMiddleware::default(),
+            scrollback_lines,
+        );
+        let info = match self.supervisor.create_session(
             profile_id,
             ConnectionType::Wsl,
             revision,
-            || Ok(Box::new(adapter)),
             80,
             24,
             Some(reconnect),
             session_log,
-            SessionMiddleware::default(),
-            scrollback_lines,
+            create_options,
+            || Ok(Box::new(adapter)),
         ) {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
@@ -2031,6 +2260,7 @@ impl CoreState {
         self: &Arc<Self>,
         profile_id: &str,
         profile: &rabby_profile::Profile,
+        options: &OpenSessionOptions,
     ) -> Response {
         let resolve_profile = |id: &str| -> Result<rabby_profile::Profile, String> {
             self.store
@@ -2076,17 +2306,22 @@ impl CoreState {
         let session_log = self.session_log_opener(Some(profile), false);
         let middleware = SessionMiddleware::from_profile(profile);
         let scrollback_lines = self.effective_scrollback_lines(profile);
-        let info = match self.supervisor.create_with_scrollback(
+        let create_options = Self::session_create_options_for(
+            profile,
+            options,
+            middleware,
+            scrollback_lines,
+        );
+        let info = match self.supervisor.create_session(
             profile_id,
             ConnectionType::Ssh,
             revision,
-            || Ok(Box::new(adapter)),
             80,
             24,
             Some(reconnect),
             session_log,
-            middleware,
-            scrollback_lines,
+            create_options,
+            || Ok(Box::new(adapter)),
         ) {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
@@ -2102,6 +2337,7 @@ impl CoreState {
         self: &Arc<Self>,
         profile_id: &str,
         profile: &rabby_profile::Profile,
+        options: &OpenSessionOptions,
     ) -> Response {
         let spec = match SerialSpawnSpec::from_profile(profile) {
             Ok(s) => s,
@@ -2173,17 +2409,22 @@ impl CoreState {
         let session_log = self.session_log_opener(Some(profile), false);
         let middleware = SessionMiddleware::from_profile(profile);
         let scrollback_lines = self.effective_scrollback_lines(profile);
-        let info = match self.supervisor.create_with_scrollback(
+        let create_options = Self::session_create_options_for(
+            profile,
+            options,
+            middleware,
+            scrollback_lines,
+        );
+        let info = match self.supervisor.create_session(
             profile_id,
             ConnectionType::Serial,
             revision,
-            || Ok(Box::new(adapter)),
             80,
             24,
             Some(reconnect),
             session_log,
-            middleware,
-            scrollback_lines,
+            create_options,
+            || Ok(Box::new(adapter)),
         ) {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
@@ -2198,6 +2439,7 @@ impl CoreState {
         self: &Arc<Self>,
         profile_id: &str,
         profile: &rabby_profile::Profile,
+        options: &OpenSessionOptions,
     ) -> Response {
         let spec = match TelnetSpawnSpec::from_profile(profile, 80, 24) {
             Ok(s) => s,
@@ -2232,17 +2474,22 @@ impl CoreState {
         let session_log = self.session_log_opener(Some(profile), false);
         let middleware = SessionMiddleware::from_profile(profile);
         let scrollback_lines = self.effective_scrollback_lines(profile);
-        let info = match self.supervisor.create_with_scrollback(
+        let create_options = Self::session_create_options_for(
+            profile,
+            options,
+            middleware,
+            scrollback_lines,
+        );
+        let info = match self.supervisor.create_session(
             profile_id,
             ConnectionType::Telnet,
             revision,
-            || Ok(Box::new(adapter)),
             80,
             24,
             Some(reconnect),
             session_log,
-            middleware,
-            scrollback_lines,
+            create_options,
+            || Ok(Box::new(adapter)),
         ) {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
@@ -2258,6 +2505,7 @@ impl CoreState {
     fn finish_session_open(self: &Arc<Self>, info: &rabby_protocol::SessionInfo, profile_id: &str) {
         self.forward_session_deltas(&info.id);
         self.inject_session_triggers(&info.id);
+        self.forward_session_titles(&info.id);
         let _ = self.events.send(Event::SessionCreated(info.clone()));
         self.persist_runtime_state();
         info!(
@@ -4167,6 +4415,8 @@ mod tests {
                     connection_type: ConnectionType::Telnet,
                     profile_revision: 1,
                     recording: false,
+                    display_name: "restore".into(),
+                    alias: Some("Restored Telnet".into()),
                 },
                 rabby_protocol::SessionInfo {
                     id: "s-old-2".into(),
@@ -4175,6 +4425,8 @@ mod tests {
                     connection_type: ConnectionType::Local,
                     profile_revision: 1,
                     recording: false,
+                    display_name: "no restore".into(),
+                    alias: None,
                 },
                 rabby_protocol::SessionInfo {
                     id: "s-old-3".into(),
@@ -4183,6 +4435,8 @@ mod tests {
                     connection_type: ConnectionType::Ssh,
                     profile_revision: 1,
                     recording: false,
+                    display_name: "missing".into(),
+                    alias: None,
                 },
             ]))
             .unwrap();
@@ -4206,7 +4460,12 @@ mod tests {
         let sessions = state.supervisor.list();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].profile_id, "telnet-restore");
-        assert_ne!(sessions[0].id, "s-old-1", "restore opens a fresh session id");
+        assert_eq!(
+            sessions[0].id, "s-old-1",
+            "restore reuses the persisted session id"
+        );
+        assert_eq!(sessions[0].alias.as_deref(), Some("Restored Telnet"));
+        assert_eq!(sessions[0].display_name, "Restored Telnet");
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
         loop {
             let snap = state.supervisor.snapshot(&sessions[0].id).await.unwrap();
@@ -4221,6 +4480,8 @@ mod tests {
         let persisted = store.load().unwrap().unwrap();
         assert_eq!(persisted.sessions.len(), 1);
         assert_eq!(persisted.sessions[0].profile_id, "telnet-restore");
+        assert_eq!(persisted.sessions[0].id, "s-old-1");
+        assert_eq!(persisted.sessions[0].alias.as_deref(), Some("Restored Telnet"));
         let response = call(
             &state,
             Request::SessionClose { session_id: sessions[0].id.clone() },
@@ -4228,6 +4489,211 @@ mod tests {
         .await;
         assert!(matches!(response, Response::Ok));
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), server).await;
+    }
+
+    #[tokio::test]
+    async fn profile_rename_refreshes_open_session_display_name_unless_aliased() {
+        #[cfg(windows)]
+        let (program, args) = ("cmd.exe", "args: [\"/Q\"]");
+        #[cfg(not(windows))]
+        let (program, args) = ("/bin/sh", "args: []");
+        let yaml = format!(
+            "schema_version: 1\nid: rename-profile\nkind: terminal\nname: Old Name\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args}\n"
+        );
+        let (_dir, state) = core_state(&[("rename-profile.yaml", yaml.as_str())]);
+        let info = match call(
+            &state,
+            Request::SessionOpen {
+                profile_id: "rename-profile".into(),
+                background: false,
+            },
+        )
+        .await
+        {
+            Response::Session(info) => info,
+            other => panic!("unexpected open: {other:?}"),
+        };
+        assert_eq!(info.display_name, "Old Name");
+        let updated = format!(
+            "schema_version: 1\nid: rename-profile\nkind: terminal\nname: New Name\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args}\n"
+        );
+        let revision = state.store.entry("rename-profile").unwrap().revision;
+        match call(
+            &state,
+            Request::ProfileSave {
+                id: "rename-profile".into(),
+                expected_revision: revision,
+                content: updated.clone(),
+            },
+        )
+        .await
+        {
+            Response::Saved { .. } => {}
+            other => panic!("unexpected save: {other:?}"),
+        }
+        assert_eq!(
+            state.supervisor.get_info(&info.id).unwrap().display_name,
+            "New Name",
+            "Profile rename refreshes default session name"
+        );
+        // Explicit alias wins over later Profile renames.
+        match call(
+            &state,
+            Request::SessionRename {
+                session_id: info.id.clone(),
+                alias: Some("Pinned".into()),
+            },
+        )
+        .await
+        {
+            Response::SessionRenamed(info) => assert_eq!(info.display_name, "Pinned"),
+            other => panic!("unexpected rename: {other:?}"),
+        }
+        let revision = state.store.entry("rename-profile").unwrap().revision;
+        let updated_again = updated.replace("New Name", "Third Name");
+        match call(
+            &state,
+            Request::ProfileSave {
+                id: "rename-profile".into(),
+                expected_revision: revision,
+                content: updated_again,
+            },
+        )
+        .await
+        {
+            Response::Saved { .. } => {}
+            other => panic!("unexpected save: {other:?}"),
+        }
+        let after = state.supervisor.get_info(&info.id).unwrap();
+        assert_eq!(after.display_name, "Pinned");
+        assert_eq!(after.alias.as_deref(), Some("Pinned"));
+        call(&state, Request::SessionClose { session_id: info.id }).await;
+    }
+
+    #[tokio::test]
+    async fn restore_preserves_session_recording_alias_and_id() {
+        #[cfg(windows)]
+        let (program, args) = ("cmd.exe", "args: [\"/Q\"]");
+        #[cfg(not(windows))]
+        let (program, args) = ("/bin/sh", "args: []");
+        let profile_yaml = format!(
+            "schema_version: 1\nid: restore-state\nkind: terminal\nname: Restore State\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args}\nruntime:\n  restore:\n    enabled: true\n    include_scrollback: false\n    max_scrollback_mb: 16\n"
+        );
+        let logs = tempfile::tempdir().unwrap();
+        let log_dir = logs.path().display().to_string().replace('\\', "/");
+        let global_yaml = format!(
+            "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    enabled: false\n    dir: '{log_dir}'\n    format: text\n"
+        );
+        let state_dir = tempfile::tempdir().unwrap();
+        let (_profiles1, state1) = core_state_with_runtime_state(
+            &[
+                ("global.yaml", global_yaml.as_str()),
+                ("restore-state.yaml", profile_yaml.as_str()),
+            ],
+            state_dir.path(),
+        );
+        let info = match call(
+            &state1,
+            Request::SessionOpen {
+                profile_id: "restore-state".into(),
+                background: false,
+            },
+        )
+        .await
+        {
+            Response::Session(info) => info,
+            other => panic!("expected session, got {other:?}"),
+        };
+        assert!(!info.recording);
+        // Rename alias + enable live recording before graceful shutdown.
+        match call(
+            &state1,
+            Request::SessionRename {
+                session_id: info.id.clone(),
+                alias: Some("  Build Shell  ".into()),
+            },
+        )
+        .await
+        {
+            Response::SessionRenamed(renamed) => {
+                assert_eq!(renamed.alias.as_deref(), Some("Build Shell"));
+                assert_eq!(renamed.display_name, "Build Shell");
+            }
+            other => panic!("unexpected rename response: {other:?}"),
+        }
+        match call(
+            &state1,
+            Request::SessionLogging {
+                session_id: info.id.clone(),
+                enabled: Some(true),
+            },
+        )
+        .await
+        {
+            Response::SessionLogging { recording: true, .. } => {}
+            other => panic!("unexpected logging enable: {other:?}"),
+        }
+        state1.shutdown(std::time::Duration::ZERO).await;
+
+        // Restart with a fresh Core state sharing the profile + state dirs.
+        let (_profiles2, state2) = core_state_with_runtime_state(
+            &[
+                ("global.yaml", global_yaml.as_str()),
+                ("restore-state.yaml", profile_yaml.as_str()),
+            ],
+            state_dir.path(),
+        );
+        let summary = state2.restore_from_state_store().await;
+        assert_eq!(summary.restored, 1, "{summary:?}");
+        let restored = state2
+            .supervisor
+            .list()
+            .into_iter()
+            .find(|s| s.id == info.id)
+            .expect("restored session keeps its persisted id");
+        assert_eq!(restored.id, info.id);
+        assert_eq!(restored.profile_id, "restore-state");
+        assert_eq!(restored.alias.as_deref(), Some("Build Shell"));
+        assert_eq!(restored.display_name, "Build Shell");
+        assert!(
+            restored.recording,
+            "persisted per-session recording=true must be restored"
+        );
+        match call(
+            &state2,
+            Request::SessionLogging {
+                session_id: restored.id.clone(),
+                enabled: None,
+            },
+        )
+        .await
+        {
+            Response::SessionLogging { recording: true, .. } => {}
+            other => panic!("unexpected restored logging query: {other:?}"),
+        }
+        // Clearing the alias via null restores automatic naming.
+        match call(
+            &state2,
+            Request::SessionRename {
+                session_id: restored.id.clone(),
+                alias: None,
+            },
+        )
+        .await
+        {
+            Response::SessionRenamed(renamed) => {
+                assert_eq!(renamed.alias, None);
+                assert_eq!(renamed.display_name, "Restore State");
+            }
+            other => panic!("unexpected rename clear response: {other:?}"),
+        }
+        call(
+            &state2,
+            Request::SessionClose {
+                session_id: restored.id,
+            },
+        )
+        .await;
     }
 
     #[tokio::test]
@@ -4347,7 +4813,7 @@ mod tests {
         assert!(saved.text.contains("END-OLD-MARKER"), "persisted text missing marker");
         assert!(saved.text.len() <= 1024 * 1024, "max_scrollback_mb bound exceeded");
 
-        // 3) Restore opens a fresh session and seeds the persisted scrollback.
+        // 3) Restore reuses the persisted session id and seeds its scrollback.
         let port2 = spawn_banner_server(0, "NEW-BANNER\r\n", true).await;
         let yaml2 = format!(
             "schema_version: 1\nid: telnet-scroll\nkind: terminal\nconnection:\n  type: telnet\n  host: 127.0.0.1\n  port: {port2}\n  connect_timeout_seconds: 5\nruntime:\n  restore:\n    enabled: true\n    include_scrollback: true\n    max_scrollback_mb: 1\n"
@@ -4361,6 +4827,7 @@ mod tests {
         let restored = state2.supervisor.list();
         assert_eq!(restored.len(), 1);
         let sid = restored[0].id.clone();
+        assert_eq!(sid, info.id, "restore must reuse the persisted session id");
         // Wait for the restored transport and seeded scrollback before asking the
         // server to emit its new banner; otherwise the banner can arrive first
         // and be pushed out of the viewport by the seeded history.

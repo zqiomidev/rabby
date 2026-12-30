@@ -61,6 +61,12 @@ pub struct SessionOpenResult {
     pub state: SessionState,
     pub connection_type: ConnectionType,
     pub profile_revision: u64,
+    /// Resolved display name (alias > OSC title > Profile name > Profile id).
+    #[serde(default)]
+    pub display_name: String,
+    /// Explicit per-session alias (None = automatic display name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
 }
 
 impl From<SessionInfo> for SessionOpenResult {
@@ -71,6 +77,8 @@ impl From<SessionInfo> for SessionOpenResult {
             state: info.state,
             connection_type: info.connection_type,
             profile_revision: info.profile_revision,
+            display_name: info.display_name,
+            alias: info.alias,
         }
     }
 }
@@ -246,6 +254,8 @@ mod tests {
             connection_type: ConnectionType::Local,
             profile_revision: 3,
             recording: false,
+            display_name: "Dev Server".into(),
+            alias: Some("deploy".into()),
         };
         let result: SessionOpenResult = info.into();
         let value = serde_json::to_value(&result).unwrap();
@@ -254,5 +264,7 @@ mod tests {
         assert_eq!(value["state"], "Connected");
         assert_eq!(value["connection_type"], "local");
         assert_eq!(value["profile_revision"], 3);
+        assert_eq!(value["display_name"], "Dev Server");
+        assert_eq!(value["alias"], "deploy");
     }
 }

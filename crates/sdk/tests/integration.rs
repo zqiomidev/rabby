@@ -34,7 +34,7 @@ async fn handshake_and_all_documented_operations_use_shared_semantics() {
     let core = spawn_fake_core(FakeConfig::default()).await;
     let client = Client::connect(socket_options(&core)).await.unwrap();
 
-    assert_eq!(client.handshake().protocol_version, 1);
+    assert_eq!(client.handshake().protocol_version, PROTOCOL_VERSION);
     assert_eq!(client.handshake().core_version, "0.1.0-fake");
     assert_eq!(client.handshake().client_version, SDK_VERSION);
     assert_eq!(client.source(), "sdk");
@@ -139,8 +139,8 @@ async fn handshake_and_all_documented_operations_use_shared_semantics() {
     // Handshake used the SDK source and single strict protocol version.
     assert!(requests.iter().any(|request| matches!(
         request,
-        Request::SystemHello { client_name, client_source: ClientSource::Sdk, protocol_version: 1 }
-            if client_name == "rabby-sdk"
+        Request::SystemHello { client_name, client_source: ClientSource::Sdk, protocol_version }
+            if *protocol_version == PROTOCOL_VERSION && client_name == "rabby-sdk"
     )));
     assert!(requests.iter().any(|request| matches!(
         request,
@@ -179,7 +179,7 @@ async fn handshake_and_all_documented_operations_use_shared_semantics() {
 #[tokio::test]
 async fn protocol_version_mismatch_is_a_structured_error() {
     let mut config = FakeConfig::default();
-    config.protocol_version = 2;
+    config.protocol_version = PROTOCOL_VERSION + 1;
     let core = spawn_fake_core(config).await;
     let err = Client::connect(socket_options(&core)).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::UnsupportedProtocolVersion);

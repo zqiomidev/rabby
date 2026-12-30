@@ -179,6 +179,36 @@ impl SessionReconnectParams {
     }
 }
 
+/// Parameters for `session_rename` (`alias: None` clears the explicit alias).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionRenameParams {
+    pub session_id: String,
+    #[serde(default)]
+    pub alias: Option<String>,
+}
+
+impl SessionRenameParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        require_non_empty("session_id", &self.session_id)?;
+        if let Some(alias) = &self.alias {
+            if alias.trim().is_empty() {
+                return Err(ClientError::invalid_argument(
+                    "alias must not be empty; omit/null to clear it",
+                ));
+            }
+            if alias.trim().chars().count() > 128
+                || alias.chars().any(char::is_control)
+            {
+                return Err(ClientError::invalid_argument(
+                    "alias must be at most 128 characters without control characters",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Parameters for `session_logging` (omit `enabled` to query the live state).
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

@@ -37,7 +37,7 @@ pub use model::{
     DEFAULT_WASM_TIMEOUT_MS, MIN_WASM_TIMEOUT_MS, MAX_WASM_TIMEOUT_MS,
     DEFAULT_WASM_MAX_MEMORY_BYTES, MIN_WASM_MAX_MEMORY_BYTES, MAX_WASM_MAX_MEMORY_BYTES,
     DEFAULT_WASM_MAX_FUEL, MIN_WASM_MAX_FUEL, MAX_WASM_MAX_FUEL,
-    QuickCommand, QuickCommandGroupConfig, QuickCommandParam, QuickCommandTarget, ReconnectConfig, RestoreConfig,
+    is_valid_profile_id, QuickCommand, QuickCommandGroupConfig, QuickCommandParam, QuickCommandTarget, ReconnectConfig, RestoreConfig, MAX_PROFILE_ID_LEN,
     MAX_QUICK_COMMANDS_PER_GROUP, MAX_QUICK_COMMAND_CHARS, MAX_QUICK_COMMAND_DESCRIPTION_CHARS,
     MAX_QUICK_COMMAND_GROUPS, MAX_QUICK_COMMAND_GROUP_NAME_CHARS, MAX_QUICK_COMMAND_ID_CHARS,
     RestartOnProfileChange, RuntimeConfig, RuntimeLoggingConfig, ShellConfig, ShellPreset,
@@ -1798,6 +1798,91 @@ plugins:
             "{:?}",
             report.diagnostics
         );
+    }
+
+    #[test]
+    fn profile_id_and_group_reference_validation() {
+        let terminal = |extra: &str| {
+            format!(
+                "schema_version: 1\nid: test-profile\nkind: terminal\n{extra}connection:\n  type: local\n  shell:\n    preset: auto\n"
+            )
+        };
+        // Canonical id rule (no dots; must start alphanumeric).
+        for bad_id in ["bad.id", "-bad", "has space"] {
+            let text = format!(
+                "schema_version: 1\nid: {bad_id}\nkind: terminal\nconnection:\n  type: local\n  shell:\n    preset: auto\n"
+            );
+            let report = validate_text(&text, Format::Yaml, "bad.yaml", &ctx());
+            assert!(
+                report.diagnostics.iter().any(|d| d.code == "profile.semantic.id_invalid"
+                    || d.code == "profile.semantic.empty_id"),
+                "expected id diagnostic for {bad_id:?}: {:?}",
+                report.diagnostics
+            );
+        }
+        let ok = "schema_version: 1\nid: valid_id-1\nkind: terminal\nconnection:\n  type: local\n  shell:\n    preset: auto\n";
+        assert!(!validate_text(ok, Format::Yaml, "ok.yaml", &ctx()).has_errors());
+
+        let known: std::collections::BTreeSet<String> =
+            ["work".to_string()].into_iter().collect();
+        let with_groups = SemanticContext {
+            known_groups: Some(&known),
+            ..Default::default()
+        };
+        let existing = terminal("group: work\n");
+        assert!(!validate_text(&existing, Format::Yaml, "g.yaml", &with_groups).has_errors());
+        let unknown = terminal("group: missing\n");
+        let report = validate_text(&unknown, Format::Yaml, "g.yaml", &with_groups);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "profile.semantic.group_unknown"),
+            "{:?}",
+            report.diagnostics
+        );
+        for virtual_group in ["__builtin__", "__sshconfig__"] {
+            let text = terminal(&format!("group: {virtual_group}\n"));
+            let report = validate_text(&text, Format::Yaml, "g.yaml", &with_groups);
+            assert!(
+                report
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.code == "profile.semantic.group_virtual"),
+                "{:?}",
+                report.diagnostics
+            );
+        }
+
+        // Group id / name / virtual id / parent existence validation.
+        let global = "schema_version: 1
+id: global
+kind: global
+profiles:
+  groups:
+    __builtin__:
+      name: Virtual
+    bad.id:
+      name: Bad Id
+    nameless:
+      name: '   '
+    child:
+      name: Child
+      parent: missing-parent
+";
+        let report = validate_text(global, Format::Yaml, "global.yaml", &ctx());
+        for code in [
+            "profile.semantic.group_virtual",
+            "profile.semantic.group_id_invalid",
+            "profile.semantic.group_name_invalid",
+            "profile.semantic.group_parent_unknown",
+        ] {
+            assert!(
+                report.diagnostics.iter().any(|d| d.code == code),
+                "missing {code}: {:?}",
+                report.diagnostics
+            );
+        }
     }
 
     #[test]

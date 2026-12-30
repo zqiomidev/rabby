@@ -109,6 +109,7 @@ pub(super) enum Pending {
     SessionResize { session_id: String },
     SessionReconnect { session_id: String },
     SessionLogging { session_id: String },
+    SessionRename { session_id: String },
     SessionStats { session_id: String },
     SessionInput { session_id: String },
     CommandRun,
@@ -251,6 +252,10 @@ pub(super) struct SessionView {
     /// Per-session bottom command dock visibility (default hidden; follows the
     /// session when switching tabs).
     pub bottom_bar_visible: bool,
+    /// True after Core reported `sftp_unsupported` for this session: the
+    /// status-bar file segment is disabled with an explanatory tooltip until
+    /// the session reconnects (Core clears its negative cache on reconnect).
+    pub sftp_unsupported: bool,
     /// One-shot flags derived from the profile's behavior settings.
     pub cleared_on_connect: bool,
     pub session_end_handled: bool,
@@ -366,6 +371,16 @@ pub(super) struct QuickCommandDialog {
 
 mod paste_confirm;
 pub(crate) use paste_confirm::PasteConfirm;
+/// Shared rename dialog for a terminal tab (session alias; empty clears it).
+#[derive(Clone)]
+pub(super) struct TabRenameDialog {
+    pub session_id: String,
+    /// Current resolved display name shown as a hint when the alias is empty.
+    pub current_name: String,
+    pub value: String,
+    pub error: Option<String>,
+    pub busy: bool,
+}
 
 /// Terminal right-click context menu anchor (window coordinates).
 #[derive(Debug, Clone, Copy)]
@@ -549,6 +564,9 @@ pub struct GuiApp {
     pub(super) quick_trigger_input: Option<Entity<InputState>>,
     /// Multiline clipboard paste confirmation dialog (shared `Dialog`).
     pub(super) paste_confirm: Option<PasteConfirm>,
+    /// Tab rename dialog state + single-line input entity (shared `Dialog`).
+    pub(super) tab_rename: Option<TabRenameDialog>,
+    pub(super) tab_rename_input: Option<Entity<InputState>>,
 
     // Terminal interaction
     pub(super) term_search: rabby_terminal_render::SearchState,
@@ -583,13 +601,16 @@ pub struct GuiApp {
     pub(super) sftp_input: Option<Entity<InputState>>,
 }
 
-/// Whether `id` is the platform-duplicate Bash built-in hidden from
-/// user-facing shell lists: Windows exposes `git-bash`, while POSIX exposes
-/// `local-bash` (both map to the same shell on their native platform).
+/// Whether `id` is a platform-duplicate/hidden built-in shell in user-facing
+/// shell lists: Windows exposes `git-bash` (POSIX exposes `local-bash`), and
+/// PowerShell 7 is shown only through the auto-detected `auto-shell-pwsh`
+/// entry when `pwsh.exe` actually exists (the static `windows-pwsh` built-in
+/// remains resolvable by id for defaults/legacy configs but is not listed).
 pub(super) fn is_platform_duplicate_bash(id: &str) -> bool {
     match id.trim() {
         "local-bash" => cfg!(windows),
         "git-bash" => !cfg!(windows),
+        "windows-pwsh" => cfg!(windows),
         _ => false,
     }
 }
@@ -697,6 +718,8 @@ impl GuiApp {
             quick_command_input: None,
             quick_trigger_input: None,
             paste_confirm: None,
+            tab_rename: None,
+            tab_rename_input: None,
             term_search: rabby_terminal_render::SearchState::default(),
             term_search_entity: None,
             term_geometry: TermGeometry::default(),
@@ -806,6 +829,8 @@ impl GuiApp {
             cx.new(|cx| InputState::new(window, cx).placeholder(t("search.placeholder")));
         let sftp_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("sftp.path_placeholder")));
+        let tab_rename_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("topbar.rename_tab_placeholder")));
 
         app.subscriptions.push(cx.subscribe_in(
             &command_input,
@@ -837,12 +862,20 @@ impl GuiApp {
                 this.on_sftp_input_event(input, event, window, cx)
             },
         ));
+        app.subscriptions.push(cx.subscribe_in(
+            &tab_rename_input,
+            window,
+            |this, input, event, window, cx| {
+                this.on_tab_rename_event(input, event, window, cx)
+            },
+        ));
 
         app.command_input = Some(command_input);
         app.picker_input = Some(picker_input);
         app.password_input = Some(password_input);
         app.term_search_entity = Some(term_search_input);
         app.sftp_input = Some(sftp_input);
+        app.tab_rename_input = Some(tab_rename_input);
         app.pending_focus = Some(FocusTarget::Terminal);
         app.system_dark = matches!(
             window.appearance(),
@@ -1154,7 +1187,12 @@ mod tests {
             assert!(!is_platform_duplicate_bash("local-bash"));
         }
         assert!(!is_platform_duplicate_bash("auto-shell-powershell"));
-        assert!(!is_platform_duplicate_bash("windows-pwsh"));
+        assert!(!is_platform_duplicate_bash("auto-shell-pwsh"));
+        assert_eq!(
+            is_platform_duplicate_bash("windows-pwsh"),
+            cfg!(windows),
+            "static windows-pwsh is replaced by auto-shell-pwsh on Windows"
+        );
         assert!(!is_platform_duplicate_bash("my-profile"));
     }
 

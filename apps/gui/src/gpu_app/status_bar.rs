@@ -285,12 +285,14 @@ impl GuiApp {
         let recording = session.info.recording;
         let connection_type = session.info.connection_type;
         let profile_id = session.info.profile_id.clone();
-        let session_name = session.name.clone();
+        let sftp_unsupported = session.sftp_unsupported;
+        let session_name = self.session_display_name(&session.info);
         let raw_name = if session_name.trim().is_empty() {
             profile_id.clone()
         } else {
             session_name.clone()
         };
+        let short_id = super::util::short_session_id(&session_id);
         let label = state_label(&state);
         let (block_bg, state_color) = match state {
             SessionState::Connected => (p.success_tint, p.success),
@@ -327,8 +329,16 @@ impl GuiApp {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(state_color)
                         .child(SharedString::from(label.clone())),
+                )
+                .child(
+                    div()
+                        .min_w(rp(0.0))
+                        .truncate()
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
+                        .text_color(p.text_primary)
+                        .child(SharedString::from(shorten(&raw_name, 24))),
                 ),
-            format!("{label} · {raw_name} · {profile_id}"),
+            format!("{label} · {raw_name} · #{short_id} · {profile_id}"),
             &p,
         );
 
@@ -401,23 +411,31 @@ impl GuiApp {
         // SFTP file sidebar toggle (SSH sessions only). Reconnect remains the
         // rightmost segment; this native segment precedes command-bar/recording.
         if connection_type == ConnectionType::Ssh {
-            let sftp_active =
-                self.sftp.open && self.sftp.session_id.as_deref() == Some(session_id.as_str());
-            plugin_segments.push(status_segment(
-                &p,
-                StatusSegment::new("status-sftp", t("statusbar.sftp"))
-                    .icon("panel-right")
-                    .color(if sftp_active {
-                        p.text_primary
-                    } else {
-                        p.text_secondary
-                    })
-                    .background(sftp_active.then_some(p.bg_active))
-                    .aria_label(t("statusbar.sftp"))
-                    .tooltip(t("statusbar.sftp_tip"))
-                    .on_click(|this, _window, cx| this.sftp_toggle(cx)),
-                cx,
-            ));
+            let sftp_active = !sftp_unsupported
+                && self.sftp.open
+                && self.sftp.session_id.as_deref() == Some(session_id.as_str());
+            let mut segment = StatusSegment::new("status-sftp", t("statusbar.sftp"))
+                .icon("panel-right")
+                .color(if sftp_unsupported {
+                    p.text_muted
+                } else if sftp_active {
+                    p.text_primary
+                } else {
+                    p.text_secondary
+                })
+                .background(sftp_active.then_some(p.bg_active))
+                .aria_label(t("statusbar.sftp"))
+                .tooltip(if sftp_unsupported {
+                    t("statusbar.sftp_unsupported_tip")
+                } else {
+                    t("statusbar.sftp_tip")
+                });
+            // Unsupported servers render the shared segment disabled (no click
+            // handler, muted color, explanatory tooltip) until reconnected.
+            if !sftp_unsupported {
+                segment = segment.on_click(|this, _window, cx| this.sftp_toggle(cx));
+            }
+            plugin_segments.push(status_segment(&p, segment, cx));
         }
         if segments.command_bar {
             plugin_segments.push(self.render_command_bar_segment(&p, cx));

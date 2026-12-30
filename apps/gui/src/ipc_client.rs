@@ -389,6 +389,15 @@ impl IpcClient {
         self.send_request(Request::SessionReconnect { session_id: session_id.to_string() })
     }
 
+    /// Set (`Some`) or clear (`None`) the per-session display alias. Session
+    /// addressing always keeps using the immutable session id.
+    pub fn session_rename(&self, session_id: &str, alias: Option<&str>) -> u64 {
+        self.send_request(Request::SessionRename {
+            session_id: session_id.to_string(),
+            alias: alias.map(str::to_string),
+        })
+    }
+
     pub fn session_stats(&self, session_id: &str) -> u64 {
         self.send_request(Request::SessionStats { session_id: session_id.to_string() })
     }
@@ -896,6 +905,8 @@ mod tests {
                                 connection_type: ConnectionType::Local,
                                 profile_revision: 1,
                                 recording: false,
+                                display_name: "Local Shell (Auto)".into(),
+                                alias: None,
                             }])
                         }
                         _ => Response::Ok,

@@ -6,7 +6,9 @@ use std::time::Instant;
 use gpui::Context;
 
 use crate::ipc_client::ConnectionStatus;
-use crate::workspace_config::patch_global_workspace;
+use crate::workspace_config::{
+    patch_global_workspace, patch_workspace_bottom_bar_visible_sessions,
+};
 use crate::settings_config::ThemeModePref;
 
 
@@ -134,6 +136,10 @@ impl GuiApp {
             .clone()
             .unwrap_or_else(|| doc.content.clone());
         let content = patch_global_workspace(&base, &self.settings.layout);
+        let content = patch_workspace_bottom_bar_visible_sessions(
+            &content,
+            &self.settings.bottom_bar_visible_sessions,
+        );
         if content == doc.content && self.settings_ui.desired_content.is_none() {
             self.settings_dirty = false;
             self.settings_save_at = None;

@@ -205,7 +205,7 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 
 ### 5.4 完整 MCP 工具接口
 
-所有工具结果均为 JSON；失败时 `isError=true`，正文为 `{ "code": "...", "message": "...", ...extra }`。参数 `snake_case`、未知字段直接拒绝（`invalid_argument`）。共 28 个工具（含 10 个 `sftp_*` 与 2 个 `scp_*`），CLI 与 MCP 共用 `crates/core-client`。
+所有工具结果均为 JSON；失败时 `isError=true`，正文为 `{ "code": "...", "message": "...", ...extra }`。参数 `snake_case`、未知字段直接拒绝（`invalid_argument`）。共 28 个工具（含 10 个 `sftp_*` 与 2 个 `scp_*`），CLI 与 MCP 共用 `crates/core-client`。会话结果包含 Core 解析的 `display_name`（可重复，仅展示）与显式 `alias`；所有会话定位/工具参数仍只使用不可变 `session_id`（`session.rename` 为 Core RPC，供 GUI 标签重命名使用，不新增 MCP 工具）。
 
 #### 5.4.1 会话焦点（focus）规则
 
@@ -230,8 +230,8 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 | `profile_show` | `id*` | `profile`: `id`, `path`, `format`(=`yaml`), `revision`, `content`（仅含 `secret://` 引用） |
 | `profile_validate` | `id*` | `diagnostics[]`: `severity`, `code`, `message`, `file`, `start_line/start_column/end_line/end_column`, `pointer` |
 | `profile_save` | `id*`, `expected_revision*`, `content*` | `saved: true`, `id`, `revision`（旧 revision 返回 `revision_conflict`） |
-| `session_open` | `profile_id*`, `background` | `session_id`, `profile_id`, `state`, `connection_type`, `profile_revision` |
-| `session_list` | 无 | `sessions[]`: `id`, `profile_id`, `state`, `connection_type`, `profile_revision`；`focused_session_id` |
+| `session_open` | `profile_id*`, `background` | `session_id`, `profile_id`, `state`, `connection_type`, `profile_revision`, `display_name`, `alias` |
+| `session_list` | 无 | `sessions[]`: `id`, `profile_id`, `state`, `connection_type`, `profile_revision`, `recording`, `display_name`, `alias`；`focused_session_id` |
 | `session_focus` | `session_id`（省略=查询） | `focused`, `session_id`, `session`（存在时含会话信息） |
 | `session_reconnect` | `session_id`（省略=默认/聚焦） | `accepted`, `session`（含 `id`, `state`, `recording` 等；同一 id/历史保留） |
 | `session_logging` | `session_id`（省略=默认/聚焦）, `enabled`（省略=查询；true/false 开关） | `session_id`, `recording` |
@@ -251,6 +251,7 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 | `sftp_download` | `remote_paths*`, `local_dir*`；`session_id`, `overwrite` | `transfer`（同上） |
 | `sftp_transfers` | `session_id`（省略=默认/聚焦） | `transfers[]` |
 | `sftp_cancel` | `transfer_id*`；`session_id` | `ok: true` |
+| （SFTP 错误） | — | 远程 SSH 服务器拒绝 `sftp` 子系统时返回稳定错误 `sftp_unsupported`，message 提示可改用 `scp_upload`/`scp_download`（不自动回退；连接/TCP/认证/握手失败为 `sftp_connect_failed`） |
 | `scp_upload` | `local_paths*`, `remote_target*`；`session_id`, `recursive`, `preserve_times` | `transfer`（SCP v1 `scp -t`，无 GUI） |
 | `scp_download` | `remote_paths*`, `local_target*`；`session_id`, `recursive` | `transfer`（SCP v1 `scp -f`，无 GUI） |
 

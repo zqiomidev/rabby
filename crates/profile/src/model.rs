@@ -10,6 +10,22 @@ use serde::{Deserialize, Serialize};
 
 pub const SUPPORTED_SCHEMA_VERSION: u32 = 1;
 
+/// Maximum Profile id length (docs/03 §4).
+pub const MAX_PROFILE_ID_LEN: usize = 128;
+
+/// Canonical Profile id rule shared by Core validation, `profile import`,
+/// `profile create`, the Profile store and GUI helpers: 1–128 ASCII letters,
+/// digits, `-` or `_`, starting with an ASCII letter or digit (no `.`).
+pub fn is_valid_profile_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphanumeric() => {}
+        _ => return false,
+    }
+    id.len() <= MAX_PROFILE_ID_LEN
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
 /// Default scrollback capacity for a single terminal when neither the Profile
 /// nor `global.terminal.scrollback_lines` specifies one.
 pub const DEFAULT_SCROLLBACK_LINES: u32 = 10_000;

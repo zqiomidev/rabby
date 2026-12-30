@@ -5,12 +5,13 @@ use std::{
     io,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, RwLock,
+        Arc, OnceLock, RwLock,
     },
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use rabby_protocol::{ClientSource, ConnectionType, SessionInfo, Target};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::{
     actor::{
@@ -28,6 +29,11 @@ pub enum SupervisorEvent {
         session_id: String,
         state: rabby_protocol::SessionState,
     },
+    Renamed {
+        session_id: String,
+        display_name: String,
+        alias: Option<String>,
+    },
     Closed {
         session_id: String,
     },
@@ -38,6 +44,116 @@ pub struct SessionRecord {
     pub info: SessionInfo,
     pub state: StateMachine,
     pub actor: ActorHandle,
+    /// Profile display name resolved at open/profile-change time.
+    profile_name: Option<String>,
+    /// Profile `disable_dynamic_title`: ignore OSC title updates for naming.
+    disable_dynamic_title: bool,
+    /// Latest OSC title reported by the terminal emulator (sanitized).
+    dynamic_title: Option<String>,
+}
+
+/// Optional creation overrides used by Core (restore/session naming). The
+/// simpler `create*` wrappers use defaults.
+#[derive(Debug)]
+pub struct SessionCreateOptions {
+    /// Explicit id (used by `runtime.restore` so persisted state/references by
+    /// session id continue to apply). New sessions leave this `None` so the
+    /// supervisor assigns a globally unique id.
+    pub explicit_id: Option<String>,
+    /// Persisted explicit alias (restored sessions).
+    pub alias: Option<String>,
+    /// Profile display name (fallback when alias/title do not apply).
+    pub profile_name: Option<String>,
+    /// Profile `disable_dynamic_title`.
+    pub disable_dynamic_title: bool,
+    /// Tabby-style stream/input/login-script middleware.
+    pub middleware: SessionMiddleware,
+    /// Terminal scrollback line capacity.
+    pub history_lines: usize,
+}
+
+impl Default for SessionCreateOptions {
+    fn default() -> Self {
+        Self {
+            explicit_id: None,
+            alias: None,
+            profile_name: None,
+            disable_dynamic_title: false,
+            middleware: SessionMiddleware::default(),
+            history_lines: rabby_terminal_model::DEFAULT_HISTORY_LINES,
+        }
+    }
+}
+
+/// Process-start namespace for generated session ids: `s-<epoch>-<counter>`.
+/// Combining a per-process startup seed with a process-global counter means a
+/// restarted Core never reuses an id from a previous run (even without a
+/// runtime-state file), and concurrent supervisors inside one process never
+/// collide either.
+fn session_id_namespace() -> &'static str {
+    static NAMESPACE: OnceLock<String> = OnceLock::new();
+    NAMESPACE.get_or_init(|| {
+        let since_epoch = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        let nanos = since_epoch.as_nanos() as u64;
+        let pid = u64::from(std::process::id());
+        let seed = nanos ^ pid.rotate_left(17) ^ 0x9e37_79b9_7f4a_7c15;
+        format!("s-{:010x}-", seed & 0xff_ffff_ffff)
+    })
+}
+
+static NEXT_SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn next_generated_session_id() -> String {
+    format!(
+        "{}{}",
+        session_id_namespace(),
+        NEXT_SESSION_SEQ.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// Sanitize a session display alias / OSC title: strip control characters,
+/// trim, collapse empty to `None`, bound length.
+pub fn sanitize_session_display(raw: &str, max_chars: usize) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string();
+    if cleaned.is_empty() {
+        return None;
+    }
+    let bounded: String = cleaned.chars().take(max_chars).collect();
+    Some(bounded.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// Unified session display-name resolution (docs/02 §4/§5.4):
+/// explicit alias > OSC dynamic title (unless disabled) > Profile name >
+/// Profile id.
+pub fn resolve_session_display_name(
+    alias: Option<&str>,
+    dynamic_title: Option<&str>,
+    disable_dynamic_title: bool,
+    profile_name: Option<&str>,
+    profile_id: &str,
+) -> String {
+    fn non_empty(value: Option<&str>) -> Option<&str> {
+        value.map(str::trim).filter(|v| !v.is_empty())
+    }
+    if let Some(alias) = non_empty(alias) {
+        return alias.to_string();
+    }
+    if !disable_dynamic_title {
+        if let Some(title) = non_empty(dynamic_title) {
+            return title.to_string();
+        }
+    }
+    if let Some(name) = non_empty(profile_name) {
+        return name.to_string();
+    }
+    profile_id.trim().to_string()
 }
 
 /// Structured audit record for `session.input` / `command.run`.
@@ -59,6 +175,10 @@ pub type SessionLogOpener =
 pub enum SessionError {
     #[error("session '{0}' not found")]
     NotFound(String),
+    #[error("session '{0}' already exists")]
+    AlreadyExists(String),
+    #[error("invalid session id '{0}'")]
+    InvalidId(String),
     #[error("no connected session matches target {0:?}")]
     NoTarget(Target),
     #[error("session actor '{0}' stopped")]
@@ -75,7 +195,6 @@ pub enum SessionError {
 
 pub struct SessionSupervisor {
     sessions: Arc<RwLock<BTreeMap<String, SessionRecord>>>,
-    next_id: AtomicU64,
     event_tx: broadcast::Sender<SupervisorEvent>,
     /// Core-wide focused/active session used by `Target::Active` and by
     /// clients that omit an explicit session id.
@@ -93,7 +212,6 @@ impl SessionSupervisor {
         let (event_tx, _) = broadcast::channel(512);
         Self {
             sessions: Arc::new(RwLock::new(BTreeMap::new())),
-            next_id: AtomicU64::new(1),
             event_tx,
             focused_session: RwLock::new(None),
         }
@@ -228,7 +346,67 @@ impl SessionSupervisor {
         middleware: SessionMiddleware,
         history_lines: usize,
     ) -> Result<SessionInfo, SessionError> {
-        let id = format!("s-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
+        self.create_session(
+            profile_id,
+            connection_type,
+            profile_revision,
+            cols,
+            rows,
+            reconnect,
+            session_log,
+            SessionCreateOptions {
+                middleware,
+                history_lines,
+                ..Default::default()
+            },
+            io_factory,
+        )
+    }
+
+    /// Master session creation entry point. Existing wrappers delegate here;
+    /// Core uses it directly when restoring persisted sessions (explicit id +
+    /// alias) or supplying Profile naming metadata.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_session(
+        &self,
+        profile_id: &str,
+        connection_type: ConnectionType,
+        profile_revision: u64,
+        cols: u16,
+        rows: u16,
+        reconnect: Option<ReconnectSetup>,
+        session_log: Option<SessionLogOpener>,
+        options: SessionCreateOptions,
+        io_factory: impl FnOnce() -> io::Result<Box<dyn TerminalIo>>,
+    ) -> Result<SessionInfo, SessionError> {
+        let id = match options.explicit_id {
+            Some(explicit) => {
+                let id = explicit.trim().to_string();
+                if id.is_empty() {
+                    return Err(SessionError::InvalidId(explicit));
+                }
+                if self
+                    .sessions
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .contains_key(&id)
+                {
+                    return Err(SessionError::AlreadyExists(id));
+                }
+                id
+            }
+            None => {
+                // Generated ids include a per-process startup namespace so a
+                // Core restart never reuses a previous run's id.
+                let existing = self.sessions.read().unwrap_or_else(|p| p.into_inner());
+                loop {
+                    let candidate = next_generated_session_id();
+                    if !existing.contains_key(&candidate) {
+                        break candidate;
+                    }
+                }
+            }
+        };
         let io = io_factory()?;
         let initial_state = match io.status() {
             TransportStatus::Connected => SessionState::Connected,
@@ -254,6 +432,23 @@ impl SessionSupervisor {
                 }
             });
         let recording = logger.is_some();
+        let alias = options
+            .alias
+            .as_deref()
+            .and_then(|value| sanitize_session_display(value, 128));
+        let profile_name = options
+            .profile_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string);
+        let display_name = resolve_session_display_name(
+            alias.as_deref(),
+            None,
+            options.disable_dynamic_title,
+            profile_name.as_deref(),
+            profile_id,
+        );
         let actor = spawn_actor_with_hooks_and_log_and_middleware_and_history(
             id.clone(),
             profile_revision,
@@ -263,8 +458,8 @@ impl SessionSupervisor {
             reconnect,
             Some(state_callback),
             logger,
-            middleware,
-            history_lines,
+            options.middleware,
+            options.history_lines,
         );
         let info = SessionInfo {
             id: id.clone(),
@@ -273,6 +468,8 @@ impl SessionSupervisor {
             connection_type,
             profile_revision,
             recording,
+            display_name,
+            alias,
         };
         self.sessions.write().unwrap().insert(
             id.clone(),
@@ -280,6 +477,9 @@ impl SessionSupervisor {
                 info: info.clone(),
                 state: sm,
                 actor,
+                profile_name,
+                disable_dynamic_title: options.disable_dynamic_title,
+                dynamic_title: None,
             },
         );
         self.emit(SupervisorEvent::StateChanged {
@@ -287,6 +487,128 @@ impl SessionSupervisor {
             state: info.state.clone(),
         });
         Ok(info)
+    }
+
+    /// Observe the session's latest OSC title (initial value included).
+    pub fn subscribe_title(&self, session_id: &str) -> Option<watch::Receiver<Option<String>>> {
+        self.sessions
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(session_id)
+            .map(|record| record.actor.subscribe_title())
+    }
+
+    /// Set (`Some`) or clear (`None`) the explicit per-session display alias.
+    /// Ids are immutable and always remain the addressing key.
+    pub fn rename(&self, session_id: &str, alias: Option<&str>) -> Result<SessionInfo, SessionError> {
+        let new_alias = alias.and_then(|value| sanitize_session_display(value, 128));
+        let info = {
+            let mut sessions = self.sessions.write().unwrap_or_else(|p| p.into_inner());
+            let record = sessions
+                .get_mut(session_id)
+                .ok_or_else(|| SessionError::NotFound(session_id.to_string()))?;
+            record.info.alias = new_alias;
+            record.info.display_name = resolve_session_display_name(
+                record.info.alias.as_deref(),
+                record.dynamic_title.as_deref(),
+                record.disable_dynamic_title,
+                record.profile_name.as_deref(),
+                &record.info.profile_id,
+            );
+            record.info.clone()
+        };
+        self.emit(SupervisorEvent::Renamed {
+            session_id: info.id.clone(),
+            display_name: info.display_name.clone(),
+            alias: info.alias.clone(),
+        });
+        Ok(info)
+    }
+
+    /// Update the latest OSC dynamic title (sanitized). Ignored when the
+    /// Profile sets `disable_dynamic_title`. Returns the updated info only when
+    /// the resolved display name changed.
+    pub fn set_dynamic_title(
+        &self,
+        session_id: &str,
+        title: Option<&str>,
+    ) -> Option<SessionInfo> {
+        let sanitized = title.and_then(|value| sanitize_session_display(value, 256));
+        let changed = {
+            let mut sessions = self.sessions.write().unwrap_or_else(|p| p.into_inner());
+            let record = sessions.get_mut(session_id)?;
+            if record.disable_dynamic_title {
+                return None;
+            }
+            if record.dynamic_title == sanitized {
+                return None;
+            }
+            record.dynamic_title = sanitized;
+            let display = resolve_session_display_name(
+                record.info.alias.as_deref(),
+                record.dynamic_title.as_deref(),
+                record.disable_dynamic_title,
+                record.profile_name.as_deref(),
+                &record.info.profile_id,
+            );
+            if display == record.info.display_name {
+                None
+            } else {
+                record.info.display_name = display;
+                Some(record.info.clone())
+            }
+        }?;
+        self.emit(SupervisorEvent::Renamed {
+            session_id: changed.id.clone(),
+            display_name: changed.display_name.clone(),
+            alias: changed.alias.clone(),
+        });
+        Some(changed)
+    }
+
+    /// Refresh Profile-derived naming for all open sessions of a Profile
+    /// (after the Profile was renamed or `disable_dynamic_title` changed).
+    /// Explicit aliases always win; sessions without an alias recompute their
+    /// default name (OSC dynamic title still outranks Profile name).
+    pub fn refresh_profile_naming(
+        &self,
+        profile_id: &str,
+        profile_name: Option<&str>,
+        disable_dynamic_title: bool,
+    ) -> Vec<SessionInfo> {
+        let profile_name = profile_name
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string);
+        let mut changed = Vec::new();
+        let mut sessions = self.sessions.write().unwrap_or_else(|p| p.into_inner());
+        for record in sessions.values_mut() {
+            if record.info.profile_id != profile_id {
+                continue;
+            }
+            record.profile_name = profile_name.clone();
+            record.disable_dynamic_title = disable_dynamic_title;
+            let display = resolve_session_display_name(
+                record.info.alias.as_deref(),
+                record.dynamic_title.as_deref(),
+                disable_dynamic_title,
+                record.profile_name.as_deref(),
+                &record.info.profile_id,
+            );
+            if display != record.info.display_name {
+                record.info.display_name = display;
+                changed.push(record.info.clone());
+            }
+        }
+        drop(sessions);
+        for info in &changed {
+            self.emit(SupervisorEvent::Renamed {
+                session_id: info.id.clone(),
+                display_name: info.display_name.clone(),
+                alias: info.alias.clone(),
+            });
+        }
+        changed
     }
 
     /// Build the callback the actor uses to report lifecycle transitions
@@ -644,46 +966,53 @@ mod tests {
                 24,
             )
             .unwrap();
-        assert_eq!(info.id, "s-1");
+        assert!(info.id.starts_with("s-"), "generated id: {}", info.id);
+        assert_ne!(info.id, "s-1", "generated ids carry a startup namespace");
+        assert_eq!(info.display_name, "windows-pwsh");
+        assert_eq!(info.alias, None);
         assert_eq!(info.state, ProtoState::Connected);
         assert_eq!(info.profile_revision, 3);
         assert_eq!(sup.list().len(), 1);
-        let disconnected = sup.set_state("s-1", SessionState::Disconnected).unwrap();
+        let id = info.id.clone();
+        let disconnected = sup.set_state(&id, SessionState::Disconnected).unwrap();
         assert_eq!(disconnected.state, ProtoState::Disconnected);
-        sup.set_state("s-1", SessionState::Reconnecting).unwrap();
-        assert!(sup.set_state("s-1", SessionState::Connected).is_ok());
-        assert!(sup.set_state("s-1", SessionState::Reconnecting).is_err());
-        sup.close("s-1").await.unwrap();
+        sup.set_state(&id, SessionState::Reconnecting).unwrap();
+        assert!(sup.set_state(&id, SessionState::Connected).is_ok());
+        assert!(sup.set_state(&id, SessionState::Reconnecting).is_err());
+        sup.close(&id).await.unwrap();
         assert_eq!(sup.session_count(), 0);
-        assert!(sup.get_info("s-1").is_none());
+        assert!(sup.get_info(&id).is_none());
     }
 
     #[tokio::test]
     async fn input_target_routing_and_audit() {
         let sup = SessionSupervisor::new();
+        let mut ids = Vec::new();
         for _ in 0..2 {
-            sup.create(
-                "windows-pwsh",
-                ConnectionType::Local,
-                1,
-                || Ok(Box::new(MockIo::new(vec![]))),
-                80,
-                24,
-            )
-            .unwrap();
+            let info = sup
+                .create(
+                    "windows-pwsh",
+                    ConnectionType::Local,
+                    1,
+                    || Ok(Box::new(MockIo::new(vec![]))),
+                    80,
+                    24,
+                )
+                .unwrap();
+            ids.push(info.id);
         }
         let audit = sup
-            .input("s-2", &Target::Active, b"echo hi\r".to_vec(), ClientSource::Mcp)
+            .input(&ids[1], &Target::Active, b"echo hi\r".to_vec(), ClientSource::Mcp)
             .await
             .unwrap();
         assert_eq!(audit.source, ClientSource::Mcp);
         assert_eq!(audit.byte_len, 8);
         assert!(sup
-            .input("s-1", &Target::AllSplits, b"ls\r".to_vec(), ClientSource::Cli)
+            .input(&ids[0], &Target::AllSplits, b"ls\r".to_vec(), ClientSource::Cli)
             .await
             .is_ok());
         assert!(sup
-            .input("s-1", &Target::Session("missing".into()), b"x".to_vec(), ClientSource::Cli)
+            .input(&ids[0], &Target::Session("missing".into()), b"x".to_vec(), ClientSource::Cli)
             .await
             .is_err());
     }
@@ -691,33 +1020,42 @@ mod tests {
     #[tokio::test]
     async fn focus_selects_active_target_and_falls_back_on_close() {
         let sup = SessionSupervisor::new();
+        let mut ids = Vec::new();
         for _ in 0..3 {
-            sup.create(
-                "windows-pwsh",
-                ConnectionType::Local,
-                1,
-                || Ok(Box::new(MockIo::new(vec![]))),
-                80,
-                24,
-            )
-            .unwrap();
+            let info = sup
+                .create(
+                    "windows-pwsh",
+                    ConnectionType::Local,
+                    1,
+                    || Ok(Box::new(MockIo::new(vec![]))),
+                    80,
+                    24,
+                )
+                .unwrap();
+            ids.push(info.id);
         }
         assert_eq!(sup.focused_session(), None);
-        assert_eq!(sup.focus(Some("s-2")).unwrap().as_deref(), Some("s-2"));
-        assert_eq!(sup.focused_session().as_deref(), Some("s-2"));
+        assert_eq!(sup.focus(Some(&ids[1])).unwrap().as_deref(), Some(ids[1].as_str()));
+        assert_eq!(sup.focused_session().as_deref(), Some(ids[1].as_str()));
         assert!(matches!(sup.focus(Some("missing")), Err(SessionError::NotFound(_))));
         // Active routing follows the focused session even when another id is
         // supplied as a hint.
-        assert_eq!(sup.resolve_targets("s-1", &Target::Active).unwrap(), vec!["s-2".to_string()]);
+        assert_eq!(
+            sup.resolve_targets(&ids[0], &Target::Active).unwrap(),
+            vec![ids[1].clone()]
+        );
         let audit = sup
-            .input("s-1", &Target::Active, b"x".to_vec(), ClientSource::Cli)
+            .input(&ids[0], &Target::Active, b"x".to_vec(), ClientSource::Cli)
             .await
             .unwrap();
-        assert_eq!(audit.session_id, "s-1"); // audit keeps the request hint
+        assert_eq!(audit.session_id, ids[0]); // audit keeps the request hint
         // Closing the focused session falls back to a remaining session.
-        sup.close("s-2").await.unwrap();
-        assert!(matches!(sup.focused_session().as_deref(), Some("s-1") | Some("s-3")));
-        sup.close("s-1").await.unwrap();
+        sup.close(&ids[1]).await.unwrap();
+        assert!(matches!(
+            sup.focused_session().as_deref(),
+            Some(id) if id == ids[0] || id == ids[2]
+        ));
+        sup.close(&ids[0]).await.unwrap();
         let last = sup.focused_session();
         if let Some(id) = last {
             sup.close(&id).await.unwrap();
@@ -924,6 +1262,144 @@ mod tests {
         );
         sup.close(&info2.id).await.unwrap();
         assert_eq!(sup.session_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn session_ids_are_globally_unique_and_restore_reuses_explicit_id() {
+        let sup_a = SessionSupervisor::new();
+        let first = sup_a
+            .create("p", ConnectionType::Local, 1, || Ok(Box::new(MockIo::new(vec![]))), 80, 24)
+            .unwrap();
+        let sup_b = SessionSupervisor::new();
+        let second = sup_b
+            .create("p", ConnectionType::Local, 1, || Ok(Box::new(MockIo::new(vec![]))), 80, 24)
+            .unwrap();
+        assert_ne!(first.id, second.id);
+        assert!(first.id.starts_with("s-"));
+        assert!(second.id.starts_with("s-"));
+
+        let restored = sup_a
+            .create_session(
+                "p",
+                ConnectionType::Local,
+                2,
+                80,
+                24,
+                None,
+                None,
+                SessionCreateOptions {
+                    explicit_id: Some("s-old-99".into()),
+                    alias: Some("  saved alias  ".into()),
+                    profile_name: Some("Profile Name".into()),
+                    ..Default::default()
+                },
+                || Ok(Box::new(MockIo::new(vec![]))),
+            )
+            .unwrap();
+        assert_eq!(restored.id, "s-old-99", "restore must reuse the persisted id");
+        assert_eq!(restored.display_name, "saved alias");
+        assert_eq!(restored.alias.as_deref(), Some("saved alias"));
+
+        // Duplicate explicit ids are rejected (restore skips/fails cleanly).
+        let duplicate = sup_a.create_session(
+            "p",
+            ConnectionType::Local,
+            2,
+            80,
+            24,
+            None,
+            None,
+            SessionCreateOptions {
+                explicit_id: Some("s-old-99".into()),
+                ..Default::default()
+            },
+            || Ok(Box::new(MockIo::new(vec![]))),
+        );
+        assert!(matches!(duplicate, Err(SessionError::AlreadyExists(id)) if id == "s-old-99"));
+    }
+
+    #[tokio::test]
+    async fn display_name_resolution_alias_title_profile_and_refresh() {
+        let sup = SessionSupervisor::new();
+        let mut events = sup.subscribe_events();
+        let info = sup
+            .create_session(
+                "dev-ssh",
+                ConnectionType::Ssh,
+                1,
+                80,
+                24,
+                None,
+                None,
+                SessionCreateOptions {
+                    profile_name: Some("Dev Server".into()),
+                    ..Default::default()
+                },
+                || Ok(Box::new(MockIo::new(vec![]))),
+            )
+            .unwrap();
+        assert_eq!(info.display_name, "Dev Server");
+        let id = info.id.clone();
+
+        // Alias wins over OSC title.
+        let renamed = sup.rename(&id, Some("  deploy  ")).unwrap();
+        assert_eq!(renamed.display_name, "deploy");
+        assert_eq!(renamed.alias.as_deref(), Some("deploy"));
+        let mut saw_renamed = false;
+        while let Ok(event) = events.try_recv() {
+            if let SupervisorEvent::Renamed { session_id, display_name, .. } = event {
+                if session_id == id && display_name == "deploy" {
+                    saw_renamed = true;
+                }
+            }
+        }
+        assert!(saw_renamed, "rename must emit SupervisorEvent::Renamed");
+        assert!(sup.set_dynamic_title(&id, Some("vim main.rs")).is_none());
+        assert_eq!(sup.get_info(&id).unwrap().display_name, "deploy");
+
+        // Clearing the alias falls back to OSC title.
+        let cleared = sup.rename(&id, None).unwrap();
+        assert_eq!(cleared.alias, None);
+        assert_eq!(cleared.display_name, "vim main.rs");
+
+        // Profile rename updates automatic names (no alias) but not aliases.
+        let titled = sup.set_dynamic_title(&id, None).unwrap();
+        assert_eq!(titled.display_name, "Dev Server");
+        let changed = sup.refresh_profile_naming("dev-ssh", Some("Renamed Server"), false);
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].display_name, "Renamed Server");
+        assert_eq!(sup.get_info(&id).unwrap().display_name, "Renamed Server");
+
+        sup.rename(&id, Some("custom")).unwrap();
+        let changed = sup.refresh_profile_naming("dev-ssh", Some("Another Name"), false);
+        assert!(changed.is_empty());
+        assert_eq!(sup.get_info(&id).unwrap().display_name, "custom");
+
+        // disable_dynamic_title ignores OSC titles.
+        let fixed = sup
+            .create_session(
+                "fixed",
+                ConnectionType::Ssh,
+                1,
+                80,
+                24,
+                None,
+                None,
+                SessionCreateOptions {
+                    profile_name: Some("Pinned Profile".into()),
+                    disable_dynamic_title: true,
+                    ..Default::default()
+                },
+                || Ok(Box::new(MockIo::new(vec![]))),
+            )
+            .unwrap();
+        assert!(sup.set_dynamic_title(&fixed.id, Some("ignored")).is_none());
+        assert_eq!(sup.get_info(&fixed.id).unwrap().display_name, "Pinned Profile");
+
+        // Duplicate display names are allowed; ids stay unique.
+        sup.rename(&id, Some("Pinned Profile")).unwrap();
+        assert_eq!(sup.get_info(&id).unwrap().display_name, "Pinned Profile");
+        assert_ne!(id, fixed.id);
     }
 
     #[tokio::test]

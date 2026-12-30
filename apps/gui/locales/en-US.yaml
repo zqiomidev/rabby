@@ -63,6 +63,7 @@ statusbar:
   recording_start: "Record"
   recording_start_aria: "Start recording"
 
+  sftp_unsupported_tip: "Remote server does not support SFTP; use rabby scp to transfer files"
 term_menu:
   copy: "Copy"
   paste: "Paste"
@@ -104,6 +105,7 @@ sftp:
   transfer_cancelled: "Cancelled"
   transfer_running: "Transferring"
   download_prompt: "Choose download destination folder"
+  unsupported: "Remote server does not support the SFTP subsystem; use rabby scp to transfer files"
   error: "SFTP error: %{message}"
 
 quick:
@@ -121,6 +123,13 @@ topbar:
   hide_command_bar: "Hide command bar"
   show_command_bar: "Show command bar"
   global_config: "Settings"
+  rename_tab: "Rename tab"
+  rename_tab_alias: "Display name"
+  rename_tab_placeholder: "Display name (empty restores automatic naming)"
+  rename_tab_hint: "Leave empty to restore automatic naming (terminal title or config name); addressing still uses the session ID"
+  rename_tab_invalid: "Name must be at most 128 characters without control characters"
+  rename_tab_offline: "Cannot rename: background service is not connected"
+  rename_tab_failed: "Rename failed: %{message}"
 
 bottom:
   click_send: "Click to send: %{cmd}"

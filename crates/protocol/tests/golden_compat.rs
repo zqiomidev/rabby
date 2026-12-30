@@ -236,6 +236,103 @@ fn scp_requests_roundtrip() {
 }
 
 #[test]
+fn session_rename_request_response_and_event_roundtrip() {
+    let req: Message = serde_json::from_value(json!({
+        "kind": "request",
+        "id": 11,
+        "body": {
+            "method": "sessionRename",
+            "params": {"session_id": "s-abc-1", "alias": "Build Shell"}
+        }
+    }))
+    .unwrap();
+    match &req {
+        Message::Request {
+            id: 11,
+            body: Request::SessionRename { session_id, alias },
+        } => {
+            assert_eq!(session_id, "s-abc-1");
+            assert_eq!(alias.as_deref(), Some("Build Shell"));
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    assert_eq!(value(&serde_json::to_string(&req).unwrap()), json!({
+        "kind": "request",
+        "id": 11,
+        "body": {
+            "method": "sessionRename",
+            "params": {"session_id": "s-abc-1", "alias": "Build Shell"}
+        }
+    }));
+
+    let clear: Message = serde_json::from_value(json!({
+        "kind": "request",
+        "id": 12,
+        "body": {"method": "sessionRename", "params": {"session_id": "s-abc-1"}}
+    }))
+    .unwrap();
+    assert!(matches!(
+        clear,
+        Message::Request {
+            id: 12,
+            body: Request::SessionRename { alias: None, .. }
+        }
+    ));
+
+    let info = json!({
+        "id": "s-abc-1",
+        "profile_id": "dev",
+        "state": "Connected",
+        "connection_type": "ssh",
+        "profile_revision": 1,
+        "recording": true,
+        "display_name": "Build Shell",
+        "alias": "Build Shell"
+    });
+    let resp: Message = serde_json::from_value(json!({
+        "kind": "response",
+        "id": 11,
+        "body": {"result": "sessionRenamed", "data": info}
+    }))
+    .unwrap();
+    match &resp {
+        Message::Response {
+            body: Response::SessionRenamed(session),
+            ..
+        } => {
+            assert_eq!(session.id, "s-abc-1");
+            assert_eq!(session.display_name, "Build Shell");
+            assert_eq!(session.alias.as_deref(), Some("Build Shell"));
+            assert!(session.recording);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+
+    let ev: Message = serde_json::from_value(json!({
+        "kind": "event",
+        "event": "sessionRenamed",
+        "data": {
+            "session_id": "s-abc-1",
+            "display_name": "Build Shell",
+            "alias": "Build Shell"
+        }
+    }))
+    .unwrap();
+    match &ev {
+        Message::Event(rabby_protocol::Event::SessionRenamed {
+            session_id,
+            display_name,
+            alias,
+        }) => {
+            assert_eq!(session_id, "s-abc-1");
+            assert_eq!(display_name, "Build Shell");
+            assert_eq!(alias.as_deref(), Some("Build Shell"));
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+}
+
+#[test]
 fn unknown_method_and_event_are_rejected() {
     assert!(serde_json::from_value::<Message>(json!({
         "kind": "request",

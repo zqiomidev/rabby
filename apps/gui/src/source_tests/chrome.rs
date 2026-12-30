@@ -517,3 +517,51 @@ fn windows_gui_uses_gui_subsystem_and_embeds_multi_size_icon() {
     assert!(packaging.contains("ICON_SOURCE=\"$ROOT/apps/gui/assets/rabby.ico\""));
     assert!(packaging.contains("-DICON_PATH="));
 }
+
+#[test]
+fn tab_rename_and_per_session_dock_state_use_shared_controls_and_session_ids() {
+    let sessions = source("gpu_app/controller/sessions.rs");
+    let topbar = source("gpu_app/topbar.rs");
+    let status_bar = source("gpu_app/status_bar.rs");
+    let ipc_events = source("gpu_app/controller/ipc_events.rs");
+    let workspace = file("src/workspace_config.rs");
+    let app = source("gpu_app.rs");
+
+    // Shared Dialog + InputBoxStyle rename modal with double-click/F2 entry.
+    assert!(sessions.contains("Dialog::new(\"tab-rename-dialog\")"));
+    assert!(sessions.contains("input_box_styled("));
+    assert!(sessions.contains("tab-rename-input"));
+    assert!(sessions.contains("DialogWidth::Small"));
+    assert!(sessions.contains("rename_tab_invalid"));
+    assert!(sessions.contains("ipc.session_rename("));
+    assert!(topbar.contains("event.click_count() >= 2"));
+    assert!(topbar.contains("open_tab_rename_dialog"));
+    assert!(topbar.contains("short_session_id"));
+    assert!(ipc_events.contains("Response::SessionRenamed"));
+    assert!(ipc_events.contains("Pending::SessionRename"));
+    assert!(app.contains("TabRenameDialog"));
+
+    // Tab + status bar consume the same Core-resolved display name and show
+    // the short session id in tooltips; session ids remain the addressing key.
+    assert!(status_bar.contains("session_display_name"));
+    assert!(status_bar.contains("short_session_id"));
+    assert!(status_bar.contains("sftp_unsupported"));
+    assert!(sessions.contains("pub(crate) fn session_display_name"));
+
+    // ISSUE-003: per-session command dock visibility persists keyed by the
+    // immutable session id in workspace.bottom_bar_visible_sessions.
+    assert!(workspace.contains("bottom_bar_visible_sessions"));
+    assert!(workspace.contains("patch_workspace_bottom_bar_visible_sessions"));
+    assert!(sessions.contains("set_session_bottom_bar_visible"));
+    assert!(sessions.contains("apply_session_ui_state"));
+    assert!(sessions.contains("forget_session_ui_state"));
+    assert!(sessions.contains("bottom_bar_visible_sessions"));
+    // Toggles route through the shared setter (no ad-hoc visibility writes).
+    let bottom = source("gpu_app/bottom.rs");
+    assert!(bottom.contains("set_session_bottom_bar_visible"));
+    assert!(!bottom.contains("quick_commands_store.toggle_visible"));
+    // Core session recording state is persisted/restored by session id too.
+    let persistence = file("../../crates/session/src/persistence.rs");
+    assert!(persistence.contains("pub recording: bool"));
+    assert!(persistence.contains("pub alias: Option<String>"));
+}

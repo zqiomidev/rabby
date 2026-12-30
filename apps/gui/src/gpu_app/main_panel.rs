@@ -116,10 +116,11 @@ impl GuiApp {
             session.shape_generation.hash(&mut epoch_hasher);
         }
         let shape_epoch = std::hash::Hasher::finish(&epoch_hasher);
-        let session_name = session
-            .title
-            .clone()
-            .unwrap_or_else(|| session.name.clone());
+        let session_name = if session.info.display_name.trim().is_empty() {
+            session.name.clone()
+        } else {
+            session.info.display_name.clone()
+        };
         let state_label = match state {
             SessionState::Connected => t("common.connected"),
             SessionState::Starting => t("common.connecting"),
@@ -575,7 +576,11 @@ impl GuiApp {
             return div().into_any_element();
         };
         let state = session.info.state.clone();
-        let name = session.name.clone();
+        let name = if session.info.display_name.trim().is_empty() {
+            session.name.clone()
+        } else {
+            session.info.display_name.clone()
+        };
         let error = session.last_error.clone();
         let card = if matches!(state, SessionState::Failed) {
             let retry_id = session_id.to_string();
@@ -752,6 +757,7 @@ impl Render for GuiApp {
         let term_menu = self.render_term_menu(cx);
         let notice = self.render_notice_overlay(cx);
         let quick_dialog = self.render_quick_dialog_overlay(cx);
+        let tab_rename = self.render_tab_rename_dialog(cx);
         let sftp_dialog = if self.sftp.dialog.is_some() {
             let p = self.palette();
             super::sftp::render_sftp_dialog(self, &p, window, cx)
@@ -836,6 +842,7 @@ impl Render for GuiApp {
             .children(tab_overflow_overlay)
             .children(config_dialog)
             .children(quick_dialog)
+            .children(tab_rename)
             .children(sftp_dialog)
             .children(connection_dialogs)
             .children(connections_ui_overlays)

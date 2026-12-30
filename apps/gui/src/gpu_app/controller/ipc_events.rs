@@ -299,8 +299,28 @@ impl GuiApp {
             }
             Response::Sessions(list) => self.sync_sessions(list, cx),
             Response::SessionFocus { .. } => {}
+            Response::SessionRenamed(info) => {
+                if let Pending::SessionRename { .. } = &pending {
+                    // Clear the rename dialog only when it still targets this
+                    // session; Core's SessionRenamed event may race the reply.
+                    if self
+                        .tab_rename
+                        .as_ref()
+                        .is_some_and(|dialog| dialog.session_id == info.id)
+                    {
+                        self.tab_rename = None;
+                    }
+                }
+                self.apply_session_update(info, cx);
+                cx.notify();
+            }
             Response::SessionReconnect { accepted, session } => {
                 let _ = accepted;
+                if let Some(view) = self.sessions.get_mut(&session.id) {
+                    // Core closes the SFTP connection and clears its
+                    // unsupported cache on reconnect; allow retrying SFTP.
+                    view.sftp_unsupported = false;
+                }
                 self.apply_session_update(session, cx);
             }
             Response::SessionStats { session_id, stats } => {
@@ -764,6 +784,16 @@ impl GuiApp {
                     ),
                     cx,
                 );
+            }
+            Pending::SessionRename { .. } => {
+                if let Some(dialog) = self.tab_rename.as_mut() {
+                    dialog.busy = false;
+                    dialog.error = Some(t_args(
+                        "topbar.rename_tab_failed",
+                        &[("message", message.to_string())],
+                    ));
+                }
+                cx.notify();
             }
             Pending::SessionLogging { .. } => {
                 self.notice_error(

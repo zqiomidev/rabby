@@ -9,8 +9,13 @@ fn sftp_status_button_is_ssh_only_and_reconnect_stays_rightmost() {
     assert!(status.contains("status-sftp"));
     assert!(status.contains("statusbar.sftp"));
     assert!(status.contains("statusbar.sftp_tip"));
-    assert!(status.contains("connection_type == ConnectionType::Ssh"));
+    assert!(status.contains("statusbar.sftp_unsupported_tip"));
+    assert!(status.contains("sftp_unsupported"));
     assert!(status.contains("sftp_toggle(cx)"));
+    assert!(source("gpu_app/sftp/controller.rs").contains("sftp_unsupported"));
+    assert!(source("gpu_app/sftp/controller.rs").contains("sftp.unsupported"));
+    assert!(source("gpu_app/controller/ipc_events.rs").contains("view.sftp_unsupported = false"));
+    assert!(status.contains("connection_type == ConnectionType::Ssh"));
     assert!(status.contains("panel-right"));
     assert!(status.contains("status_segment("));
     assert!(status.contains("StatusSegment::new("));
@@ -56,7 +61,7 @@ fn sftp_locales_have_full_key_parity() {
     let en = file("locales/en-US.yaml");
     let statusbar_zh = &zh[zh.find("statusbar:").unwrap()..zh.find("\nsftp:").unwrap()];
     let statusbar_en = &en[en.find("statusbar:").unwrap()..en.find("\nsftp:").unwrap()];
-    for key in ["  sftp:", "  sftp_tip:"] {
+    for key in ["  sftp:", "  sftp_tip:", "  sftp_unsupported_tip:"] {
         assert!(statusbar_zh.contains(key), "missing zh-CN statusbar key: {key}");
         assert!(statusbar_en.contains(key), "missing en-US statusbar key: {key}");
     }
@@ -70,6 +75,7 @@ fn sftp_locales_have_full_key_parity() {
         "  dialog_overwrite:",
         "  drop_hint:",
         "  invalid_name:",
+        "  unsupported:",
     ] {
         assert!(sftp_zh.contains(key), "missing zh-CN sftp key: {key}");
         assert!(sftp_en.contains(key), "missing en-US sftp key: {key}");

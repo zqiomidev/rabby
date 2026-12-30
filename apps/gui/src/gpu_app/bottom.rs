@@ -31,10 +31,8 @@ impl GuiApp {
         let Some(active_id) = self.active_session_id() else {
             return;
         };
-        let visible = self.quick_commands_store.toggle_visible(&active_id);
-        if let Some(session) = self.sessions.get_mut(&active_id) {
-            session.bottom_bar_visible = visible;
-        }
+        let visible = !self.quick_commands_store.visible_for(&active_id);
+        self.set_session_bottom_bar_visible(&active_id, visible, cx);
         self.bottom_menu_open = false;
         self.sync_command_rows(cx);
         if visible {

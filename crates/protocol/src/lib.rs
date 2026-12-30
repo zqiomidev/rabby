@@ -282,6 +282,9 @@ pub struct ProfileImportResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionInfo {
+    /// Immutable machine identifier (`s-<startup-epoch>-<counter>` for new
+    /// sessions; restored sessions keep their persisted id). Always used for
+    /// RPC addressing; never edited by users.
     pub id: String,
     pub profile_id: String,
     pub state: SessionState,
@@ -290,6 +293,14 @@ pub struct SessionInfo {
     /// True when this session currently has a live session-log recorder.
     #[serde(default)]
     pub recording: bool,
+    /// Resolved display name: explicit alias > OSC dynamic title (unless the
+    /// Profile sets `disable_dynamic_title`) > Profile name > Profile id.
+    /// Display names may repeat; addressing always uses `id`.
+    #[serde(default)]
+    pub display_name: String,
+    /// Explicit per-session alias set via `session.rename` (None = automatic).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
 }
 
 /// Per-session I/O and control counters (never terminal contents or secrets).
@@ -1089,6 +1100,15 @@ pub enum Request {
     SessionOpenDirectory { directory: String },
     SessionList,
     SessionClose { session_id: String },
+    /// Set or clear the explicit per-session display alias. `Some(name)`
+    /// sets a non-empty alias (trimmed, ≤128 chars, no control characters);
+    /// `None` clears it so the name falls back to the OSC dynamic title /
+    /// Profile name / Profile id resolution. Session addressing never changes.
+    SessionRename {
+        session_id: String,
+        #[serde(default)]
+        alias: Option<String>,
+    },
     /// Set or query the focused (active) session. `Some(id)` validates the
     /// session exists and makes it Core's active session; `None` only queries.
     SessionFocus {
@@ -1328,6 +1348,8 @@ pub enum Response {
     Saved { revision: u64 },
     ProfileImport(ProfileImportResult),
     Session(SessionInfo),
+    /// Result of `Request::SessionRename` (updated session metadata).
+    SessionRenamed(SessionInfo),
     Sessions(Vec<SessionInfo>),
     /// Result of `Request::SessionFocus`: the focused id plus its session
     /// info when the session still exists.
@@ -1403,6 +1425,13 @@ pub enum Event {
     ProfileChanged { id: String, revision: u64 },
     ProfileDiagnostics { id: String, diagnostics: Vec<Diagnostic> },
     SessionCreated(SessionInfo),
+    /// The resolved display name changed (explicit rename, OSC title change,
+    /// Profile rename). Addressing still uses `session_id`.
+    SessionRenamed {
+        session_id: String,
+        display_name: String,
+        alias: Option<String>,
+    },
     SessionStateChanged { session_id: String, state: SessionState },
     TerminalDelta(TerminalDelta),
     /// Sent when a client's bounded delta queue overflowed and intermediate

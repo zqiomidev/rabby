@@ -408,6 +408,7 @@ GUI **不持有**：
 | `session.openDirectory` | Shell 集成：在指定本地目录打开终端；默认 Profile 为本地 Shell 时使用它，否则回退本地 PowerShell/CMD（仅本次会话覆盖 `cwd`） |
 | `session.list` | 会话列表与状态 |
 | `session.close` | 关闭会话（关闭聚焦会话时自动回退到剩余会话） |
+| `session.rename` | 设置/清除会话级显式显示别名（`alias` 省略/null 清除；仅展示名，不影响不可变 `session_id` 定位；广播 `session.renamed`） |
 | `session.focus` | 设置/查询 Core 当前聚焦（active）会话 |
 | `session.input` | 写入输入字节（GUI 键盘、CLI、MCP/Agent 共用此单一入口） |
 | `session.resize` | 修改 rows/cols/pixel size |
@@ -450,7 +451,8 @@ GUI **不持有**：
 | --- | --- |
 | `profile.changed` | Profile 新增、修改、删除、revision 变化 |
 | `profile.diagnostics` | 校验结果 |
-| `session.created` | 会话创建 |
+| `session.created` | 会话创建（`SessionInfo` 含 `display_name`/`alias`） |
+| `session.renamed` | 会话解析显示名变化（显式改名、OSC 标题变化或 Profile 改名/`disable_dynamic_title` 变化；`session_id` 定位不变） |
 | `session.stateChanged` | 状态机迁移 |
 | `terminal.delta` | 终端网格增量 |
 | `terminal.deltaShm` | 共享内存数据面通知（载荷由 `dataPlane.attach` 返回的 segment 读取；未启用时走 `terminal.delta`） |
@@ -522,6 +524,13 @@ GUI **不持有**：
 - **输入路径不变**：键盘/`session.input`/`command.run` 仍走 JSON IPC 单一入口与审计；不引入输入共享内存。
 - **可观测性**：`CoreMetrics` 新增 `shm_frames_sent`/`shm_bytes_sent`/`shm_fallbacks`（默认 0）；`scripts/perf/run-input-latency.sh` 输出 JSON vs SHM 的 IPC 字节/共享内存负载/耗时对比。
 
+### 5.7 会话身份、显示名与分组
+
+- **不可变 `session_id`**：所有 RPC/CLI/MCP/SDK 定位都用 `session_id`（用户不编辑）。新会话 ID 为 `s-<启动命名空间>-<进程内递增计数>`（启动命名空间来自 Core 进程启动时间 + PID，跨 Core 重启不复用、同一进程内也不碰撞）；`runtime.restore` 恢复的会话复用持久化的旧 `session_id`（旧进程已不存在，且按 ID 持久化的状态/引用可延续；已存在时跳过恢复）。
+- **显示名 `display_name`**：允许重复；统一解析优先级为 **显式别名 `alias` > OSC 动态标题（Profile `disable_dynamic_title: true` 时忽略）> Profile `name` > Profile `id`**。`SessionInfo` 携带解析后的 `display_name` 与显式 `alias`（`None` 表示自动）；OSC 标题经 Terminal Actor 采集并交给 Supervisor 统一解析；Profile 改名/`disable_dynamic_title` 变化时刷新该 Profile 下未设别名会话的默认名（动态标题仍优先）。显式改名经 `session.rename`，清除别名后回退自动命名。GUI 标签/状态栏/重命名弹窗（双击标签或 F2，复用共享 `Dialog`；空输入清除别名）与 CLI/MCP 输出均消费同一 `display_name`，tooltip 可显示短 ID；CLI/MCP 输出包含 `display_name`/`alias`，定位仍只用 `session_id`。
+- **分组**：第一阶段复用 Profile 分组（`Profile.group` + `global.profiles.groups`），不新增会话级分组覆盖；`Profile.group` 必须引用存在的普通分组（`group_unknown`），禁止虚拟组 `__builtin__`/`__sshconfig__`（`group_virtual`）；分组 id/name/parent 校验见 docs/03 §5；Profile id 采用统一字符规则且不可变。
+- **会话级状态持久化（ISSUE-003）**：每会话日志录制状态由 Core 持久化在 `runtime-state.json` 的 `PersistedSession.recording` 并随恢复重新应用；底部命令栏显隐为 GUI 状态，按不可变 `session_id` 持久化在 `global.yaml` 的 `workspace.bottom_bar_visible_sessions`，恢复标签后按同一 ID 还原。两项均不按显示名/Profile 名作键，同名会话互不串扰。
+
 ## 6. Profile 与 Session 的关系
 
   ```text
@@ -554,7 +563,7 @@ GUI **不持有**：
   - 若 Core 仍在运行且会话仍存在，直接附着现有 Session（不重复打开）；
   - 若 Core 已重启/会话不存在，则按 `open_profiles` 重新 `session.open` 重连恢复；`open_profiles` 为空时回退到 `workspace.default_profile`（未配置则回退到检测到的具体本地 Shell / 首个终端 Profile）。
   - 焦点与未保存草稿仍属于纯运行时状态，不写回 Profile；是否恢复布局几何由 `workspace.restore_layout` 决定。GUI 在 `restore_layout: false` 时保留 `app.*`、`default_profile`、`open_profiles` 等设置但以默认底栏几何启动（不套用上次保存的尺寸/隐藏状态），用户调整后仍写回 `global.yaml`。
-- 会话级 `runtime.restore`（Core 默认状态目录 `<data-root>/state`，`--state-dir`/`RABBY_STATE_DIR` 可覆盖；启动参数 `--restore-sessions` 显式开启恢复）只恢复 Profile 允许的 Session 元数据；GUI 打开后通过 `session.list` 看到恢复出的 Session。**scrollback 内容恢复**（`runtime.restore.include_scrollback`/`max_scrollback_mb`）为 opt-in：
+- 会话级 `runtime.restore`（Core 默认状态目录 `<data-root>/state`，`--state-dir`/`RABBY_STATE_DIR` 可覆盖；启动参数 `--restore-sessions` 显式开启恢复）恢复 Profile 允许的 Session 元数据，并复用持久化的 `session_id`、显式 `alias` 与 `recording` 状态（见 §5.7）；GUI 打开后通过 `session.list` 看到恢复出的 Session，并按同一 `session_id` 恢复底部命令栏显隐（`workspace.bottom_bar_visible_sessions`）。**scrollback 内容恢复**（`runtime.restore.include_scrollback`/`max_scrollback_mb`）为 opt-in：
   - Core 只在优雅退出时把 `runtime.restore.enabled` 且 `include_scrollback: true` 的会话渲染为**纯文本**（不含扩展样式、不重放控制序列），按 `max_scrollback_mb`（0 视为默认 16 MiB，硬上限 16 MiB）截断，写入 `runtime-state.json` 的会话条目 `scrollback` 字段；崩溃退出仅恢复元数据；不写日志、不包含 keychain/secret 解析值（终端显示内容由用户自行评估敏感性）。
   - 恢复时 Core 重新打开 Session 并把持久化文本回注到该 Session 终端历史（终端的可见网格随后由新连接输出覆盖/追加）；`Closed`、未启用 `restore` 或未开启 `include_scrollback` 的 Profile 不回注。
   - 协议新增 `session.history`（能力 `session.history`，返回 `TerminalHistory`：仅视口上方的历史行 + 完整样式表，`max_lines` 默认 0 表示全部，超过 IPC 单帧上限时保留最新行并置 `truncated`），可见网格仍由 `session.snapshot` 提供。GUI 按配置的 `terminal.scrollback_lines`（Profile 显式覆盖优先于全局，默认 10000）设置本地 scrollback 容量；收到 snapshot 后若本地滚动历史为空则以 `max_lines: 0` 拉取 Core 完整历史填充本地 scrollback，并在 reconnect/resize 的 snapshot 替换时保留本地历史（`TerminalGrid::take_history`/`set_history`）；输出期间本地按 delta 增量捕获，用户向上滚动时若期间有新输出则以 `history.seq` 对齐刷新 Core 完整历史（grid seq 一致时整段替换、落后时挂起等待 delta 追平），避免快速输出跨多屏时丢失历史行；GUI 在 Core 声明 `session.history` 能力时拉取，未声明则不请求。

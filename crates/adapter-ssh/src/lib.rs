@@ -140,6 +140,21 @@ pub enum AdapterError {
         code: &'static str,
         message: String,
     },
+    /// The remote SSH server rejected the `sftp` subsystem request (or closed
+    /// the channel before replying). Kept separate from generic connection
+    /// failures so clients return the stable `sftp_unsupported` code and can
+    /// suggest SCP instead of retrying/waiting for a timeout.
+    #[error("SFTP is not supported by {host}:{port}: the SSH server rejected the 'sftp' subsystem request; use `rabby scp` (CLI) or `scp_upload`/`scp_download` (MCP) instead")]
+    SftpUnsupported { host: String, port: u16 },
+    /// The SFTP SSH connection/setup failed before the subsystem was ready
+    /// (TCP/handshake/auth/channel-open/handshake timeout). Stable
+    /// `sftp_connect_failed` is distinct from `sftp_unsupported`.
+    #[error("SFTP connection to {host}:{port} failed: {detail}")]
+    SftpConnect {
+        host: String,
+        port: u16,
+        detail: String,
+    },
     #[error("SCP error ({code}): {message}")]
     Scp {
         code: &'static str,
@@ -152,6 +167,8 @@ impl AdapterError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Sftp { code, .. } | Self::Scp { code, .. } => code,
+            Self::SftpUnsupported { .. } => "sftp_unsupported",
+            Self::SftpConnect { .. } => "sftp_connect_failed",
             Self::NotSsh | Self::Config(_) | Self::PassphraseRequired { .. } => "ssh_config_error",
             Self::KnownHosts(_) => "ssh_known_hosts_error",
             Self::Connect { .. } => "ssh_connect_failed",
@@ -1990,6 +2007,19 @@ mod tests {
     const SERVER_PUB_B64: &str =
         "AAAAC3NzaC1lZDI1NTE5AAAAIMuH0ikad6IxOO8ZJzG6Ky1EJUwfmlc/fH3BMl9OkyBc";
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum SubsystemMode {
+        Accept,
+        Reject,
+        Close,
+    }
+
+    impl Default for SubsystemMode {
+        fn default() -> Self {
+            Self::Accept
+        }
+    }
+
     #[derive(Default)]
     struct ServerState {
         pty: std::sync::Mutex<Option<(String, u32, u32)>>,
@@ -1999,6 +2029,8 @@ mod tests {
         tcpip_forward_calls: std::sync::Mutex<Vec<(String, u32)>>,
         cancel_tcpip_forward_calls: std::sync::Mutex<Vec<(String, u32)>>,
         remote_forward_listeners: std::sync::Mutex<HashMap<u32, JoinHandle<()>>>,
+        subsystem_mode: std::sync::Mutex<SubsystemMode>,
+        subsystem_requests: std::sync::Mutex<Vec<String>>,
     }
 
     const KI_PASSWORD: &str = "ki-secret-2026";
@@ -2232,6 +2264,31 @@ mod tests {
             Ok(())
         }
 
+        async fn subsystem_request(
+            &mut self,
+            channel: russh::ChannelId,
+            name: &str,
+            session: &mut russh::server::Session,
+        ) -> Result<(), Self::Error> {
+            self.state
+                .subsystem_requests
+                .lock()
+                .unwrap()
+                .push(name.to_string());
+            match *self.state.subsystem_mode.lock().unwrap() {
+                SubsystemMode::Accept => {
+                    session.channel_success(channel)?;
+                }
+                SubsystemMode::Reject => {
+                    session.channel_failure(channel)?;
+                }
+                SubsystemMode::Close => {
+                    let _ = session.close(channel);
+                }
+            }
+            Ok(())
+        }
+
         async fn window_change_request(
             &mut self,
             _channel: russh::ChannelId,
@@ -2248,6 +2305,14 @@ mod tests {
                 .push((col_width, row_height, pix_width, pix_height));
             Ok(())
         }
+    }
+
+    async fn start_test_server_with_subsystem(
+        mode: SubsystemMode,
+    ) -> (u16, Arc<ServerState>, tokio::task::JoinHandle<()>) {
+        let (port, state, task) = start_test_server().await;
+        *state.subsystem_mode.lock().unwrap() = mode;
+        (port, state, task)
     }
 
     async fn start_test_server() -> (u16, Arc<ServerState>, tokio::task::JoinHandle<()>) {
@@ -2641,6 +2706,23 @@ mod tests {
         );
         assert_eq!(AdapterError::SessionSetup("x".into()).code(), "ssh_session_failed");
         assert_eq!(AdapterError::Io(io::Error::other("x")).code(), "ssh_io_error");
+        assert_eq!(
+            AdapterError::SftpUnsupported {
+                host: "h".into(),
+                port: 22
+            }
+            .code(),
+            "sftp_unsupported"
+        );
+        assert_eq!(
+            AdapterError::SftpConnect {
+                host: "h".into(),
+                port: 22,
+                detail: "d".into()
+            }
+            .code(),
+            "sftp_connect_failed"
+        );
     }
 
     // ---------------------------------------------------------------------
@@ -3769,5 +3851,73 @@ mod tests {
         adapter.close().await.unwrap();
         proxy_task.abort();
         server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn sftp_subsystem_rejection_and_early_close_map_to_sftp_unsupported() {
+        for mode in [SubsystemMode::Reject, SubsystemMode::Close] {
+            let (port, state, server_task) = start_test_server_with_subsystem(mode).await;
+            let dir = tempfile::tempdir().unwrap();
+            let key_path = dir.path().join("id_ed25519");
+            std::fs::write(&key_path, CLIENT_KEY_PEM).unwrap();
+            let known = dir.path().join("known_hosts");
+            std::fs::write(
+                &known,
+                format!("[127.0.0.1]:{port} ssh-ed25519 {SERVER_PUB_B64}\n"),
+            )
+            .unwrap();
+            let profile = it_profile(port, "dev", &key_path, &known, "strict", None);
+            let spec = SshSpawnSpec::from_profile(&profile, 80, 24).unwrap();
+            let started = tokio::time::Instant::now();
+            let err = match crate::sftp::SftpSession::connect(&spec, &SecretResolver::default()).await
+            {
+                Ok(_) => panic!("expected subsystem rejection ({mode:?})"),
+                Err(e) => e,
+            };
+            assert_eq!(err.code(), "sftp_unsupported", "mode {mode:?}: {err}");
+            let message = err.to_string();
+            assert!(message.contains("sftp"), "{message}");
+            assert!(message.contains("rabby scp"), "{message}");
+            assert!(
+                started.elapsed() < Duration::from_secs(3),
+                "subsystem rejection must fail immediately, not wait for the connect timeout ({mode:?})"
+            );
+            wait_for(
+                || {
+                    state
+                        .subsystem_requests
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|name| name == "sftp")
+                },
+                "subsystem request",
+            )
+            .await;
+            server_task.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn sftp_connect_failure_is_distinct_from_unsupported() {
+        // Connection setup errors use sftp_connect_failed, never the
+        // subsystem-rejection code `sftp_unsupported`.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("id_ed25519");
+        std::fs::write(&key_path, CLIENT_KEY_PEM).unwrap();
+        let known = dir.path().join("known_hosts");
+        std::fs::write(&known, "").unwrap();
+        let profile = it_profile(port, "dev", &key_path, &known, "accept-new", None);
+        let mut spec = SshSpawnSpec::from_profile(&profile, 80, 24).unwrap();
+        spec.connect_timeout = Duration::from_millis(800);
+        let err = match crate::sftp::SftpSession::connect(&spec, &SecretResolver::default()).await {
+            Ok(_) => panic!("expected SFTP connect failure"),
+            Err(e) => e,
+        };
+        assert_eq!(err.code(), "sftp_connect_failed", "{err}");
+        assert!(!err.to_string().contains("rabby scp"), "{err}");
     }
 }

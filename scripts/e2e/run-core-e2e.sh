@@ -267,7 +267,7 @@ echo "[1] daemon status"
 run_cli daemon status
 expect_rc 0 "daemon status exits 0"
 expect_out '"result": "coreStatus"' "daemon status returns structured result"
-expect_out '"protocol_version": 1' "daemon status includes handshake protocol_version"
+expect_out '"protocol_version": 2' "daemon status includes handshake protocol_version"
 expect_out '"capabilities"' "daemon status includes handshake capabilities"
 expect_out '"session.subscribe"' "capabilities advertise session.subscribe"
 expect_out '"version"' "daemon status includes real version"
@@ -886,7 +886,7 @@ CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATI
 CLI_RC=$?
 expect_rc 0 "daemon status auto-starts Core when not running"
 expect_out '"result": "coreStatus"' "auto-started Core answers status"
-expect_out '"protocol_version": 1' "auto-started Core handshake works"
+expect_out '"protocol_version": 2' "auto-started Core handshake works"
 
 CLI_OUT="$(HOME="$HOME_NATIVE" USERPROFILE="$HOME_NATIVE" RABBY_CORE="$CORE_NATIVE" RABBY_TEST_ISOLATED=1 "$CLI" --socket "$AUTO_SOCKET" --json daemon status 2>"$TMP/cli.err")"
 CLI_RC=$?

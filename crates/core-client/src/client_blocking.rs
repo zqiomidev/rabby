@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use rabby_ipc::BlockingConnection;
 use rabby_protocol::{
     ClientSource, CoreMetrics, McpServerStatus, PluginActionResult, PluginStatus, Request,
-    Response, SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
+    Response, SessionInfo, SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
 };
 use serde_json::json;
 
@@ -21,7 +21,7 @@ use crate::params::{
     CommandRunParams, PluginActionParams, PluginStatusParams, ProfileCreateParams, ProfileIdParams,
     ProfileImportParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
     SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReadParams,
-    SessionReconnectParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
+    SessionReconnectParams, SessionRenameParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
     SessionWaitParams, ScpDownloadParams, ScpUploadParams, SftpCancelParams, SftpDeleteParams,
     SftpDownloadParams, SftpPathParams, SftpRenameParams, SftpSessionParams, SftpUploadParams,
 };
@@ -437,6 +437,21 @@ impl BlockingClient {
         }
     }
 
+    /// Set (`Some`) or clear (`None`) the explicit per-session display alias.
+    pub fn session_rename(
+        &mut self,
+        params: SessionRenameParams,
+    ) -> Result<SessionInfo, ClientError> {
+        params.validate()?;
+        match self.call(Request::SessionRename {
+            session_id: params.session_id,
+            alias: params.alias,
+        })? {
+            Response::SessionRenamed(info) => Ok(info),
+            other => Err(unexpected_response("sessionRenamed", &other)),
+        }
+    }
+
     /// Query or toggle live session-log recording.
     pub fn session_logging(
         &mut self,
@@ -803,6 +818,8 @@ mod tests {
             connection_type: ConnectionType::Local,
             profile_revision: 1,
             recording: false,
+            display_name: "PowerShell".into(),
+            alias: None,
         }
     }
 

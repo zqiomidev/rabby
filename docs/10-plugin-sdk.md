@@ -226,7 +226,8 @@ async fn main() -> Result<(), rabby_sdk::SdkError> {
 | 协议事件 | SDK `Event` 变体 / 入口 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | `profileChanged` / `profileDiagnostics` | `Event::{ProfileChanged, ProfileDiagnostics}` | 已支持 | `events().subscribe*` 或 `profiles().watch()` |
-| `sessionCreated` / `sessionStateChanged` | `Event::{SessionCreated, SessionStateChanged}` | 已支持 | `session_id()`/`profile_id()` 可查询 |
+| `sessionCreated` / `sessionStateChanged` | `Event::{SessionCreated, SessionStateChanged}` | 已支持 | `session_id()`/`profile_id()` 可查询；`SessionInfo` 含 `display_name`/`alias`/`recording` |
+| `sessionRenamed` | `Event::SessionRenamed { session_id, display_name, alias }` | 已支持 | 显示名变化（别名/OSC 标题/Profile 改名）；`session_id()` 可查询，定位仍用 `session_id` |
 | `terminalDelta` | `Event::TerminalDelta(TerminalDelta)` | 已支持 | 高频；默认被 `EventFilter` 过滤；`Debug` 脱敏 |
 | `terminalResync` | `Event::TerminalResync { session_id, latest_seq }` | 已支持 | 溢出/重同步通知；`DataPlaneSession::next_delta` 转为结构化 `data_plane_error` |
 | `terminalTitleChanged` / `terminalBell` | `Event::{TerminalTitleChanged, TerminalBell}` | 已支持 | 标题 `Debug` 只显示长度 |

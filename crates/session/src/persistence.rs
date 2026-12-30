@@ -21,7 +21,7 @@ use rabby_protocol::{ConnectionType, SessionInfo, SessionState};
 use serde::{Deserialize, Serialize};
 
 /// Current persisted-state schema version.
-pub const RUNTIME_STATE_SCHEMA_VERSION: u32 = 1;
+pub const RUNTIME_STATE_SCHEMA_VERSION: u32 = 2;
 
 /// Default state file name inside the configured state directory.
 pub const RUNTIME_STATE_FILE_NAME: &str = "runtime-state.json";
@@ -61,6 +61,13 @@ pub struct PersistedSession {
     pub connection_type: ConnectionType,
     pub profile_revision: u64,
     pub state: SessionState,
+    /// Per-session live log recording state; restored to the same value when
+    /// the session is reopened on `--restore-sessions`.
+    #[serde(default)]
+    pub recording: bool,
+    /// Explicit per-session display alias set via `session.rename`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
     /// Optional scrollback text captured on graceful shutdown
     /// (`runtime.restore.include_scrollback`). Absent when not opted in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -75,6 +82,8 @@ impl PersistedSession {
             connection_type: info.connection_type,
             profile_revision: info.profile_revision,
             state: info.state.clone(),
+            recording: info.recording,
+            alias: info.alias.clone(),
             scrollback: None,
         }
     }
@@ -231,6 +240,8 @@ mod tests {
             connection_type: conn,
             profile_revision: 3,
             recording: false,
+            display_name: profile.into(),
+            alias: None,
         }
     }
 
@@ -324,7 +335,7 @@ mod tests {
         // The optional scrollback field may be omitted.
         fs::write(
             store.path(),
-            br#"{"schema_version":1,"sessions":[{"id":"s-9","profile_id":"p","connection_type":"local","profile_revision":1,"state":"Connected"}]}"#,
+            br#"{"schema_version":2,"sessions":[{"id":"s-9","profile_id":"p","connection_type":"local","profile_revision":1,"state":"Connected"}]}"#,
         )
         .unwrap();
         let loaded = store.load().unwrap().unwrap();
@@ -337,9 +348,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = RuntimeStateStore::new(dir.path());
         for raw in [
-            br#"{"schema_version":1,"saved_at_unix_seconds":7,"extra_field":true,"sessions":[]}"#.as_slice(),
-            br#"{"schema_version":1,"sessions":[{"id":"s-9","profile_id":"p","connection_type":"ssh","profile_revision":2,"state":"Connected","future":1}]}"#.as_slice(),
-            br#"{"schema_version":1,"workspace":{"active_session_ids":["s-9"],"layout_hint":"extra"}}"#.as_slice(),
+            br#"{"schema_version":2,"saved_at_unix_seconds":7,"extra_field":true,"sessions":[]}"#.as_slice(),
+            br#"{"schema_version":2,"sessions":[{"id":"s-9","profile_id":"p","connection_type":"ssh","profile_revision":2,"state":"Connected","future":1}]}"#.as_slice(),
+            br#"{"schema_version":2,"workspace":{"active_session_ids":["s-9"],"layout_hint":"extra"}}"#.as_slice(),
             br#"{"sessions":[]}"#.as_slice(),
         ] {
             fs::write(store.path(), raw).unwrap();

@@ -40,6 +40,7 @@ pub(in crate::gpu_app) enum FocusLayer {
     OverflowMenu,
     ConfigPanelDialog,
     QuickCommandDialog,
+    TabRenameDialog,
     BaudDialog,
     PasswordDialog,
     ConnectionsGroupModal,
@@ -69,6 +70,7 @@ pub(in crate::gpu_app) enum FocusOrigin {
     PasswordInput,
     QuickNameInput,
     QuickCommandInput,
+    TabRenameInput,
     SettingsInput(SettingsField),
     SettingsConfigInput,
     PanelInput(String),
@@ -271,6 +273,9 @@ impl GuiApp {
         if self.quick_dialog.is_some() {
             layers.push(FocusLayer::QuickCommandDialog);
         }
+        if self.tab_rename.is_some() {
+            layers.push(FocusLayer::TabRenameDialog);
+        }
         if self.baud_dialog.is_some() {
             layers.push(FocusLayer::BaudDialog);
         }
@@ -392,6 +397,9 @@ impl GuiApp {
                 FocusLayer::QuickCommandDialog => {
                     self.focus_quick_name(window, cx);
                 }
+                FocusLayer::TabRenameDialog => {
+                    self.focus_tab_rename_input(window, cx);
+                }
                 FocusLayer::ConfigPanelDialog => {
                     self.ensure_config_dialog_focus(window, cx);
                 }
@@ -435,6 +443,13 @@ impl GuiApp {
                     ) && !self.live_other(&current)
                     {
                         self.focus_quick_name(window, cx);
+                    }
+                }
+                Some(FocusLayer::TabRenameDialog) => {
+                    if !matches!(current, Some(FocusOrigin::TabRenameInput))
+                        && !self.live_other(&current)
+                    {
+                        self.focus_tab_rename_input(window, cx);
                     }
                 }
                 Some(FocusLayer::ConfigPanelDialog) => {
@@ -649,6 +664,23 @@ impl GuiApp {
                 cx.stop_propagation();
                 cx.notify();
             }
+            return;
+        }
+        // F2 renames the active terminal tab (Tabby-style; double-clicking a
+        // tab opens the same shared dialog).
+        if key == "f2" && !mods.ctrl && !mods.alt && !mods.shift && !mods.platform {
+            if self.active_focus_layers().is_empty() {
+                if let Some(session_id) = self.active_session_id() {
+                    if self
+                        .sessions
+                        .get(&session_id)
+                        .is_some_and(|session| !session.pending_open)
+                    {
+                        self.open_tab_rename_dialog(session_id, window, cx);
+                        cx.stop_propagation();
+                    }
+                }
+            }
         }
     }
 
@@ -820,6 +852,10 @@ impl GuiApp {
             }
             FocusLayer::QuickCommandDialog => {
                 self.close_quick_dialog(window, cx);
+                true
+            }
+            FocusLayer::TabRenameDialog => {
+                self.close_tab_rename_dialog(window, cx);
                 true
             }
             FocusLayer::ConfigPanelDialog => self.close_config_panel_dialog_escape(cx),

@@ -2805,6 +2805,17 @@ mod tests {
         assert!(json_text.contains("\"code\":\"wait_timeout\""));
         assert!(json_text.contains("\"message\":\"text not found\""));
         assert!(!Output::default().json, "default output mode must be text");
+
+        // Unsupported SFTP keeps the stable code and includes the SCP hint in
+        // both human and structured output.
+        let message = "SFTP is not supported by host:22: the SSH server rejected the 'sftp' subsystem request; use `rabby scp` (CLI) or `scp_upload`/`scp_download` (MCP) instead";
+        let unsupported = ClientError::new("sftp_unsupported", message);
+        let human = format_error_human(&unsupported);
+        assert!(human.contains("code: sftp_unsupported"), "{human}");
+        assert!(human.contains("rabby scp"), "{human}");
+        let value = unsupported.to_value();
+        assert_eq!(value["code"], "sftp_unsupported");
+        assert!(value["message"].as_str().unwrap().contains("rabby scp"));
     }
 
     #[test]
@@ -2812,7 +2823,7 @@ mod tests {
         use serde_json::json;
         let status = json!({
             "result": "coreStatus",
-            "protocol_version": 1,
+            "protocol_version": 2,
             "capabilities": ["profile.list"],
             "version": "0.1.0",
             "uptime_seconds": 5,

@@ -326,7 +326,11 @@ impl GuiApp {
                 .and_then(|s| self.profile_meta.get(&s.info.profile_id));
             let tab_icon_color = parse_icon_color(tab_meta);
             let tab_custom_svg = tab_meta.and_then(|m| m.custom_icon_svg.clone());
-            let tab_tip = format!("{name} · {}", type_label(&badge_label));
+            let tab_tip = format!(
+                "{name} · {} · #{}",
+                type_label(&badge_label),
+                super::util::short_session_id(&session_id)
+            );
             let tab = div()
                 .id(SharedString::from(format!("tab-{session_id}")))
                 .role(Role::Tab)
@@ -352,8 +356,11 @@ impl GuiApp {
                     FontWeight::NORMAL
                 })
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     this.on_tab_click(click_id.clone(), window, cx);
+                    if event.click_count() >= 2 {
+                        this.open_tab_rename_dialog(click_id.clone(), window, cx);
+                    }
                 }))
                 .on_mouse_down(
                     MouseButton::Middle,

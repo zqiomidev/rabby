@@ -306,6 +306,10 @@ pub struct SessionInfo {
     pub connection_type: ConnectionType,
     pub profile_revision: u64,
     pub recording: bool,
+    /// Resolved display name (may repeat across sessions; addressing uses `id`).
+    pub display_name: String,
+    /// Explicit per-session alias (`None` = automatic display name).
+    pub alias: Option<String>,
 }
 
 /// `session.open` result (mirrors the shared operation DTO field names).
@@ -318,6 +322,8 @@ pub struct SessionOpenResult {
     pub state: SessionState,
     pub connection_type: ConnectionType,
     pub profile_revision: u64,
+    pub display_name: String,
+    pub alias: Option<String>,
 }
 
 /// `session.list` result.
@@ -1046,6 +1052,8 @@ impl From<rabby_protocol::SessionInfo> for SessionInfo {
             connection_type: value.connection_type.into(),
             profile_revision: value.profile_revision,
             recording: value.recording,
+            display_name: value.display_name,
+            alias: value.alias,
         }
     }
 }
@@ -1058,6 +1066,8 @@ impl From<rabby_core_client::SessionOpenResult> for SessionOpenResult {
             state: value.state.into(),
             connection_type: value.connection_type.into(),
             profile_revision: value.profile_revision,
+            display_name: value.display_name,
+            alias: value.alias,
         }
     }
 }

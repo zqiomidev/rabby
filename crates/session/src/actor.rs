@@ -17,8 +17,8 @@ use std::{
 use rabby_protocol::{
     SessionStats, TerminalDelta, TerminalSnapshot, TerminalSnapshotSlice,
 };
-use rabby_terminal_model::Terminal;
-use tokio::sync::{broadcast, mpsc, oneshot};
+use rabby_terminal_model::{Terminal, TerminalNotice};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use rabby_logging::{SessionLogTarget, SESSION_CLOSE_TIMEOUT};
 
@@ -120,9 +120,17 @@ pub struct ActorHandle {
     pub session_id: String,
     cmd_tx: mpsc::Sender<ActorCommand>,
     delta_tx: broadcast::Sender<TerminalDelta>,
+    /// Latest OSC title (`None` = reset/no title). A watch channel keeps the
+    /// current value readable even if the subscriber attaches after output.
+    title_tx: watch::Sender<Option<String>>,
 }
 
 impl ActorHandle {
+    /// Observe the session's latest OSC title (initial value included).
+    pub fn subscribe_title(&self) -> watch::Receiver<Option<String>> {
+        self.title_tx.subscribe()
+    }
+
     pub async fn input(&self, data: Vec<u8>) -> Result<(), SessionError> {
         let (ack_tx, ack_rx) = oneshot::channel();
         self.cmd_tx
@@ -355,9 +363,29 @@ struct ActorState {
     middleware: SessionMiddleware,
     /// Core-native continuous trigger engine (empty when no triggers apply).
     automation: AutomationEngine,
+    /// Latest OSC title published to Core for display-name resolution.
+    title_tx: watch::Sender<Option<String>>,
 }
 
 impl ActorState {
+    /// Drain parser notices after feeding output; publish OSC title updates.
+    fn emit_terminal_notices(&mut self) {
+        for notice in self.terminal.drain_notices() {
+            match notice {
+                TerminalNotice::Title(title) => self.publish_title(Some(title)),
+                TerminalNotice::ResetTitle => self.publish_title(None),
+                _ => {}
+            }
+        }
+    }
+
+    fn publish_title(&mut self, title: Option<String>) {
+        if *self.title_tx.borrow() == title {
+            return;
+        }
+        let _ = self.title_tx.send(title);
+    }
+
     fn push_delta(&mut self, delta: TerminalDelta) {
         self.snapshot_cache = None;
         if self.ring.len() >= self.ring_capacity {
@@ -491,6 +519,7 @@ impl ActorState {
             return;
         }
         self.terminal.feed(bytes);
+        self.emit_terminal_notices();
         if bytes.windows(4).any(|w| w == b"\x1b[6n") {
             let (row, column) = self.terminal.cursor();
             let reply = format!("\x1b[{};{}R", row + 1, column + 1);
@@ -510,6 +539,7 @@ impl ActorState {
         self.dirty = true;
         self.snapshot_cache = None;
         self.terminal.feed(bytes);
+        self.emit_terminal_notices();
     }
 }
 
@@ -726,6 +756,7 @@ impl TerminalActor {
     ) -> ActorHandle {
         let (cmd_tx, cmd_rx) = mpsc::channel(cmd_buffer);
         let (delta_tx, _) = broadcast::channel(broadcast_capacity);
+        let (title_tx, _) = watch::channel(None);
         let mut terminal = Terminal::with_history(session_id.clone(), cols, rows, history_lines);
         terminal.set_revision(revision);
         let actor = Self {
@@ -741,6 +772,7 @@ impl TerminalActor {
                 last_emit: None,
                 middleware,
                 automation: AutomationEngine::default(),
+                title_tx: title_tx.clone(),
             },
             io: Some(io),
             link: LinkStatus::Active,
@@ -763,6 +795,7 @@ impl TerminalActor {
             session_id,
             cmd_tx,
             delta_tx,
+            title_tx,
         }
     }
 
@@ -1191,6 +1224,7 @@ impl TerminalActor {
                 if !text.is_empty() {
                     let normalized = normalize_scrollback_bytes(&text);
                     self.state.terminal.feed(&normalized);
+                    self.state.emit_terminal_notices();
                     self.state.snapshot_cache = None;
                     self.state.dirty = true;
                     self.state.flush_delta();

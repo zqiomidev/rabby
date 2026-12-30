@@ -38,6 +38,12 @@ pub enum Event {
         diagnostics: Vec<Diagnostic>,
     },
     SessionCreated(SessionInfo),
+    /// Resolved display name changed (rename, OSC title, Profile rename).
+    SessionRenamed {
+        session_id: SessionId,
+        display_name: String,
+        alias: Option<String>,
+    },
     SessionStateChanged {
         session_id: SessionId,
         state: SessionState,
@@ -92,6 +98,16 @@ impl std::fmt::Debug for Event {
                 .field("diagnostics", &diagnostics.len())
                 .finish(),
             Self::SessionCreated(info) => f.debug_tuple("SessionCreated").field(info).finish(),
+            Self::SessionRenamed {
+                session_id,
+                display_name,
+                alias,
+            } => f
+                .debug_struct("SessionRenamed")
+                .field("session_id", session_id)
+                .field("display_name_len", &display_name.len())
+                .field("alias_present", &alias.is_some())
+                .finish(),
             Self::SessionStateChanged { session_id, state } => f
                 .debug_struct("SessionStateChanged")
                 .field("session_id", session_id)
@@ -155,6 +171,7 @@ impl Event {
             Self::ProfileChanged { .. } => "profileChanged",
             Self::ProfileDiagnostics { .. } => "profileDiagnostics",
             Self::SessionCreated(_) => "sessionCreated",
+            Self::SessionRenamed { .. } => "sessionRenamed",
             Self::SessionStateChanged { .. } => "sessionStateChanged",
             Self::TerminalDelta(_) => "terminalDelta",
             Self::TerminalResync { .. } => "terminalResync",
@@ -174,6 +191,7 @@ impl Event {
         match self {
             Self::SessionCreated(info) => Some(&info.id),
             Self::SessionStateChanged { session_id, .. }
+            | Self::SessionRenamed { session_id, .. }
             | Self::TerminalResync { session_id, .. }
             | Self::TerminalTitleChanged { session_id, .. }
             | Self::TerminalBell { session_id }
@@ -218,6 +236,15 @@ impl From<rabby_protocol::Event> for Event {
                 diagnostics: diagnostics.into_iter().map(Into::into).collect(),
             },
             P::SessionCreated(info) => Self::SessionCreated(info.into()),
+            P::SessionRenamed {
+                session_id,
+                display_name,
+                alias,
+            } => Self::SessionRenamed {
+                session_id: session_id.into(),
+                display_name,
+                alias,
+            },
             P::SessionStateChanged { session_id, state } => Self::SessionStateChanged {
                 session_id: session_id.into(),
                 state: state.into(),

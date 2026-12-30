@@ -99,6 +99,8 @@ fn new_perf_p0_messages_roundtrip() {
             connection_type: ConnectionType::Local,
             profile_revision: 1,
             recording: false,
+            display_name: "Dev".into(),
+            alias: Some("s1".into()),
         }),
     };
     let json = serde_json::to_string(&focus).unwrap();
@@ -334,6 +336,8 @@ fn reconnect_stats_and_logging_roundtrip() {
         connection_type: ConnectionType::Local,
         profile_revision: 2,
         recording: true,
+        display_name: "Dev".into(),
+        alias: None,
     };
     for req in [
         Request::SessionReconnect { session_id: "s1".into() },

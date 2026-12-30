@@ -143,7 +143,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `schema_version` | integer | 是 | 当前为 `1` |
-| `id` | string | 是 | 稳定 ID，建议 kebab-case |
+| `id` | string | 是 | 稳定不可变 ID：1–128 位 ASCII 字母/数字/`-`/`_`，以字母或数字开头（不允许 `.`）；保存/创建时文档 `id` 必须与目标 Profile 一致（`profile.semantic.id_invalid`；Core store 拒绝改 id） |
 | `kind` | enum | 是 | `global` / `terminal` / `theme` / `quick-commands` |
 | `name` | string | 否 | 显示名称，默认使用 `id` |
 | `description` | string | 否 | 说明 |
@@ -153,7 +153,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 | `icon` | string | 否 | 语义图标名（见下表）或 `custom:<name>`；不使用 emoji |
 | `icon_color` | string | 否 | 可选徽标颜色 `#RRGGBB` / `#RRGGBBAA`，覆盖主题 `icons` 调色板与内置默认色 |
 | `color` | string | 否 | 可选 Profile/标签颜色 `#RRGGBB` / `#RRGGBBAA`（与 `icon_color` 独立） |
-| `group` | string | 否 | 所属用户分组 id（对应 `global.yaml` 的 `profiles.groups.<id>`；仅 `kind: terminal` 生效，未分组可省略） |
+| `group` | string | 否 | 所属用户分组 id（对应 `global.yaml` 的 `profiles.groups.<id>`；仅 `kind: terminal` 生效，未分组可省略）；必须引用已定义的普通分组，不能为空/未知/虚拟组（`profile.semantic.group_unknown` / `group_virtual`） |
 | `disable_dynamic_title` | bool | 否 | 默认 false；为 true 时忽略终端 OSC 标题更新，标签名保持 Profile 名称 |
 | `behavior_on_session_end` | enum | 否 | 会话结束行为：`auto`（默认）/ `keep` / `reconnect` / `close` |
 | `clear_service_messages_on_connect` | bool | 否 | 默认 false；为 true 时首次连接成功后清空本地终端显示（SSH/Serial/Telnet 可配置） |
@@ -217,6 +217,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     restore_sessions: true     # 启动时恢复上次打开的会话（默认 true；false 仅打开默认终端）
     bottom_bar_height: 152     # 默认 108，范围 96–320（GUI 可拖拽并持久化）
     bottom_bar_hidden: false
+    bottom_bar_visible_sessions: ["s-1a2b3c4d5-2"] # 底部命令栏可见的会话 ID 列表（按不可变 session_id 持久化，ISSUE-003）
     default_profile: windows-pwsh         # 默认终端：启动时自动打开，顶部 + / Ctrl+Shift+T 使用
     open_profiles: [windows-pwsh]         # 当前打开的会话 Profile 列表（标签顺序），重启后重连恢复
 
@@ -366,6 +367,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 - `bottom_bar_height`（默认 108，范围 96–320）：底部命令 dock 高度持久化；双击分隔线可恢复默认尺寸。
 - `bottom_bar_hidden`：默认 false；底栏显隐状态跟随当前会话，并在切换标签时按会话恢复（设置保存仍可写该字段）。GUI 无侧栏；旧 `sidebar_width` / `sidebar_collapsed` 已从 `workspace` schema 移除，当前配置出现时按未知字段拒绝。
+- `bottom_bar_visible_sessions`：底部命令栏处于显示状态的会话 ID 列表（按不可变 `session_id` 持久化，不按显示名；ISSUE-003）。GUI 切换命令栏显隐/关闭会话时更新并经 `global.yaml` 行级 patch 写回；重启恢复时按 `session_id` 恢复（Core `--restore-sessions` 复用持久化会话 ID，因此恢复标签的显隐状态保持一致）。同名会话各自独立；`restore_layout: false` 只重置几何尺寸，不清除本列表。
 - `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退到检测到的具体本地 Shell，Windows 优先 `auto-shell-powershell`/`auto-shell-cmd`，Unix 优先 `auto-shell-zsh`/`auto-shell-fish`/`local-bash`，再回退首个终端 Profile；不再有 `local-default` 兼容兜底或旧 `open_profiles`/`default_profile` 映射）。「设为默认终端」入口在设置 → 配置和连接页顶部「新标签页的默认配置」下拉中维护。
 - `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置底栏几何尺寸，不丢弃 `default_profile`/`open_profiles`。
 - 配置选择器不提供打开配置文件夹入口（也不保留底部操作栏）；用户 Profile 目录入口在设置 → 常规 → 关于与帮助 Tab 与配置文件页的统一打开文件夹路径控件；不再提供选择器右键菜单或齿轮右键外部编辑入口。
@@ -376,7 +378,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 - `show_recent`（默认 3，0 禁用）、`show_builtin`（默认 true）、`default_quick_connect`（`ssh`/`telnet`/`serial`，默认 `ssh`）、`terminal_identification`（`wt`/`cygwin`）由顶部栏选择器与快速连接消费；设置页「高级设置」直接写回本段。
 - `blacklist`：隐藏的 Profile id；列表页仍显示（眼睛图标切换）以便恢复，顶部栏选择器与最近分组过滤掉它们。
-- `groups.<id>`：`name`（必填）、`parent`（可省略）、`icon`、`color`、`defaults`（可选，按连接类型分桶）；禁止父级成环（`profile.semantic.group_cycle` 由 Core 校验，GUI 下拉预过滤）。
+- `groups.<id>`：`name`（必填非空、≤128 字符且不含控制字符，否则 `profile.semantic.group_name_invalid`）、`parent`（可省略；非空时必须引用已存在的普通分组，否则 `profile.semantic.group_parent_unknown`）、`icon`、`color`、`defaults`（可选，按连接类型分桶）；分组 id 同样遵循 1–128 位 ASCII 字母/数字/`-`/`_` 且以字母或数字开头的规则（`profile.semantic.group_id_invalid`），禁止使用保留虚拟组 `__builtin__`/`__sshconfig__`（`profile.semantic.group_virtual`）；禁止父级成环（`profile.semantic.group_cycle` 由 Core 校验，GUI 下拉预过滤）。
 - `defaults.<type>`：按 `connection.type`（`local` / `ssh` / `serial` / `telnet` / `wsl`）定义默认字段；Core 在 `resolve` 时按「全局默认值 -> 最外层祖先分组 -> ... -> 当前分组 -> Profile 具体字段」深度合并（map 递归合并，标量与列表由后者覆盖），仅用于 `kind: terminal`，且不会改变 Profile 文件中实际保存的内容。
 - 配置文件中的 `group` 指向分组 id；删除分组时 GUI 可选择一并删除或把成员移入未分组，并从 `blacklist` 清理被删 Profile。
 
@@ -664,7 +666,7 @@ Telnet 适配器自动执行受控协议子集（IAC/WILL/WONT/DO/DONT、NAWS �
 
 ### 6.7 自动检测的内置 Profile（只读）
 
-Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静态内置（`windows-pwsh`、`git-bash`、`local-bash`、`global`、主题）并存；`local-default` 已删除，不再是内置 Profile 或默认终端 ID。`git-bash` 与 `local-bash` 在 Windows 解析到同一 Git Bash、在 Unix 解析到同一 `bash`，GUI 按平台只展示对应的一项（Windows 展示 `git-bash`、非 Windows 展示 `local-bash`），二者作为当前平台 Shell 检测项保留。
+Core 在 Profile Registry 中动态检测本机可直接连接的目标，与静态内置（`windows-pwsh`、`git-bash`、`local-bash`、`global`、主题）并存；`local-default` 已删除，不再是内置 Profile 或默认终端 ID。`git-bash` 与 `local-bash` 在 Windows 解析到同一 Git Bash、在 Unix 解析到同一 `bash`，GUI 按平台只展示对应的一项（Windows 展示 `git-bash`、非 Windows 展示 `local-bash`），二者作为当前平台 Shell 检测项保留。Windows 上 PowerShell 7 由自动检测 `auto-shell-pwsh`（仅 `pwsh.exe` 实际存在时出现）展示，静态内置 `windows-pwsh` 仍可按 id 解析（默认值/既有配置）但不在 GUI 列表显示，避免与自动检测项重复；启动命令各自独立：`auto-shell-powershell` → `powershell.exe -NoLogo`（Windows PowerShell）、`auto-shell-pwsh` → `pwsh.exe -NoLogo`（PowerShell 7）、`auto-shell-cmd` → `cmd.exe`。
 
 GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供四个合成的只读模板入口（SSH 连接 / Telnet 会话 / 串口连接 / 原始套接字连接；均不是 Core Profile、不写盘、不参与 host 校验）：点击打开「新建配置」弹窗并预选对应模板（Host/设备为空，SSH Port 默认 22、用户名 root，Telnet Port 默认 23、input_mode readline，原始套接字 Port 默认 1234、input_mode local-echo，Telnet 默认 output_newlines crlf），保存/连接由用户补全端点后执行；`+ 新建` 中的模板列表与 `ssh`/`telnet host[:port]` 快速连接保持可用。
 
@@ -676,7 +678,7 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 
 | 来源 | Profile id | 名称 / 关键字段 | 说明 |
 | --- | --- | --- | --- |
-| 本机 Shell | `auto-shell-powershell`、`auto-shell-cmd`（Windows）；`auto-shell-zsh`、`auto-shell-fish`（Unix） | `PowerShell` / `Command Prompt` / `Zsh` / `Fish`；`connection.type: local` + 对应 `shell.preset` | 仅当对应可执行文件存在时生成；不重复生成 Bash（静态内置 `local-bash`/`git-bash` 已覆盖，GUI 按平台只显示其一）；静态内置项保持不变 |
+| 本机 Shell | `auto-shell-powershell`、`auto-shell-pwsh`、`auto-shell-cmd`（Windows）；`auto-shell-zsh`、`auto-shell-fish`（Unix） | `Windows PowerShell` / `PowerShell 7` / `Command Prompt` / `Zsh` / `Fish`；`connection.type: local` + 对应 `shell.preset`（`powershell`/`pwsh`/`cmd`/`zsh`/`fish`） | 仅当对应可执行文件存在时生成（`pwsh.exe` 检查 Program Files\PowerShell\7 与 PATH）；不重复生成 Bash（静态内置 `local-bash`/`git-bash` 已覆盖，GUI 按平台只显示其一）；Windows 静态内置 `windows-pwsh` 不在列表显示（由 `auto-shell-pwsh` 代表）；各 Shell 可执行文件/参数/标题/Profile id 均唯一 |
 | `~/.ssh/config` | `auto-ssh-<slug>`（按别名小写 slug；冲突追加 `-2`…） | 名称固定取 Host 别名（目标 `user@host:port` 由 GUI 作为次级描述显示，不重复）；`connection.type: ssh`、`host`、`port`（仅显式指定时）、`username`、`auth`、`known_hosts.policy: accept-new`、可选 `jump_hosts` | 仅可连接的 `Host` 别名；见下方规则 |
 | WSL | `auto-wsl-<slug>` | `WSL · <distro>`；`connection.type: wsl`、`distro`、`shell.preset: auto` | 仅 Windows；通过 `wsl.exe --list --quiet` 枚举，UTF-16LE 正确解码，空结果回退 `--list --verbose`；过滤 `docker-desktop*` 后端辅助发行版与提示/非法行 |
 | 串口 | `auto-serial-<slug>` | 友好名（如 `USB-SERIAL CH340 (COM3)`）或设备名；`connection.type: serial`、`device`、`baud_rate: 115200`、8N1、`flow_control: none`、`encoding: utf-8` | Windows 枚举 `COM*`（`HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` + SetupAPI `Ports` 友好名）；Linux 仅 `/dev/ttyUSB*`、`/dev/ttyACM*`（不列 `/dev/ttyS*`）；macOS `/dev/cu.*`；忽略不可读/异常设备 |
@@ -822,7 +824,7 @@ Profile 可以覆盖全局外观：
 
 `runtime.reconnect` **仅适用于有独立传输层的适配器**（SSH、串口、Telnet）的自动传输重连，遵循 `02-architecture.md` §4.1 的区分；本地 PTY 与 WSL 无自动传输重连概念。手动重连（GUI 状态栏/右键菜单“重新连接”、CLI `session reconnect`、MCP `session_reconnect`）对所有连接类型（Local/SSH/WSL/Serial/Telnet）均可使用：保留同一 session id、标签、终端模型与滚动历史，重建连接；失败进入 `Failed` 并可再次重试。
 
-`runtime.restore`：Core 默认使用数据根下的 `<data-root>/state/runtime-state.json`（`--state-dir` / `RABBY_STATE_DIR` 可覆盖；见 docs/09 §4）。`enabled: true` 允许 Core 在 `--restore-sessions` 启动时重新打开该 Profile 的会话；`include_scrollback: true` 额外在优雅退出时把该会话的滚动内容以纯文本持久化（保存在 `runtime-state.json`，不写日志），恢复时回注到新会话终端历史，最大字节数受 `max_scrollback_mb` 约束（0 视为默认 16 MiB，硬上限 16 MiB）；崩溃退出不保存 scrollback。`include_scrollback` 默认 `false`。GUI 重启后通过 `session.history` 恢复本地滚动缓冲显示。
+`runtime.restore`：Core 默认使用数据根下的 `<data-root>/state/runtime-state.json`（`--state-dir` / `RABBY_STATE_DIR` 可覆盖；见 docs/09 §4；当前 schema_version 2）。`enabled: true` 允许 Core 在 `--restore-sessions` 启动时重新打开该 Profile 的会话，并**复用持久化的旧 `session_id`**（旧进程已不存在；使按 ID 持久化的日志录制/别名/UI 状态可延续；若 ID 已存在则跳过并记录失败）。`PersistedSession` 同时保存 `recording`（会话级日志录制开关）与 `alias`（`session.rename` 的显式别名）：恢复时按持久化 `session_id` 恢复别名与录制状态（不按显示名/Profile 名；`recording` 开启经 `session.logging` 重新挂接 sink，关闭则停止默认自动录制）。`include_scrollback: true` 额外在优雅退出时把该会话的滚动内容以纯文本持久化（保存在 `runtime-state.json`，不写日志），恢复时回注到会话终端历史，最大字节数受 `max_scrollback_mb` 约束（0 视为默认 16 MiB，硬上限 16 MiB）；崩溃退出不保存 scrollback。`include_scrollback` 默认 `false`。GUI 重启后通过 `session.history` 恢复本地滚动缓冲显示；底部命令栏显隐由 GUI 以 `workspace.bottom_bar_visible_sessions` 按同一 `session_id` 恢复。
 
 ## 11. `kind: theme`
 

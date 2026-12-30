@@ -81,6 +81,12 @@ impl GuiApp {
         }
     }
 
+    pub(crate) fn focus_tab_rename_input(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = &self.tab_rename_input {
+            input.update(cx, |state, cx| state.focus(window, cx));
+        }
+    }
+
     pub(crate) fn focus_picker_input(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(input) = &self.picker_input {
             input.update(cx, |state, cx| state.focus(window, cx));
@@ -192,6 +198,31 @@ impl GuiApp {
             BaseInputEvent::PressEnter { shift, .. } => {
                 if !*shift {
                     self.submit_quick_dialog(window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn on_tab_rename_event(
+        &mut self,
+        input: &Entity<InputState>,
+        event: &BaseInputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            BaseInputEvent::Change => {
+                let value = input.read(cx).value().to_string();
+                if let Some(dialog) = &mut self.tab_rename {
+                    dialog.value = value;
+                    dialog.error = None;
+                }
+                cx.notify();
+            }
+            BaseInputEvent::PressEnter { shift, .. } => {
+                if !*shift {
+                    self.submit_tab_rename_dialog(window, cx);
                 }
             }
             _ => {}
@@ -667,10 +698,7 @@ impl GuiApp {
                     .map(|session| session.bottom_bar_visible)
                     .unwrap_or(false);
                 if !already_visible {
-                    let visible = self.quick_commands_store.toggle_visible(&active_id);
-                    if let Some(session) = self.sessions.get_mut(&active_id) {
-                        session.bottom_bar_visible = visible;
-                    }
+                    self.set_session_bottom_bar_visible(&active_id, true, cx);
                 }
                 self.bottom_menu_open = false;
                 self.sync_command_rows(cx);
