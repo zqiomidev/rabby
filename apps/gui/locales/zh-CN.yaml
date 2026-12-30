@@ -557,6 +557,8 @@ settings:
       underline: "下划线"
     cursor_blink: "光标闪烁"
     preview: "预览"
+    preview_summary: "字体 %{family} · 字号 %{size} px · 常规 %{weight} · 粗体 %{bold} · 行高 %{line_height}"
+    preview_sample_locale: "快速终端：中文字形与等宽对齐 0123"
     fallback: "备用字体"
     fallback_desc: "首选字体缺失时使用备选字体显示字符（逗号分隔）"
     line_height: "行间距"

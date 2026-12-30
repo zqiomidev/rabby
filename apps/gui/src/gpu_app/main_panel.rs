@@ -733,7 +733,7 @@ impl Render for GuiApp {
         } else {
             None
         };
-        let settings_overlay = self.render_settings_overlay(cx);
+        let settings_overlay = self.render_settings_overlay(window, cx);
         let config_panel_overlay = self.render_config_panel_overlay(cx);
         let mcp_connections_overlay = self.render_mcp_connections_overlay(cx);
         let tab_overflow_overlay = self.render_tab_overflow_overlay(cx);

@@ -557,6 +557,8 @@ settings:
       underline: "Underline"
     cursor_blink: "Blink cursor"
     preview: "Preview"
+    preview_summary: "Font %{family} · Size %{size} px · Normal %{weight} · Bold %{bold} · Line height %{line_height}"
+    preview_sample_locale: "The quick brown fox jumps over 0123"
     fallback: "Fallback font"
     fallback_desc: "Fonts used when the primary font lacks a glyph (comma separated)"
     line_height: "Line height"

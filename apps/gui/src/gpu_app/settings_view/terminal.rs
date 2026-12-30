@@ -143,8 +143,15 @@ impl GuiApp {
 
 }
 impl GuiApp {
-    pub(super) fn render_color_scheme_tab(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_color_scheme_tab(
+        &mut self,
+        window: &mut Window,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let base_id = self.resolve_base_theme_id();
+        let font_spec = self.terminal_font_spec();
+        let font_metrics = crate::terminal_element::TerminalMetrics::measure(window, &font_spec);
         let active_mode_idx = match self.theme_mode {
             ThemeModePref::Auto => 0,
             ThemeModePref::Dark => 1,
@@ -189,7 +196,7 @@ impl GuiApp {
             .theme_registry
             .resolve(&base_id)
             .ok()
-            .map(|resolved| render_theme_preview(&resolved, &self.settings, cursor_shape, p))
+            .map(|resolved| render_theme_preview(&font_metrics, &resolved, cursor_shape, p))
             .unwrap_or_else(|| div().into_any_element());
         let current_body = div()
             .flex()
@@ -261,7 +268,7 @@ impl GuiApp {
             let resolved = self.theme_registry.resolve(&id).ok();
             let preview = resolved
                 .as_ref()
-                .map(|theme| render_theme_preview(theme, &self.settings, cursor_shape, p))
+                .map(|theme| render_theme_preview(&font_metrics, theme, cursor_shape, p))
                 .unwrap_or_else(|| div().into_any_element());
             let swatches = resolved
                 .as_ref()

@@ -3,7 +3,11 @@
 use super::*;
 
 impl GuiApp {
-    pub(in crate::gpu_app) fn render_settings_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(in crate::gpu_app) fn render_settings_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.settings_ui.is_open() {
             return None;
         }
@@ -13,7 +17,7 @@ impl GuiApp {
         }
         if self.settings_ui.theme_import.is_some() {
             let p = self.palette();
-            return Some(self.render_theme_import_dialog(&p, cx));
+            return Some(self.render_theme_import_dialog(window, &p, cx));
         }
         let dd = self.settings_ui.dropdown?;
         let p = self.palette();
