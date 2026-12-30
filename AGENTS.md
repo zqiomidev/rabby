@@ -50,13 +50,16 @@
 - **分支命名固定格式（强制）**：`<type>/<kebab-case>`；`type` 仅允许 `feat` / `fix` / `docs` / `refactor` / `test` / `chore` / `perf`，描述为小写英文/数字/连字符。
 - 禁止：直接改主 worktree、并行功能分支执行 `git push`（统一由主智能体推送）、直接向 `master` push、删除/合并别人的 worktree 或分支、破坏性 git 操作（reset --hard 等）、在日志/输出中泄露秘密。
 - 禁止在功能分支修改 `docs/PROGRESS.md` 或 `CHANGELOG.md`，统一由主智能体合并后更新。
-- 提交前必须自测并贴出真实结果；不要伪造测试或 UI 验证。提交信息简洁说明 why（可用 `feat(scope): ...` / `fix(scope): ...`）。
+- **测试策略（强制，用户要求）**：功能分支开发期间**只做与改动直接相关的定向单元测试/最小编译检查**（如修改某个 crate 就跑该 crate 的定向单测或过滤测试，最多一次 `cargo check -p <受影响包>`）；**不要每次修改都反复运行全量 `cargo test --workspace`、全量 GUI 测试、全部 crate 测试或 e2e/真机 GUI e2e**。改动验证通过后即提交收尾。**所有分支合并后的统一集成阶段**再由主智能体统一运行全量构建/测试与必要的集成/e2e 验证（串行执行，禁止并行分支抢占 e2e 锁）。`rabby-docs`/`rabby-i18n`/`rabby-guard` 等轻量钩子检查仍按 pre-commit 自动执行，不属于“大量测试”。报告必须如实写明已跑与未跑项，不得伪造测试或 UI 验证。
+- 提交前必须自测并贴出真实结果；提交信息简洁说明 why（可用 `feat(scope): ...` / `fix(scope): ...`）。
 - **提交信息固定格式（强制）**：`<type>(<scope>): <中文摘要>`；`type` 使用 `feat` / `fix` / `docs` / `refactor` / `test` / `chore` / `perf` / `merge`，`scope` 为小写英文模块名（可省略），摘要与正文统一使用中文；禁止整条英文与中英文混用（代码标识符与标准缩写如 GUI/MCP/IPC/SSH 可保留）。同一仓库/作者不得混用提交语言。
 - 合并由主智能体负责；**短命分支合并到主分支采用线性合并（PR Rebase/Squash，保持无 merge commit 的线性历史）**；遇到 `Cargo.lock`/共享文件冲突手工保留双方有效改动并重新生成锁文件。
 - 本地规范自检：`node scripts/dev/check-conventions.mjs --local`；PR 描述必须填写 `.github/pull_request_template.md` 的全部章节与检查项。
 - 完成后报告：改动文件、验证命令与结果、已知限制/未完成项、提交哈希（与 PR 模板章节一致）。
 
 ## 6. 构建与测试命令（Windows 11 + Git Bash）
+
+> **不要每次修改都跑下面全部命令**：开发/功能分支阶段只运行与改动相关的**定向单元测试**和最小编译检查（见 §5 测试策略）；全量测试、集成验证与 e2e 留到所有分支合并后的统一集成阶段由主智能体串行执行。
 
 ```bash
 # 非 GUI 全量
@@ -112,7 +115,7 @@ bash scripts/perf/run-perf.sh
 - 错误：库用 `thiserror`，应用用 `anyhow`；面向 CLI/MCP 的错误统一 `{code, message}`，错误码稳定可测。
 - 秘密用 `secrecy`/`SecretString`，`Debug`/日志必须脱敏；不记录完整环境变量/敏感参数。
 - 新增外部依赖前确认必要性；能用成熟库不重造（`alacritty_terminal`+`vte`、`russh`、`portable-pty`、`tokio-serial`、`rmcp`、`gpui-pre 0.3.12` 等已钉版本，勿随意升级）。
-- 测试优先纯逻辑单测 + 真实 Core/CLI e2e；修改行为必须补/改测试。
+- 测试优先纯逻辑单测；修改行为必须补/改对应单元测试；真实 Core/CLI e2e 与全量测试在最终统一集成阶段按需串行执行（见 §5 测试策略）。
 
 ## 8. 当前已知约束 / 待办
 
