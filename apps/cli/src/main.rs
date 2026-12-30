@@ -641,8 +641,15 @@ fn main() {
             }
         }
     };
+    // Thin-client debug log: stderr + independent `rabby-cli.log` (never
+    // shares Core's rolling file); best-effort, never blocks startup.
+    let logging = rabby_logging::init_process_logging(
+        rabby_logging::ProcessLoggingOptions::new(rabby_logging::PROCESS_LOG_CLI),
+    );
     let out = Output { json: cli.json };
     let code = run(cli, out);
+    // `process::exit` skips destructors: flush the bounded writer first.
+    logging.shutdown(Duration::from_millis(500));
     std::process::exit(code);
 }
 

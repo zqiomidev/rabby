@@ -5,7 +5,7 @@ summary: "调试/会话日志格式、轮转保留、正则高亮与原生 loggi
 type: spec
 status: current
 order: 8
-updated: 2026-12-29
+updated: 2026-12-30
 related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
 ---
 
@@ -18,6 +18,8 @@ related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
 | 调试日志（app log） | Core / CLI / GUI / MCP Server 的 `tracing` | 开启（info） | 故障排查与审计辅助 |
 | 会话日志（session log） | 终端会话输出/输入 | 默认关闭 | 保存终端交互历史；由 Core 原生 `rabby_logging::SessionLogSink` 写盘 |
 | 审计日志 | Core 操作审计 | 开启 | 记录 `source`/`session_id`/操作摘要，不含载荷与秘密 |
+
+- 调试日志按进程隔离（避免多进程共享轮转文件竞争）：Core daemon 独占共享运维日志（按 `global.logging.app.*` 配置与固定 5 × 1 MiB 轮转写入，目录解析见 §4）；CLI、GUI 与 MCP Server stdio 进程（`rabby-daemon --mcp-stdio`）启动时各自安装全局 `tracing` subscriber，不读取 `global.yaml`，默认级别 `info`（`RUST_LOG` 可覆盖），事件同时输出到 stderr 与各自独立进程文件 `rabby-cli.log` / `rabby-gui.log` / `rabby-mcp.log`（同日志目录、同一固定轮转策略，前缀互不共享）。日志目录不可写或日志文件无法打开时静默降级为仅 stderr，绝不阻塞或中止进程启动；若进程已存在全局 subscriber 则保留现有 subscriber 且不重复初始化。Core 内嵌的 MCP Streamable HTTP 监听器运行在 Core 进程内，其 `tracing` 事件归入 Core 共享运维日志。
 
 安全约束（硬性）：
 
@@ -74,7 +76,7 @@ logging:
   highlight_default_group: default  # 默认高亮组：缺省/空/default=隐式默认组 logging.highlights；命名组 id=该组作为默认组
 ```
 
-`logging.app` 仅包含 `enabled`/`dir`/`format`（固定轮转，不提供 `rotation` 配置）；`logging.sessions.rotation` 与 `runtime.logging.rotation` 为当前会话日志轮转配置（含 `max_duration_hours`、`max_lines`）。terminal Profile 的 `runtime.logging` 可覆盖 `input/output/format/timestamps/timestamp_template/rotation`；继承/extends 规则同配置系统。`logging.sessions.scope`（`output` 默认 / `input` / `both`）决定记录流；全局 `logging.terminal_input: true` 会额外强制包含输入流（安全告警在 `profile.validate` 对 `terminal_input` 或 scope 含输入均报 `profile.semantic.logging_terminal_input`）；实时录制开关强制 `input=false, output=true`。`logging.sessions.skip_empty_lines` 仅对 `text/jsonl` 跳过空白行。`filename_template`/`timestamp_template`/`group_dirs` 均参与 `profile.validate` L3 校验与 GUI 设置页即时写回。`logging.sessions.feature_enabled`（默认 `true`）是会话日志功能总开关：为 `false` 时不自动录制（覆盖 `enabled`、`group_defaults`/`profile_defaults` 与 `runtime.logging`），显式 `session.logging` 开启返回稳定错误码 `logging_disabled`（关闭录制与查询始终允许），热更新关闭时 Core 停止当前活动录制；GUI 隐藏会话日志页子配置与状态栏录制段，但保留 `sessions` 子配置。`logging.sessions.enabled: true` 仅在功能开关开启时作为新会话默认录制标志：新建会话自动打开日志并上报 `SessionInfo.recording: true`。实时开关（GUI 状态栏原生录制段、CLI `session logging --on/--off`、MCP `session_logging`）统一走 Core 原生 `session.logging` RPC，只影响当前会话，不修改配置文件。热更新只影响后续日志/写入，不追溯已写内容。
+`logging.app` 仅包含 `enabled`/`dir`/`format`（固定轮转，不提供 `rotation` 配置），且仅控制 Core daemon 共享运维日志；CLI/GUI/MCP 独立进程日志固定使用默认策略与各自文件前缀，不读取本段配置；`logging.sessions.rotation` 与 `runtime.logging.rotation` 为当前会话日志轮转配置（含 `max_duration_hours`、`max_lines`）。terminal Profile 的 `runtime.logging` 可覆盖 `input/output/format/timestamps/timestamp_template/rotation`；继承/extends 规则同配置系统。`logging.sessions.scope`（`output` 默认 / `input` / `both`）决定记录流；全局 `logging.terminal_input: true` 会额外强制包含输入流（安全告警在 `profile.validate` 对 `terminal_input` 或 scope 含输入均报 `profile.semantic.logging_terminal_input`）；实时录制开关强制 `input=false, output=true`。`logging.sessions.skip_empty_lines` 仅对 `text/jsonl` 跳过空白行。`filename_template`/`timestamp_template`/`group_dirs` 均参与 `profile.validate` L3 校验与 GUI 设置页即时写回。`logging.sessions.feature_enabled`（默认 `true`）是会话日志功能总开关：为 `false` 时不自动录制（覆盖 `enabled`、`group_defaults`/`profile_defaults` 与 `runtime.logging`），显式 `session.logging` 开启返回稳定错误码 `logging_disabled`（关闭录制与查询始终允许），热更新关闭时 Core 停止当前活动录制；GUI 隐藏会话日志页子配置与状态栏录制段，但保留 `sessions` 子配置。`logging.sessions.enabled: true` 仅在功能开关开启时作为新会话默认录制标志：新建会话自动打开日志并上报 `SessionInfo.recording: true`。实时开关（GUI 状态栏原生录制段、CLI `session logging --on/--off`、MCP `session_logging`）统一走 Core 原生 `session.logging` RPC，只影响当前会话，不修改配置文件。热更新只影响后续日志/写入，不追溯已写内容。
 
 ## 5. Core 原生日志架构落点
 
@@ -117,3 +119,4 @@ logging:
 3. 原生日志不受插件开关影响（不存在 `plugin_disabled` 语义）；关闭默认录制或实时停用后不新建/续写日志且不崩溃；CLI `logs` 只返回元数据。
 4. 高亮：优先级/多规则/宽字符映射正确，无效正则在 `profile.validate` 报诊断，仅可见行处理无明显性能回退。
 5. 配置热更新仅影响后续日志与显示；跨平台数据目录解析正确。
+6. 调试日志进程隔离：Core 共享运维日志与 CLI/GUI/MCP 独立进程日志（`rabby-cli.log`/`rabby-gui.log`/`rabby-mcp.log`）前缀互不复用；日志目录不可写时客户端降级为仅 stderr 不失败，已有全局 subscriber 时重复初始化不 panic、不创建额外文件。

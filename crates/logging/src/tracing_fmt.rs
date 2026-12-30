@@ -37,6 +37,15 @@ use crate::{
 /// Timeout used when finalizing the app log writer in [`LoggingGuard`] drop.
 pub const LOGGING_GUARD_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// Independent app-log file prefixes for thin-client processes (docs/08 §1).
+///
+/// Core owns the shared daemon log file; CLI / GUI / MCP stdio each write
+/// their own `<prefix>.log` so multiple processes never race on one rolling
+/// file.
+pub const PROCESS_LOG_CLI: &str = "rabby-cli";
+pub const PROCESS_LOG_GUI: &str = "rabby-gui";
+pub const PROCESS_LOG_MCP: &str = "rabby-mcp";
+
 /// Options for [`init_app_logging`].
 #[derive(Clone)]
 pub struct AppLoggingOptions {
@@ -46,7 +55,8 @@ pub struct AppLoggingOptions {
     pub stderr: bool,
     /// Bounded queue capacity for the file writer (0 -> default).
     pub queue_capacity: usize,
-    /// File prefix identifying this process (e.g. `core`, `cli`, `gui`, `mcp-server`).
+    /// File prefix identifying this process (e.g. `core`, `rabby-cli`,
+    /// `rabby-gui`, `rabby-mcp`).
     pub app_name: String,
     /// Injectable clock (tests).
     pub clock: Option<Arc<dyn Clock>>,
@@ -369,4 +379,120 @@ pub fn init_app_logging(
         writer: writer_handle,
         app_log: Some(resolved),
     })
+}
+
+/// Options for [`init_process_logging`].
+#[derive(Clone, Debug)]
+pub struct ProcessLoggingOptions {
+    /// Independent per-process log file prefix (e.g. `rabby-cli`).
+    pub app_name: String,
+    /// Explicit `tracing` filter; empty/`None` uses `RUST_LOG`, then `info`.
+    pub filter: Option<String>,
+    /// Mirror tracing events to stderr (default `true`).
+    pub stderr: bool,
+}
+
+impl ProcessLoggingOptions {
+    pub fn new(app_name: impl Into<String>) -> Self {
+        Self {
+            app_name: app_name.into(),
+            filter: None,
+            stderr: true,
+        }
+    }
+
+    pub fn with_filter(mut self, filter: impl Into<String>) -> Self {
+        self.filter = Some(filter.into());
+        self
+    }
+}
+
+/// Handle for thin-client process logging installed by
+/// [`init_process_logging`].
+pub struct ProcessLogging {
+    guard: Option<LoggingGuard>,
+}
+
+impl ProcessLogging {
+    /// Whether the independent rolling file layer is active.
+    pub fn file_enabled(&self) -> bool {
+        self.guard
+            .as_ref()
+            .is_some_and(|guard| guard.app_log_enabled())
+    }
+
+    pub fn guard(&self) -> Option<&LoggingGuard> {
+        self.guard.as_ref()
+    }
+
+    /// Flush pending file records, bounded by `timeout`.
+    pub fn flush(&self, timeout: Duration) -> bool {
+        self.guard
+            .as_ref()
+            .map(|guard| guard.flush(timeout))
+            .unwrap_or(true)
+    }
+
+    /// Flush and stop the background writer, bounded by `timeout`. Call before
+    /// `std::process::exit` (which skips destructors).
+    pub fn shutdown(&self, timeout: Duration) -> bool {
+        self.guard
+            .as_ref()
+            .map(|guard| guard.shutdown(timeout))
+            .unwrap_or(true)
+    }
+}
+
+/// Install the global `tracing` subscriber for a thin-client process (CLI /
+/// GUI / MCP stdio; docs/08 §1).
+///
+/// Events are formatted with the default app-log policy (`<timestamp> <LEVEL>
+/// <component> <message>`, text, 5 × 1 MiB fixed rotation), mirrored to stderr
+/// and written to an independent rolling file `<log-dir>/<app_name>.log` under
+/// the default directory resolution (`RABBY_LOG_DIR`, else `<data-root>/logs`).
+/// Client processes never load `global.yaml` and never share Core's rolling
+/// file, so concurrent processes do not race on rotation.
+///
+/// Best-effort and non-panicking: when the log file cannot be opened/written
+/// (invalid path/permissions) logging degrades to stderr only; when a global
+/// subscriber is already installed it is kept and the returned handle is
+/// inactive.
+pub fn init_process_logging(options: ProcessLoggingOptions) -> ProcessLogging {
+    if tracing::dispatcher::has_been_set() {
+        return ProcessLogging { guard: None };
+    }
+    let filter = options
+        .filter
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            std::env::var("RUST_LOG")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        })
+        .unwrap_or_else(|| "info".to_string());
+    let cfg = LoggingConfig::default();
+    let app_options = |stderr: bool| AppLoggingOptions {
+        filter: filter.clone(),
+        stderr,
+        queue_capacity: DEFAULT_QUEUE_CAPACITY,
+        app_name: options.app_name.clone(),
+        clock: None,
+    };
+    match init_app_logging(&cfg, app_options(options.stderr)) {
+        Ok(guard) => ProcessLogging { guard: Some(guard) },
+        Err(LogError::Io(_)) => {
+            // Log file setup failed (permissions/path): degrade to stderr so a
+            // bad log location never blocks client startup.
+            let mut fallback = cfg;
+            fallback.app.enabled = false;
+            let guard = init_app_logging(&fallback, app_options(true)).ok();
+            ProcessLogging { guard }
+        }
+        // A global subscriber appeared concurrently or initialization failed;
+        // keep whatever subscriber is active instead of panicking.
+        Err(LogError::Init(_)) => ProcessLogging { guard: None },
+    }
 }

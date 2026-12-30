@@ -51,7 +51,9 @@ pub use time::{
     format_file_stamp, format_timestamp, Clock, ManualClock, SystemClock, TimestampFormatter,
 };
 pub use tracing_fmt::{
-    init_app_logging, AppEventFormatter, AppLoggingOptions, AsyncLogMakeWriter, LoggingGuard,
+    init_app_logging, init_process_logging, AppEventFormatter, AppLoggingOptions,
+    AsyncLogMakeWriter, LoggingGuard, ProcessLogging, ProcessLoggingOptions, PROCESS_LOG_CLI,
+    PROCESS_LOG_GUI, PROCESS_LOG_MCP,
 };
 
 #[cfg(test)]
@@ -520,6 +522,18 @@ mod tests {
         assert_eq!(safe_file_prefix("windows-pwsh", "s-1"), "windows-pwsh-s-1");
         assert_eq!(safe_file_prefix("my profile/x", "s:1"), "my_profile_x-s_1");
         assert_eq!(sanitize_prefix(""), "app");
+    }
+
+    #[test]
+    fn client_process_log_files_are_independent_and_sanitized() {
+        for (prefix, expected) in [
+            (PROCESS_LOG_CLI, "rabby-cli.log"),
+            (PROCESS_LOG_GUI, "rabby-gui.log"),
+            (PROCESS_LOG_MCP, "rabby-mcp.log"),
+        ] {
+            assert_eq!(format!("{}.log", sanitize_prefix(prefix)), expected);
+            assert_ne!(prefix, "core");
+        }
     }
 
     #[test]

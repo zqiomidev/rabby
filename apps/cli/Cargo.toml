@@ -17,6 +17,7 @@ rabby-brand.workspace = true
 rabby-core-client = { path = "../../crates/core-client" }
 rabby-paths.workspace = true
 rabby-ipc.workspace = true
+rabby-logging.workspace = true
 rabby-profile.workspace = true
 rabby-secrets.workspace = true
 rabby-protocol.workspace = true

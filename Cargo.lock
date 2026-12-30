@@ -7318,6 +7318,7 @@ dependencies = [
  "rabby-brand",
  "rabby-core-client",
  "rabby-ipc",
+ "rabby-logging",
  "rabby-paths",
  "rabby-plugin",
  "rabby-profile",
