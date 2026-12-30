@@ -45,7 +45,7 @@
 - 进度/待办唯一入口：[docs/PROGRESS.md](docs/PROGRESS.md)。完成一项请把 `- [ ]` 改为 `- [x]`。
 - 历史变更唯一入口：[CHANGELOG.md](CHANGELOG.md)。每轮开发/合并结束后由主智能体补充；不要在功能分支里改 `docs/PROGRESS.md` 或 `CHANGELOG.md`。CHANGELOG 顶层按日期倒序使用 `### YYYY-MM-DD（中文摘要）`，自 2026-12-29 起顶层条目使用 `- **中文主题**：内容` 或 `- **中文主题**（补充）：内容`，摘要与正文统一中文；完整规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 - 变更需求先改文档再写代码；文档有矛盾时以用户最新拍板为准并同步修正所有文档。
-- 文档规范与自动索引见 [docs/00-index.md](docs/00-index.md)：现行文档与 ADR 均用 `NN-kebab-case.md`（2 位编号；ADR 编号只增不改/不重排）；每篇文档顶部必须有 YAML front matter，H1 必须等于 `title`、H1 后直接进入 `## 1.`、H2 连续编号，ADR 正文固定 `## 1. 背景` / `## 2. 决策` / `## 3. 后果` / `## 4. 验证`；索引表位于标记区块内只能由脚本生成。更新文档元信息后运行 `cargo run -p rabby-docs -- --write`，提交前运行 `cargo run -p rabby-docs -- --check`。
+- 文档规范与自动索引见 [docs/00-index.md](docs/00-index.md)：现行文档与 ADR 均用 `NN-kebab-case.md`（2 位编号；ADR 编号只增不改/不重排）；每篇文档顶部必须有 YAML front matter，H1 必须等于 `title`、H1 后直接进入 `## 1.`、H2 连续编号，ADR 正文固定 `## 1. 背景` / `## 2. 决策` / `## 3. 后果` / `## 4. 验证`；索引表位于标记区块内只能由脚本生成。更新文档元信息后运行 `cargo run -p rabby-docs -- --write`，提交前运行 `cargo run -p rabby-docs -- --check`。可运行 `bash scripts/dev/install-git-hooks.sh` 启用仓库 Git 钩子（docs 改动自动 `--write`/`--check`，每次提交运行 `node scripts/dev/check-i18n.mjs` 校验 locale YAML；见 `docs/11-i18n.md` §6）。
 - 关键规范：以 `docs/00-index.md` 的自动索引为准；API/架构/配置/插件相关实现前先查对应现行文档与 `docs/adr/00-index.md`。
 - **项目 Skill**：源目录 `.agents/skills/`（已纳入 git 版本管理；`.qoder/skills`、`.workbuddy/skills` 为软链，修改 Skill 只改 `.agents` 源）；当前包含 `ui-design`（GUI 设计系统、控件核验与 UI 改动强制 Review）与 `self-improvement`（每次任务后的复盘、优化账本登记与流程/Skill 提炼）。开始对应任务前必须先读相应 Skill。
 - **优化账本与自我复盘**：见 [docs/13-optimization-ledger.md](docs/13-optimization-ledger.md)。每次任务（开发、重构、修复、审查、合并、编排、排障）结束后按 `.agents/skills/self-improvement/SKILL.md` 复盘：检查文档冲突/Skill 缺口/架构与共享组件优化/提示词与流程问题，新增或更新账本条目，并把重复 ≥2 次的可复用流程沉淀为项目 Skill。账本中的 `needs-decision` 项在报告中提交用户拍板。
@@ -80,6 +80,10 @@ cargo build -p rabby-gui
 
 # 并行槽位推荐（共享构建锁 + 刷新当前 worktree 源时间戳，避免共享 target 产物串用）
 bash scripts/dev/cargo-parallel.sh test -p rabby-gui --no-default-features
+
+# 开发钩子与 locale 校验
+bash scripts/dev/install-git-hooks.sh   # 启用 scripts/git-hooks/pre-commit
+node scripts/dev/check-i18n.mjs         # 校验 locale YAML 规范/缺失翻译/未使用 key
 
 # 端到端（先构建二进制）
 cargo build -p rabby-core -p rabby-cli
