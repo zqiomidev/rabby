@@ -5,7 +5,7 @@ summary: "主题 Profile、语义 Token、图标与 ANSI 调色板、metrics 尺
 type: spec
 status: current
 order: 7
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # 主题与设计令牌
@@ -235,6 +235,15 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `metrics.line_height.section` | `22` | 分区标题行高 |
 | `metrics.line_height.heading` | `24` | 弹窗/空状态标题行高 |
 | `metrics.line_height.small` | `16` | 紧凑徽标行高 |
+| `metrics.top_bar.height` | `38` | 顶栏高度（标签/胶囊所在行） |
+| `metrics.top_bar.action_width` | `38` | 顶栏操作按钮方形宽度 |
+| `metrics.window_control.width` | `46` | 顶栏窗口控制（最小化/最大化/关闭）按钮宽度 |
+| `metrics.status_bar.height` | `26` | 底部状态栏高度 |
+| `metrics.menu.width` | `236` | 顶栏/状态栏弹出菜单宽度 |
+| `metrics.menu.row_height` | `36` | 菜单项单行高度 |
+| `metrics.menu.padding` | `4` | 菜单面板内边距 |
+| `metrics.toast.height` | `36` | 临时 toast 提示条高度 |
+| `metrics.toast.max_width` | `320` | 临时 toast 提示条最大宽度 |
 | `metrics.top_bar.pill_height` | `32` | 顶栏右侧胶囊按钮高度（选择配置 / 设置，命中区 ≥32） |
 | `metrics.top_bar.pill_picker_width` | `128` | 顶栏「选择配置」胶囊固定宽度（全令牌化，中英文标签不溢出） |
 | `metrics.top_bar.pill_settings_width` | `96` | 顶栏「设置」胶囊固定宽度（中英文标签不溢出） |
@@ -260,6 +269,8 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 
 ## 3. 内置主题：Graphite Dark
 
+<!-- THEME_GRAPHITE_DARK_YAML:START -->
+
   ```yaml
   schema_version: 1
   id: graphite-dark
@@ -268,6 +279,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
   mode: dark
 
   tokens:
+    # Tabby-style neutral dark chrome (docs/07 §3).
     bg.canvas: "#0D0D0D"
     bg.surface: "#121212"
     bg.elevated: "#1F1F1F"
@@ -321,11 +333,10 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     bright_cyan: "#9ABDFF"
     bright_white: "#C0CAF5"
 
-
   metrics:
     icon.size.nav: 24
-    icon.size.nav_item: 20
     icon.size.inline: 16
+    icon.size.nav_item: 20
     space.xxs: 2
     space.xs: 4
     space.sm: 8
@@ -337,6 +348,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     radius.lg: 12
     radius.full: 999
     border.width: 1
+    scrollbar.width: 10
     content.max_width: 680
     nav.width: 200
     nav.item_height: 42
@@ -436,12 +448,25 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     line_height.section: 22
     line_height.heading: 24
     line_height.small: 16
+    top_bar.height: 38
+    top_bar.action_width: 38
     top_bar.pill_height: 32
     top_bar.pill_picker_width: 128
     top_bar.pill_settings_width: 96
+    window_control.width: 46
+    status_bar.height: 26
+    menu.width: 236
+    menu.row_height: 36
+    menu.padding: 4
+    toast.height: 36
+    toast.max_width: 320
+    progress.height: 6
   ```
+<!-- THEME_GRAPHITE_DARK_YAML:END -->
 
 ## 4. 内置主题：Paper Light
+
+<!-- THEME_PAPER_LIGHT_YAML:START -->
 
   ```yaml
   schema_version: 1
@@ -504,11 +529,10 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     bright_cyan: "#2A8AB8"
     bright_white: "#F4F3EF"
 
-
   metrics:
     icon.size.nav: 24
-    icon.size.nav_item: 20
     icon.size.inline: 16
+    icon.size.nav_item: 20
     space.xxs: 2
     space.xs: 4
     space.sm: 8
@@ -520,6 +544,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     radius.lg: 12
     radius.full: 999
     border.width: 1
+    scrollbar.width: 10
     content.max_width: 680
     nav.width: 200
     nav.item_height: 42
@@ -619,10 +644,21 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     line_height.section: 22
     line_height.heading: 24
     line_height.small: 16
+    top_bar.height: 38
+    top_bar.action_width: 38
     top_bar.pill_height: 32
     top_bar.pill_picker_width: 128
     top_bar.pill_settings_width: 96
+    window_control.width: 46
+    status_bar.height: 26
+    menu.width: 236
+    menu.row_height: 36
+    menu.padding: 4
+    toast.height: 36
+    toast.max_width: 320
+    progress.height: 6
   ```
+<!-- THEME_PAPER_LIGHT_YAML:END -->
 
 ## 5. 字体
 

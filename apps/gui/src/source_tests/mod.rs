@@ -7,7 +7,6 @@
 
 mod chrome;
 mod connections;
-mod locale_and_guards;
 mod picker;
 mod sftp;
 mod settings;
@@ -47,14 +46,6 @@ pub(super) fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
-}
-
-/// All GUI `.rs` files under `apps/gui/src`, sorted by path.
-pub(super) fn source_files() -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    collect_rs_files(&manifest_dir().join("src"), &mut files);
-    files.sort();
-    files
 }
 
 /// Reads a GUI source path relative to `apps/gui/src`.

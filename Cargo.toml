@@ -13,6 +13,7 @@ members = [
     "apps/cli",
     "apps/gui",
     "tools/docs",
+    "tools/guard",
     "tools/i18n",
 ]
 default-members = ["crates/*", "apps/core", "apps/cli"]

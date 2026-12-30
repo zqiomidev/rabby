@@ -44,6 +44,8 @@ jobs:
         run: cargo run --quiet -p rabby-docs -- --check
       - name: i18n check
         run: cargo run --quiet -p rabby-i18n -- --check
+      - name: guard check
+        run: cargo run --quiet -p rabby-guard -- --check
       - name: cargo check --workspace --exclude rabby-gui
         run: cargo check --workspace --exclude rabby-gui
       - name: cargo test --workspace --exclude rabby-gui

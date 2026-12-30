@@ -1,9 +1,11 @@
 #!/usr/bin/env sh
 # Rabby pre-commit hook.
 #
-# - When docs/**/*.md is staged: validate docs metadata, regenerate
-#   docs/00-index.md + docs/adr/00-index.md (rabby-docs --write), then re-check.
-# - Always: validate GUI locale YAML resources (scripts/dev/check-i18n.mjs).
+# - When docs/**/*.md is staged: regenerate generated doc regions
+#   (docs/00-index.md, docs/adr/00-index.md, docs/07 built-in theme YAML).
+# - Always: validate docs/theme tables (`rabby-docs --check`), GUI locale/i18n
+#   resources (`rabby-i18n --check`) and repository guards
+#   (`rabby-guard --check`).
 #
 # Install with: bash scripts/dev/install-git-hooks.sh
 # Bypass with: git commit --no-verify
@@ -14,14 +16,18 @@ cd "$root"
 
 staged_docs="$(git diff --cached --name-only --diff-filter=ACMR -- docs | grep -E '\.md$' || true)"
 if [ -n "$staged_docs" ]; then
-  echo "[pre-commit] docs changed: validating and updating indexes..."
+  echo "[pre-commit] docs changed: updating generated doc regions..."
   if ! cargo run --quiet -p rabby-docs -- --write --root "$root"; then
-    echo "[pre-commit] rabby-docs validation failed; fix docs metadata/links and retry." >&2
+    echo "[pre-commit] rabby-docs --write failed; fix docs metadata/theme tables and retry." >&2
     exit 1
   fi
-  git add -- docs/00-index.md docs/adr/00-index.md
+  git add -- docs/00-index.md docs/adr/00-index.md docs/07-theme-design.md
+fi
+
+if [ -f "$root/tools/docs/Cargo.toml" ]; then
+  echo "[pre-commit] checking docs and theme tables..."
   if ! cargo run --quiet -p rabby-docs -- --check --root "$root"; then
-    echo "[pre-commit] rabby-docs --check failed after updating indexes." >&2
+    echo "[pre-commit] rabby-docs --check failed; fix docs metadata/theme tables and retry." >&2
     exit 1
   fi
 fi
@@ -29,7 +35,15 @@ fi
 if [ -f "$root/tools/i18n/Cargo.toml" ]; then
   echo "[pre-commit] checking i18n resources..."
   if ! cargo run --quiet -p rabby-i18n -- --check --root "$root"; then
-    echo "[pre-commit] i18n check failed; fix locale YAML and retry." >&2
+    echo "[pre-commit] i18n check failed; fix locale YAML / hardcoded text and retry." >&2
+    exit 1
+  fi
+fi
+
+if [ -f "$root/tools/guard/Cargo.toml" ]; then
+  echo "[pre-commit] running repository guard checks..."
+  if ! cargo run --quiet -p rabby-guard -- --check --root "$root"; then
+    echo "[pre-commit] rabby-guard check failed; fix reported issues and retry." >&2
     exit 1
   fi
 fi

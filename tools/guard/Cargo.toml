@@ -1,0 +1,18 @@
+[package]
+name = "rabby-guard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Repository guard checks (source structure, GUI styling, theme usage, catalog/docs parity)"
+publish = false
+
+[[bin]]
+name = "rabby-guard"
+path = "src/main.rs"
+
+[dependencies]
+rabby-profile = { workspace = true }
+rabby-theme = { workspace = true }
+regex = { workspace = true }

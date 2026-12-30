@@ -1,0 +1,23 @@
+# Files above the 1200-line guard limit (ratchet baseline).
+# Format: <repo-relative path>\t<max allowed lines>.
+# Existing entries may only shrink; regenerate intentionally with:
+#   cargo run -p rabby-guard -- --write
+apps/cli/src/main.rs	3253
+apps/core/src/main.rs	1508
+apps/core/src/rpc.rs	5670
+apps/core/src/rpc/plugin_tests.rs	1555
+crates/adapter-ssh/src/config.rs	1575
+crates/adapter-ssh/src/lib.rs	3773
+crates/mcp-server/src/server.rs	1343
+crates/mcp-server/tests/e2e.rs	2763
+crates/plugin/src/manifest.rs	2123
+crates/profile-store/src/lib.rs	1977
+crates/profile/src/lib.rs	1929
+crates/profile/src/logging_checks.rs	1260
+crates/profile/src/model.rs	2326
+crates/profile/src/validate.rs	1881
+crates/protocol/src/lib.rs	2269
+crates/sdk/tests/integration.rs	1242
+crates/session/src/actor.rs	2569
+crates/terminal-render/src/lib.rs	2284
+crates/theme/src/theme.rs	1248

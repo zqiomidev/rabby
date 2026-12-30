@@ -80,6 +80,7 @@ related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-de
 
 ## 9. SCP v1 客户端（CLI / MCP，无 GUI）
 
+- Canonical operations：`scp.upload`（`scp_upload` / `rabby scp upload`）与 `scp.download`（`scp_download` / `rabby scp download`）；读写分类见 `crates/profile/src/operations.rs`（两项均为 `Write`）。
 - 生态无可用的 `russh`-兼容 SCP 库（`scp` crate 全部 yanked 且非 SSH SCP；`remotefs-ssh` 同时依赖 `russh ^0.65` 与 `ssh2`/`libssh2-sys`），故在 `crates/adapter-ssh/src/scp/` 自实现 OpenSSH 传统 SCP v1 客户端：`protocol.rs`（控制行编解码、ACK、POSIX 单引号转义、路径/名称安全）、`client.rs`（`Channel::wait` 分流 stdout/stderr/exit status、64 KiB 分块、进度与取消）、`session.rs`（复用 `establish_chain` 的一次性 SSH 连接）。
 - 远端命令 `scp -[r][p]t <quoted-target>`（上传）/ `scp -[r][p]f <quoted-path>...`（下载）；控制行 `C<mode:04o> <size> <name>` / `D<mode:04o> 0 <name>` / `T<mtime> 0 <atime> 0` / `E`，ACK `0/1/2`；上传先发头等 ACK 再发 `size` 字节 + `\0` 等终态 ACK；下载先发初始 `\0` 再循环读控制行/数据并回 ACK。
 - 安全：远端路径禁止前导 `-`（选项注入）、控制字符，单引号转义；远端条目名禁止 `/`、`\`、`..`、控制字符；控制行长限 8 KiB、目录深度限 32、条目限 20000；stderr 限 16 KiB 并作为错误详情（不含秘密）。上传 `preserve_times` 时按 `-p` 发送 `T` 行并保留本地 mtime/atime/mode；下载写 `.rabby-scp` 临时文件后原子替换。

@@ -13,5 +13,6 @@ name = "rabby-docs"
 path = "src/main.rs"
 
 [dependencies]
+rabby-theme = { workspace = true }
 serde = { workspace = true }
 serde_yaml = { workspace = true }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Enable tracked Git hooks (docs index + i18n checks) for this repository.
+# Enable tracked Git hooks (docs/theme, i18n and repository guard checks) for this repository.
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"

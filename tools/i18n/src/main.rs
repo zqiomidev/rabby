@@ -12,6 +12,9 @@
 //!   - non-empty values, matching `%{placeholder}` sets, untranslated CJK in en-US
 //!   - unused keys (not referenced by any Rust string literal or dynamic key prefix)
 //!   - literal `t("...")` / `t_args("...")` keys missing from the base locale
+//!   - `locales/*.yaml` must match `SUPPORTED_LOCALES` in `apps/gui/src/i18n.rs`
+//!   - hardcoded CJK string literals in production GUI sources (allowlisted
+//!     legacy entries live in `tools/i18n/hardcoded-allowlist.txt`)
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::env;
@@ -20,6 +23,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use regex::Regex;
+
+mod hardcoded;
 
 const BASE_LOCALE: &str = "zh-CN";
 
@@ -92,6 +97,7 @@ fn run() -> Result<(), Vec<String>> {
     }
 
     let mut errors = Vec::new();
+    let mut warnings = Vec::new();
     let mut parsed: BTreeMap<String, Locale> = BTreeMap::new();
     for path in &locale_files {
         let name = path
@@ -157,6 +163,9 @@ fn run() -> Result<(), Vec<String>> {
         }
     }
 
+    validate_supported_locales(&root, &parsed, &mut errors);
+    hardcoded::check(&root, &mut errors, &mut warnings);
+
     let usage = analyze_usage(&root, &base.keys)?;
     errors.extend(usage.missing_refs);
     for key in &usage.unused {
@@ -165,6 +174,9 @@ fn run() -> Result<(), Vec<String>> {
         ));
     }
 
+    for warning in &warnings {
+        eprintln!("warning: {warning}");
+    }
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -175,6 +187,64 @@ fn run() -> Result<(), Vec<String>> {
         usage.source_count
     );
     Ok(())
+}
+
+fn validate_supported_locales(
+    root: &Path,
+    parsed: &BTreeMap<String, Locale>,
+    errors: &mut Vec<String>,
+) {
+    let rel = "apps/gui/src/i18n.rs";
+    let path = root.join(rel);
+    let source = match fs::read_to_string(&path) {
+        Ok(source) => source,
+        Err(err) => {
+            errors.push(format!("{rel}: cannot read file: {err}"));
+            return;
+        }
+    };
+    let list_re = Regex::new(r"pub const SUPPORTED_LOCALES: &\[&str\] = &\[([^\]]*)\]")
+        .expect("valid SUPPORTED_LOCALES regex");
+    let Some(caps) = list_re.captures(&source) else {
+        errors.push(format!("{rel}: cannot find SUPPORTED_LOCALES declaration"));
+        return;
+    };
+    let locale_re = Regex::new(r#""([^"]+)""#).expect("valid locale string regex");
+    let mut supported: BTreeSet<String> = BTreeSet::new();
+    for cap in locale_re.captures_iter(&caps[1]) {
+        let locale = cap[1].to_string();
+        if !supported.insert(locale.clone()) {
+            errors.push(format!("{rel}: duplicate SUPPORTED_LOCALES entry `{locale}`"));
+        }
+    }
+    let files: BTreeSet<String> = parsed.keys().cloned().collect();
+    for missing in files.difference(&supported) {
+        errors.push(format!(
+            "apps/gui/locales/{missing}.yaml exists but `{missing}` is missing from SUPPORTED_LOCALES ({rel})"
+        ));
+    }
+    for extra in supported.difference(&files) {
+        errors.push(format!(
+            "SUPPORTED_LOCALES lists `{extra}` ({rel}) but apps/gui/locales/{extra}.yaml does not exist"
+        ));
+    }
+    let default_re = Regex::new(r#"pub const DEFAULT_LOCALE: &str = "([^"]+)";"#)
+        .expect("valid DEFAULT_LOCALE regex");
+    let Some(default_caps) = default_re.captures(&source) else {
+        errors.push(format!("{rel}: cannot find DEFAULT_LOCALE declaration"));
+        return;
+    };
+    let default_locale = default_caps[1].to_string();
+    if default_locale != BASE_LOCALE {
+        errors.push(format!(
+            "{rel}: DEFAULT_LOCALE `{default_locale}` must equal the base locale `{BASE_LOCALE}`"
+        ));
+    }
+    if !supported.contains(&default_locale) {
+        errors.push(format!(
+            "{rel}: DEFAULT_LOCALE `{default_locale}` is not listed in SUPPORTED_LOCALES"
+        ));
+    }
 }
 
 fn parse_locale_text(text: &str, rel: &str, errors: &mut Vec<String>) -> Locale {

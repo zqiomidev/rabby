@@ -203,7 +203,7 @@ tags: [ui, design, tabby, tokens]
 
 ## 9. 模块结构与文件规模
 
-GUI 代码按职责目录化，**单文件 ≤ 1200 行**（由源码守护测试强制，禁止恢复旧单文件）。
+GUI 代码按职责目录化，**单文件 ≤ 1200 行**（由 `rabby-guard --check` 仓库级守护与源码测试强制，禁止恢复旧单文件；全仓 Rust 文件 1200 行 ratchet 见 [16-repo-guard.md](16-repo-guard.md)）。
 
 - `apps/gui/src/main.rs`：仅入口 `main()` 与 `#[cfg(test)] mod source_tests;`，不放业务逻辑或大段源码断言。
 - `apps/gui/src/source_tests/`：源码文本断言与守护测试（按主题拆分子模块，每个 ≤1200 行；采用目录聚合读取，适应模块继续拆分）。
