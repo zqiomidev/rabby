@@ -904,3 +904,48 @@ async fn restore_preserves_session_recording_alias_and_id() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn global_save_with_gui_workspace_fields_keeps_session_log_dir() {
+    let yaml = "schema_version: 1\nid: local-log\nkind: terminal\nconnection:\n  type: local\n  shell:\n    program: cmd.exe\n    args: [\"/Q\"]\n";
+    let logs = tempfile::tempdir().unwrap();
+    let log_dir = logs.path().display().to_string().replace('\\', "/");
+    let global = format!(
+        "schema_version: 1\nid: global\nkind: global\nname: Global\nworkspace:\n  default_profile: local-log\nlogging:\n  sessions:\n    enabled: false\n    dir: '{log_dir}'\n    format: text\n"
+    );
+    let (_dir, state) = core_state(&[("global.yaml", global.as_str()), ("local-log.yaml", yaml)]);
+    // GUI startup patches workspace.open_profiles and
+    // workspace.bottom_bar_visible_sessions into global.yaml via profile.save.
+    let updated = format!(
+        "schema_version: 1\nid: global\nkind: global\nname: Global\nworkspace:\n  default_profile: local-log\n  bottom_bar_height: 108\n  bottom_bar_hidden: false\n  open_profiles: [\"local-log\"]\n  bottom_bar_visible_sessions: []\nlogging:\n  sessions:\n    enabled: false\n    dir: '{log_dir}'\n    format: text\n"
+    );
+    match call(
+        &state,
+        Request::ProfileSave {
+            id: "global".into(),
+            expected_revision: 1,
+            content: updated,
+        },
+    )
+    .await
+    {
+        Response::Saved { revision: 2 } => {}
+        other => panic!("unexpected global save response: {other:?}"),
+    }
+    let resolved = state
+        .store
+        .resolve("global")
+        .expect("global Profile must resolve after GUI-style save");
+    assert_eq!(
+        resolved
+            .profile
+            .logging
+            .as_ref()
+            .and_then(|logging| logging.sessions.dir.as_deref()),
+        Some(log_dir.as_str()),
+        "profile.save must keep logging.sessions.dir in the resolved global config"
+    );
+    let effective = state.resolve_session_log(None, false);
+    assert_eq!(effective.dir.as_deref(), Some(log_dir.as_str()));
+    assert_eq!(effective.resolve_dir(), logs.path());
+}

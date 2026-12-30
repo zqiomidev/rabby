@@ -1732,6 +1732,10 @@ pub struct WorkspaceConfig {
     /// Profile ids of GUI sessions to restore/reconnect on startup.
     #[serde(default)]
     pub open_profiles: Vec<String>,
+    /// Session ids whose bottom command dock is visible (docs/03 §5
+    /// `workspace.bottom_bar_visible_sessions`, persisted by the GUI).
+    #[serde(default)]
+    pub bottom_bar_visible_sessions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
