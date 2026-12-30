@@ -15,12 +15,15 @@ function Invoke-GuiE2ETerminal {
   } 12000 "startup default session"
   $sid1 = $startup.data[0].id
   Check ($startup.data[0].profile_id -eq "gui-local") "startup auto-opened gui-local ($sid1)"
+  # Core can report the session before the GUI has mounted the terminal
+  # surface; clicking the pending placeholder leaves input unfocused.
+  $null = Wait-TerminalMounted -SessionId $sid1 -TimeoutMs 8000
 
   Release-Mods
   Disable-Ime
   Start-Sleep -Milliseconds 80
   Click-Rel $T.Focus.X $T.Focus.Y
-  Start-Sleep -Milliseconds 150
+  Start-Sleep -Milliseconds 180
   Type-Ascii "set G=TERMOK"
   Key $VK.Enter
   Start-Sleep -Milliseconds 350
