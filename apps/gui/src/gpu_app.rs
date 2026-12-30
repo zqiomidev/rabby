@@ -355,6 +355,11 @@ pub(super) struct QuickCommandDialog {
     pub edit_id: Option<String>,
     pub name: String,
     pub command: String,
+    /// Automatic trigger pattern (empty = manual only). Only editable from the
+    /// Settings -> Quick commands dialog; serialized into `triggers[0].pattern`.
+    pub trigger_pattern: String,
+    pub trigger_regex: bool,
+    pub raw: bool,
     pub error: Option<String>,
     pub busy: bool,
 }
@@ -538,6 +543,7 @@ pub struct GuiApp {
     pub(super) quick_dialog: Option<QuickCommandDialog>,
     pub(super) quick_name_input: Option<Entity<InputState>>,
     pub(super) quick_command_input: Option<Entity<TextareaState>>,
+    pub(super) quick_trigger_input: Option<Entity<InputState>>,
 
     // Terminal interaction
     pub(super) term_search: rabby_terminal_render::SearchState,
@@ -684,6 +690,7 @@ impl GuiApp {
             quick_dialog: None,
             quick_name_input: None,
             quick_command_input: None,
+            quick_trigger_input: None,
             term_search: rabby_terminal_render::SearchState::default(),
             term_search_entity: None,
             term_geometry: TermGeometry::default(),
@@ -791,13 +798,6 @@ impl GuiApp {
         });
         let term_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("search.placeholder")));
-        let quick_name_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t("bottom.name_placeholder")));
-        let quick_command_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(3, 8)
-                .placeholder(t("bottom.command_placeholder"))
-        });
         let sftp_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("sftp.path_placeholder")));
 
@@ -823,18 +823,7 @@ impl GuiApp {
             window,
             |this, input, event, window, cx| this.on_term_search_event(input, event, window, cx),
         ));
-        app.subscriptions.push(cx.subscribe_in(
-            &quick_name_input,
-            window,
-            |this, input, event, window, cx| this.on_quick_name_event(input, event, window, cx),
-        ));
-        app.subscriptions.push(cx.subscribe_in(
-            &quick_command_input,
-            window,
-            |this, input, event, window, cx| {
-                this.on_quick_command_event(input, event, window, cx)
-            },
-        ));
+        app.init_quick_dialog_inputs(window, cx);
         app.subscriptions.push(cx.subscribe_in(
             &sftp_input,
             window,
@@ -847,8 +836,6 @@ impl GuiApp {
         app.picker_input = Some(picker_input);
         app.password_input = Some(password_input);
         app.term_search_entity = Some(term_search_input);
-        app.quick_name_input = Some(quick_name_input);
-        app.quick_command_input = Some(quick_command_input);
         app.sftp_input = Some(sftp_input);
         app.pending_focus = Some(FocusTarget::Terminal);
         app.system_dark = matches!(

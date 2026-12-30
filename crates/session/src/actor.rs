@@ -26,6 +26,7 @@ use crate::{
     io::TerminalIo,
     middleware::SessionMiddleware,
     reconnect::{IoConnectFuture, ReconnectFactory, ReconnectPolicy, ReconnectSetup, StateCallback},
+    triggers::{AutomationEngine, TriggerRuleSpec},
     SessionError, SessionState,
 };
 #[cfg(test)]
@@ -103,6 +104,12 @@ pub enum ActorCommand {
     /// CRLF lines into the terminal model; never echoed to the transport.
     SeedScrollback {
         text: String,
+        reply: oneshot::Sender<()>,
+    },
+    /// Replace the session's compiled continuous triggers (hot reload on
+    /// quick-commands Profile save / config sync).
+    UpdateTriggers {
+        rules: Vec<TriggerRuleSpec>,
         reply: oneshot::Sender<()>,
     },
     Close(oneshot::Sender<()>),
@@ -199,6 +206,23 @@ impl ActorHandle {
 
     pub fn subscribe(&self) -> broadcast::Receiver<TerminalDelta> {
         self.delta_tx.subscribe()
+    }
+
+    /// Hot-swap the compiled continuous triggers for this session.
+    pub async fn update_triggers(&self, rules: Vec<TriggerRuleSpec>) -> Result<(), SessionError> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd_tx
+            .send(ActorCommand::UpdateTriggers { rules, reply: tx })
+            .await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?;
+        rx.await.map_err(|_| SessionError::ActorStopped(self.session_id.clone()))
+    }
+
+    /// Enqueue a trigger replacement without awaiting an ack (used synchronously
+    /// on session open so rules are installed before the first output is read).
+    pub fn update_triggers_now(&self, rules: Vec<TriggerRuleSpec>) {
+        let (tx, _rx) = oneshot::channel();
+        let _ = self.cmd_tx.try_send(ActorCommand::UpdateTriggers { rules, reply: tx });
     }
 
     /// Request an in-place reconnect of this session's transport. Keeps the
@@ -329,6 +353,8 @@ struct ActorState {
     last_emit: Option<tokio::time::Instant>,
     /// Optional Tabby-style stream/input/login-script middleware.
     middleware: SessionMiddleware,
+    /// Core-native continuous trigger engine (empty when no triggers apply).
+    automation: AutomationEngine,
 }
 
 impl ActorState {
@@ -442,6 +468,23 @@ impl ActorState {
             }
             std::borrow::Cow::Owned(out.display)
         };
+        // Core-native continuous triggers: match the raw output bytes (before
+        // any middleware display transformation) on the synchronous ingest path
+        // so matches cannot be dropped by bounded async event queues.
+        if !self.automation.is_empty() {
+            let sends = self.automation.on_output(bytes, std::time::Instant::now());
+            if !sends.is_empty() {
+                match io.write_bytes(&sends).await {
+                    Ok(()) => {
+                        self.stats.input_bytes =
+                            self.stats.input_bytes.saturating_add(sends.len() as u64);
+                    }
+                    Err(e) => {
+                        tracing::warn!(session = %self.session_id, error = %e, "trigger action write failed");
+                    }
+                }
+            }
+        }
         let bytes: &[u8] = display.as_ref();
         if bytes.is_empty() {
             return;
@@ -696,6 +739,7 @@ impl TerminalActor {
                 stats: SessionStats::default(),
                 last_emit: None,
                 middleware,
+                automation: AutomationEngine::default(),
             },
             io: Some(io),
             link: LinkStatus::Active,
@@ -857,6 +901,9 @@ impl TerminalActor {
                         io::ErrorKind::NotConnected,
                         "session actor stopped",
                     )));
+                }
+                ActorCommand::UpdateTriggers { reply, .. } => {
+                    let _ = reply.send(());
                 }
                 ActorCommand::Close(reply) => {
                     let _ = reply.send(());
@@ -1147,6 +1194,10 @@ impl TerminalActor {
                     self.state.dirty = true;
                     self.state.flush_delta();
                 }
+                let _ = reply.send(());
+            }
+            Some(ActorCommand::UpdateTriggers { rules, reply }) => {
+                self.state.automation.replace_rules(rules);
                 let _ = reply.send(());
             }
             Some(ActorCommand::DeltasSince { last_seq, reply }) => {
@@ -2500,6 +2551,43 @@ mod tests {
         assert!(snapshot_text(&snap).contains("ab"));
         handle.input(b"\x7fc\r".to_vec()).await.unwrap();
         assert_eq!(written.lock().unwrap().as_slice(), &[b"ac\n".to_vec()]);
+        handle.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn trigger_fires_action_on_matching_output() {
+        use rabby_profile::model::TriggerMatchMode;
+        use crate::triggers::TriggerRuleSpec;
+        let written = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let io = MockIo::new(vec![b"kernel panic: fatal\r\n".to_vec()])
+            .with_written_log(Arc::clone(&written));
+        let handle = spawn_actor("s-trigger".into(), 1, Box::new(io), 40, 6);
+        handle
+            .update_triggers(vec![TriggerRuleSpec {
+                id: "panic".into(),
+                command_id: "dmesg".into(),
+                pattern: "panic:".into(),
+                match_mode: TriggerMatchMode::Literal,
+                case_sensitive: false,
+                strip_ansi: true,
+                line_buffered: true,
+                scope: Default::default(),
+                cooldown_ms: 0,
+                max_fires: 1,
+                window_ms: 0,
+                action: b"dmesg\r".to_vec(),
+            }])
+            .await
+            .unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            if !written.lock().unwrap().is_empty() {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "trigger did not write");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(written.lock().unwrap().as_slice(), &[b"dmesg\r".to_vec()]);
         handle.close().await.unwrap();
     }
 

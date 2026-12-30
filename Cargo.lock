@@ -7556,6 +7556,7 @@ dependencies = [
  "jsonschema",
  "rabby-logging",
  "rabby-protocol",
+ "regex",
  "schemars",
  "serde",
  "serde_json",

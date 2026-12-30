@@ -691,6 +691,7 @@ impl CoreState {
         self.reload_mcp_http().await;
         self.reload_plugins().await;
         self.reload_session_logging().await;
+        self.reload_all_session_triggers().await;
     }
 
     /// Schedule a change-triggered configuration sync when enabled with
@@ -772,6 +773,12 @@ impl CoreState {
                         let st = Arc::clone(&state);
                         tokio::spawn(async move {
                             st.reload_global_subsystems().await;
+                        });
+                    }
+                    if change.id == crate::triggers::QUICK_COMMANDS_PROFILE_ID {
+                        let st = Arc::clone(&state);
+                        tokio::spawn(async move {
+                            st.reload_all_session_triggers().await;
                         });
                     }
                     state.schedule_auto_sync();
@@ -1043,6 +1050,12 @@ impl CoreState {
                                 st.reload_session_logging().await;
                             });
                         }
+                        if pid == crate::triggers::QUICK_COMMANDS_PROFILE_ID {
+                            let st = Arc::clone(self);
+                            tokio::spawn(async move {
+                                st.reload_all_session_triggers().await;
+                            });
+                        }
                         self.schedule_auto_sync();
                         Response::Saved { revision }
                     }
@@ -1074,6 +1087,12 @@ impl CoreState {
                                 st.reload_mcp_http().await;
                                 st.reload_plugins().await;
                                 st.reload_session_logging().await;
+                            });
+                        }
+                        if pid == crate::triggers::QUICK_COMMANDS_PROFILE_ID {
+                            let st = Arc::clone(self);
+                            tokio::spawn(async move {
+                                st.reload_all_session_triggers().await;
                             });
                         }
                         self.schedule_auto_sync();
@@ -1753,7 +1772,7 @@ impl CoreState {
     /// Effective binding group for a terminal Profile: an explicit user
     /// `group` wins; built-in / auto-detected Profiles fall back to the
     /// reserved virtual binding groups (docs/03 §5, docs/08 §6).
-    fn effective_profile_binding_group(&self, profile: &rabby_profile::Profile) -> Option<String> {
+    pub(super) fn effective_profile_binding_group(&self, profile: &rabby_profile::Profile) -> Option<String> {
         if let Some(group) = profile
             .group
             .as_deref()
@@ -2272,6 +2291,7 @@ impl CoreState {
 
     fn finish_session_open(self: &Arc<Self>, info: &rabby_protocol::SessionInfo, profile_id: &str) {
         self.forward_session_deltas(&info.id);
+        self.inject_session_triggers(&info.id);
         let _ = self.events.send(Event::SessionCreated(info.clone()));
         self.persist_runtime_state();
         info!(
@@ -5104,6 +5124,8 @@ mod tests {
             confirm: false,
             target: None,
             shortcut: None,
+            raw: false,
+            triggers: vec![],
         }
     }
 

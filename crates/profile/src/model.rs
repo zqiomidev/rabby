@@ -669,6 +669,95 @@ pub const MAX_QUICK_COMMAND_GROUPS: usize = 64;
 pub const MAX_QUICK_COMMANDS_PER_GROUP: usize = 100;
 pub const MAX_QUICK_COMMAND_GROUP_NAME_CHARS: usize = 128;
 pub const MAX_QUICK_COMMAND_DESCRIPTION_CHARS: usize = 512;
+pub const MAX_TRIGGERS_PER_COMMAND: usize = 16;
+pub const MAX_TRIGGER_PATTERN_CHARS: usize = 512;
+pub const MAX_TRIGGER_COOLDOWN_MS: u64 = 3_600_000;
+pub const MAX_TRIGGER_WINDOW_MS: u64 = 86_400_000;
+
+/// Event source that a command's automatic trigger listens to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TriggerEvent {
+    /// Session output (raw byte stream matched by the Core automation engine).
+    Output,
+}
+
+impl Default for TriggerEvent {
+    fn default() -> Self {
+        Self::Output
+    }
+}
+
+/// Pattern matching mode for an automatic trigger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TriggerMatchMode {
+    Regex,
+    Literal,
+}
+
+impl Default for TriggerMatchMode {
+    fn default() -> Self {
+        Self::Regex
+    }
+}
+
+/// Firing cadence of an automatic trigger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TriggerScope {
+    /// Fire on every match subject to cooldown.
+    Always,
+    /// Fire at most once per session.
+    OncePerSession,
+    /// Fire at most once per `window_ms` interval.
+    OncePerWindow,
+}
+
+impl Default for TriggerScope {
+    fn default() -> Self {
+        Self::Always
+    }
+}
+
+/// One automatic trigger attached to a quick command.
+///
+/// When session output matches `pattern`, the Core automation engine executes
+/// the owning quick command (its `command` text or raw bytes) against that
+/// session. Triggers are declarative only — no scripting / expressions.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QuickCommandTrigger {
+    pub id: String,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub event: TriggerEvent,
+    #[serde(default)]
+    pub match_mode: TriggerMatchMode,
+    pub pattern: String,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub strip_ansi: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub line_buffered: bool,
+    #[serde(default)]
+    pub case_sensitive: bool,
+    #[serde(default)]
+    pub scope: TriggerScope,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub cooldown_ms: u64,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub max_fires: u32,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub window_ms: u64,
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -691,6 +780,13 @@ pub struct QuickCommand {
     pub target: Option<QuickCommandTarget>,
     #[serde(default)]
     pub shortcut: Option<String>,
+    /// Send `command` as escaped raw bytes without `${}` expansion or trailing
+    /// CR (e.g. `"\x15"` for Ctrl+U to interrupt uboot autoboot).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub raw: bool,
+    /// Automatic triggers that execute this command on session output.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<QuickCommandTrigger>,
 }
 
 /// One named command group in a `kind: quick-commands` Profile.

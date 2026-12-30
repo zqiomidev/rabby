@@ -10,6 +10,7 @@ mod profile_import;
 mod rpc;
 mod sync;
 mod sftp;
+mod triggers;
 mod wasm_plugins;
 #[cfg(test)]
 mod perf_tests;

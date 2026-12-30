@@ -115,6 +115,8 @@ pub struct SessionMiddleware {
     scripts: Vec<PreparedScript>,
     readline: Vec<u8>,
     readline_last_was_cr: bool,
+    /// Rolling text window for login-script `expect` matching across chunks.
+    script_window: crate::triggers::MatchWindow,
 }
 
 impl Default for SessionMiddleware {
@@ -136,6 +138,7 @@ impl SessionMiddleware {
             scripts,
             readline: Vec::new(),
             readline_last_was_cr: false,
+            script_window: crate::triggers::MatchWindow::new(),
         }
     }
 
@@ -255,8 +258,13 @@ impl SessionMiddleware {
         if self.scripts.is_empty() {
             return sends;
         }
-        let text = String::from_utf8_lossy(data);
+        // Match against a bounded rolling window so an `expect` split across
+        // two output chunks is not missed. The window is cleared once a script
+        // consumes matching text, preventing stale bytes from re-triggering the
+        // next script.
+        let text = self.script_window.push(data);
         let mut idx = 0;
+        let mut fired = false;
         while idx < self.scripts.len() {
             let script = &self.scripts[idx];
             if script.expect.is_empty() {
@@ -275,6 +283,7 @@ impl SessionMiddleware {
             if matched {
                 let script = self.scripts.remove(idx);
                 sends.push(script_payload(&script.send));
+                fired = true;
                 tracing::debug!(script_index = idx, "login script matched");
                 // The next script shifted into `idx`; evaluate it too.
             } else if self.scripts[idx].optional {
@@ -283,6 +292,9 @@ impl SessionMiddleware {
             } else {
                 break;
             }
+        }
+        if fired {
+            self.script_window.clear();
         }
         sends
     }
