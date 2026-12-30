@@ -1,0 +1,35 @@
+#!/usr/bin/env sh
+# Rabby pre-commit hook.
+#
+# - When docs/**/*.md is staged: validate docs metadata, regenerate
+#   docs/00-index.md + docs/adr/00-index.md (rabby-docs --write), then re-check.
+# - Always: validate GUI locale YAML resources (scripts/dev/check-i18n.mjs).
+#
+# Install with: bash scripts/dev/install-git-hooks.sh
+# Bypass with: git commit --no-verify
+set -eu
+
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+
+staged_docs="$(git diff --cached --name-only --diff-filter=ACMR -- docs | grep -E '\.md$' || true)"
+if [ -n "$staged_docs" ]; then
+  echo "[pre-commit] docs changed: validating and updating indexes..."
+  if ! cargo run --quiet -p rabby-docs -- --write --root "$root"; then
+    echo "[pre-commit] rabby-docs validation failed; fix docs metadata/links and retry." >&2
+    exit 1
+  fi
+  git add -- docs/00-index.md docs/adr/00-index.md
+  if ! cargo run --quiet -p rabby-docs -- --check --root "$root"; then
+    echo "[pre-commit] rabby-docs --check failed after updating indexes." >&2
+    exit 1
+  fi
+fi
+
+if [ -f "$root/scripts/dev/check-i18n.mjs" ]; then
+  echo "[pre-commit] checking i18n resources..."
+  if ! node "$root/scripts/dev/check-i18n.mjs" --root "$root"; then
+    echo "[pre-commit] i18n check failed; fix locale YAML and retry." >&2
+    exit 1
+  fi
+fi
