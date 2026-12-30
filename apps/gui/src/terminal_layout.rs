@@ -59,6 +59,23 @@ pub fn terminal_font_spec(
     }
 }
 
+/// Stable cache key for measured terminal metrics, keyed by the full font spec
+/// (including ligatures) and DPI scale. Shared by the terminal surface cache
+/// and the settings font preview cache (PERF-12).
+pub fn font_spec_cache_key(spec: &TerminalFontSpec, scale: f32) -> String {
+    format!(
+        "{}|{}|{}|{}|{}|{}|{}|{:.3}",
+        spec.family,
+        spec.size,
+        spec.line_height_ratio,
+        spec.fallbacks.join(","),
+        spec.ligatures,
+        spec.font_weight,
+        spec.font_weight_bold,
+        scale
+    )
+}
+
 /// Cursor geometry relative to the top-left of the cursor cell:
 /// `(dx, dy, width, height)` in logical pixels.
 ///
@@ -222,5 +239,35 @@ mod tests {
         let pos = cell_at(-50.0, -50.0, 8.0, 16.0, 80, 24);
         assert_eq!(pos, CellPos::new(0, 0));
         assert_eq!(pixel_size(80, 24, 8.0, 16.0), (640, 384));
+    }
+
+    #[test]
+    fn font_spec_cache_key_tracks_all_spec_fields_and_scale() {
+        let base = TerminalFontSpec::default();
+        let key = font_spec_cache_key(&base, 1.25);
+        assert_eq!(key, font_spec_cache_key(&base.clone(), 1.25));
+        assert_ne!(key, font_spec_cache_key(&base, 1.5));
+
+        let mut changed = base.clone();
+        changed.family = "Consolas".into();
+        assert_ne!(key, font_spec_cache_key(&changed, 1.25));
+        let mut changed = base.clone();
+        changed.fallbacks.push("Extra Fallback".into());
+        assert_ne!(key, font_spec_cache_key(&changed, 1.25));
+        let mut changed = base.clone();
+        changed.size = 15.0;
+        assert_ne!(key, font_spec_cache_key(&changed, 1.25));
+        let mut changed = base.clone();
+        changed.line_height_ratio = 1.5;
+        assert_ne!(key, font_spec_cache_key(&changed, 1.25));
+        let mut changed = base.clone();
+        changed.ligatures = !base.ligatures;
+        assert_ne!(key, font_spec_cache_key(&changed, 1.25));
+        let mut changed = base.clone();
+        changed.font_weight = 500;
+        assert_ne!(key, font_spec_cache_key(&changed, 1.25));
+        let mut changed = base.clone();
+        changed.font_weight_bold = 800;
+        assert_ne!(key, font_spec_cache_key(&changed, 1.25));
     }
 }

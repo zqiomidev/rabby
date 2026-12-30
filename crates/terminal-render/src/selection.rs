@@ -82,7 +82,7 @@ impl SearchMatch {
 /// Extract one visible row as text with trailing spaces trimmed.
 pub fn line_text(line: &DrawLine) -> String {
     let mut out = String::new();
-    for span in &line.spans {
+    for span in line.spans.iter() {
         out.push_str(&span.text);
     }
     out.trim_end().to_string()
@@ -91,7 +91,7 @@ pub fn line_text(line: &DrawLine) -> String {
 /// Extract the full visible frame as plain text (rows joined by `\n`).
 pub fn frame_text(frame: &Frame) -> String {
     let mut rows: Vec<String> = vec![String::new(); frame.lines.len()];
-    for line in &frame.lines {
+    for line in frame.lines.iter() {
         if let Some(slot) = rows.get_mut(line.row as usize) {
             *slot = line_text(line);
         }
@@ -102,7 +102,7 @@ pub fn frame_text(frame: &Frame) -> String {
 /// Characters of one row with their starting cell column and width.
 fn row_cells(line: &DrawLine) -> Vec<(char, u16, u16)> {
     let mut cells = Vec::new();
-    for span in &line.spans {
+    for span in line.spans.iter() {
         let mut col = span.column;
         for ch in span.text.chars() {
             let width = ch.width().unwrap_or(0) as u16;
@@ -122,7 +122,7 @@ fn row_cells(line: &DrawLine) -> Vec<(char, u16, u16)> {
 pub fn selected_text(frame: &Frame, selection: &Selection) -> String {
     let (start, end) = selection.normalized();
     let mut lines: Vec<String> = Vec::new();
-    for line in &frame.lines {
+    for line in frame.lines.iter() {
         if line.row < start.row || line.row > end.row {
             continue;
         }
@@ -161,7 +161,7 @@ pub fn search_frame(frame: &Frame, query: &str, case_sensitive: bool) -> Vec<Sea
         return Vec::new();
     }
     let mut matches = Vec::new();
-    for line in &frame.lines {
+    for line in frame.lines.iter() {
         let cells = row_cells(line);
         // Lowercase expansion per character can yield multiple chars; flatten
         // with the source cell index so matches map back to columns.
@@ -226,7 +226,7 @@ pub fn line_width(line: &DrawLine) -> u16 {
 pub fn selection_highlights(frame: &Frame, selection: &Selection) -> Vec<HighlightSpan> {
     let (start, end) = selection.normalized();
     let mut out = Vec::new();
-    for line in &frame.lines {
+    for line in frame.lines.iter() {
         let row = line.row;
         if row < start.row || row > end.row {
             continue;
@@ -366,13 +366,7 @@ mod tests {
     use crate::{DrawLine, DrawSpan, ResolvedStyle};
 
     fn span(column: u16, text: &str) -> DrawSpan {
-        DrawSpan {
-            column,
-            text: text.into(),
-            style: 0,
-            resolved: ResolvedStyle::default(),
-            glyph_keys: Vec::new(),
-        }
+        DrawSpan { column, text: text.into(), style: 0, resolved: ResolvedStyle::default() }
     }
 
     fn frame(rows: &[(u16, Vec<DrawSpan>)]) -> Frame {
@@ -383,8 +377,9 @@ mod tests {
             cursor_column: 0,
             lines: rows
                 .iter()
-                .map(|(row, spans)| DrawLine { row: *row, spans: spans.clone() })
-                .collect(),
+                .map(|(row, spans)| DrawLine { row: *row, spans: spans.clone().into() })
+                .collect::<Vec<_>>()
+                .into(),
         }
     }
 

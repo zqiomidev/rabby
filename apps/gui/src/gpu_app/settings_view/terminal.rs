@@ -187,7 +187,7 @@ impl GuiApp {
     ) -> AnyElement {
         let base_id = self.resolve_base_theme_id();
         let font_spec = self.terminal_font_spec();
-        let font_metrics = crate::terminal_element::TerminalMetrics::measure(window, &font_spec);
+        let font_metrics = cached_terminal_metrics(window, &font_spec);
         let active_mode_idx = match self.theme_mode {
             ThemeModePref::Auto => 0,
             ThemeModePref::Dark => 1,

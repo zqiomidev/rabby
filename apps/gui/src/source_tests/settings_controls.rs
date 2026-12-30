@@ -910,7 +910,8 @@ fn appearance_terminal_preview_is_pinned_and_reuses_terminal_font_resolution() {
     // raw family strings or approximate cell widths.
     assert!(preview.contains("fn preview_font_spec("));
     assert!(preview.contains("terminal_font_spec(settings, appearance)"));
-    assert!(preview.contains("TerminalMetrics::measure(window, &spec)"));
+    assert!(preview.contains("cached_terminal_metrics(window, &spec)"));
+    assert!(preview.contains("TerminalMetricsCache"));
     assert!(preview.contains("font_preview_lines("));
     assert!(preview.contains("FALLBACK_SAMPLE"));
     assert!(preview.contains("preview_font_weight("));

@@ -39,7 +39,12 @@ pub(crate) struct StatsView {
 }
 
 impl StatsView {
-    pub fn apply_sample(&mut self, stats: SessionStats, now: std::time::Instant) {
+    /// Apply a sampled stats snapshot and return true when any displayed value
+    /// (counters or derived byte rates) changed since the previous sample.
+    pub fn apply_sample(&mut self, stats: SessionStats, now: std::time::Instant) -> bool {
+        let previous_stats = self.stats;
+        let previous_input_rate = self.input_rate;
+        let previous_output_rate = self.output_rate;
         if let Some((at, prev_in, prev_out)) = self.last_sample {
             let secs = now.duration_since(at).as_secs_f64();
             if secs >= 0.05 {
@@ -49,6 +54,9 @@ impl StatsView {
         }
         self.stats = stats;
         self.last_sample = Some((now, stats.input_bytes, stats.output_bytes));
+        self.stats != previous_stats
+            || self.input_rate != previous_input_rate
+            || self.output_rate != previous_output_rate
     }
 }
 
@@ -690,20 +698,33 @@ mod tests {
     fn stats_view_computes_rates_from_cumulative_samples() {
         let mut view = StatsView::default();
         let t0 = Instant::now();
-        view.apply_sample(
+        assert!(view.apply_sample(
             SessionStats { input_bytes: 100, output_bytes: 1000, ..Default::default() },
             t0,
-        );
+        ));
         // First sample has no previous baseline -> zero rates.
         assert_eq!(view.input_rate, 0.0);
         assert_eq!(view.output_rate, 0.0);
-        view.apply_sample(
+        assert!(view.apply_sample(
             SessionStats { input_bytes: 300, output_bytes: 3000, ..Default::default() },
             t0 + Duration::from_secs(1),
-        );
+        ));
         assert!((view.input_rate - 200.0).abs() < 1.0, "{}", view.input_rate);
         assert!((view.output_rate - 2000.0).abs() < 1.0, "{}", view.output_rate);
         assert_eq!(view.stats.output_bytes, 3000);
+
+        // A repeated poll with unchanged counters changes only when the
+        // previously non-zero rate decays to zero, then stays silent.
+        let unchanged = SessionStats { input_bytes: 300, output_bytes: 3000, ..Default::default() };
+        assert!(view.apply_sample(unchanged, t0 + Duration::from_secs(2)));
+        assert_eq!(view.input_rate, 0.0);
+        assert_eq!(view.output_rate, 0.0);
+        assert!(!view.apply_sample(unchanged, t0 + Duration::from_secs(3)));
+
+        // A zero-valued initial sample is not a visible change either.
+        let mut empty = StatsView::default();
+        assert!(!empty.apply_sample(SessionStats::default(), t0));
+        assert!(!empty.apply_sample(SessionStats::default(), t0 + Duration::from_secs(1)));
     }
 
     #[test]

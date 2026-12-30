@@ -1,5 +1,5 @@
 //! Pure data pipeline turning `rabby_protocol::TerminalDelta` / `TerminalSnapshot` into
-//! visible-row draw spans and glyph cache keys. No GPU, font or GUI types.
+//! visible-row draw spans. No GPU, font or GUI types.
 //!
 //! The pipeline also mirrors the per-session extended style table
 //! (`rabby_protocol::StyleTableUpdate`) so each `DrawSpan` carries a decoded
@@ -10,6 +10,8 @@ use rabby_protocol::{
     TerminalSnapshot, TerminalSnapshotSlice,
 };
 use std::cell::RefCell;
+use std::collections::{BTreeMap, HashSet};
+use std::rc::Rc;
 pub use rabby_protocol::{CellStyle, StyleColor};
 use thiserror::Error;
 use unicode_width::UnicodeWidthChar;
@@ -118,16 +120,26 @@ impl ResolvedStyle {
 /// Client-side mirror of the per-session extended style table.
 ///
 /// Ids are 1-based: `entries[i]` in a [`StyleTableUpdate`] has id
-/// `start_id + i`, stored at slot `id - 1`. Gaps (ids never delivered) and
-/// unknown ids resolve to [`ResolvedStyle::default`].
+/// `start_id + i`. Gaps (ids never delivered) and unknown ids resolve to
+/// [`ResolvedStyle::default`]. Storage is sparse (`BTreeMap`) so sparse or
+/// high ids never allocate a dense slot range, and the live entry count is
+/// bounded by [`MAX_STYLE_ENTRIES`] with oldest unprotected entries evicted
+/// first (PERF-08).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StyleTable {
-    entries: Vec<Option<CellStyle>>,
+    entries: BTreeMap<u32, CellStyle>,
+    max_id: u32,
+    evicted: u64,
 }
 
 /// Upper bound on mirrored style ids; protects against malformed updates with
 /// an absurd `start_id` triggering a huge allocation.
 pub const MAX_STYLE_ID: u32 = 1 << 20;
+
+/// Maximum stored extended style entries in one client-side table. Entries
+/// still referenced by the visible grid are never evicted; older unreferenced
+/// entries are dropped first and counted in [`StyleTable::evicted_entries`].
+pub const MAX_STYLE_ENTRIES: usize = 16_384;
 
 impl StyleTable {
     pub fn new() -> Self {
@@ -137,18 +149,62 @@ impl StyleTable {
     /// Replace the table with a snapshot's table. Snapshots carry the full
     /// table with `start_id == 1`; an empty update resets the table.
     pub fn apply_snapshot(&mut self, update: &StyleTableUpdate) {
+        self.apply_snapshot_keeping(update, &HashSet::new());
+    }
+
+    /// Replace the table with a snapshot while protecting style ids that the
+    /// snapshot's rows reference. Unreferenced overflow entries are evicted.
+    pub fn apply_snapshot_keeping(&mut self, update: &StyleTableUpdate, protected: &HashSet<u32>) {
         self.entries.clear();
+        self.max_id = 0;
         self.write_entries(update);
+        self.enforce_limit(Some(protected));
     }
 
     /// Apply a delta's incremental table update. Empty `entries` means no
     /// change; overlapping ids are overwritten (idempotent) and older ids are
     /// kept so previously delivered runs stay resolvable.
     pub fn apply_delta(&mut self, update: &StyleTableUpdate) {
+        self.apply_delta_keeping(update, &HashSet::new());
+    }
+
+    /// Apply a delta update while protecting style ids referenced by the grid.
+    pub fn apply_delta_keeping(&mut self, update: &StyleTableUpdate, protected: &HashSet<u32>) {
         if update.entries.is_empty() {
             return;
         }
         self.write_entries(update);
+        self.enforce_limit(Some(protected));
+    }
+
+    /// Number of entries evicted so far to enforce [`MAX_STYLE_ENTRIES`].
+    pub fn evicted_entries(&self) -> u64 {
+        self.evicted
+    }
+
+    /// Number of stored (non-gap) entries currently retained.
+    pub fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn enforce_limit(&mut self, protected: Option<&HashSet<u32>>) {
+        let overflow = self.entries.len().saturating_sub(MAX_STYLE_ENTRIES);
+        if overflow == 0 {
+            return;
+        }
+        // BTreeMap keys are sorted by id: evict the oldest (smallest) entries
+        // that are not referenced by the current grid.
+        let victims: Vec<u32> = self
+            .entries
+            .keys()
+            .copied()
+            .filter(|id| !protected.is_some_and(|keep| keep.contains(id)))
+            .take(overflow)
+            .collect();
+        for id in &victims {
+            self.entries.remove(id);
+        }
+        self.evicted = self.evicted.saturating_add(victims.len() as u64);
     }
 
     /// True when applying `update` would replace a different, already stored
@@ -183,11 +239,8 @@ impl StyleTable {
             if id > MAX_STYLE_ID {
                 break;
             }
-            let index = (id - 1) as usize;
-            if index >= self.entries.len() {
-                self.entries.resize(index + 1, None);
-            }
-            self.entries[index] = Some(*style);
+            self.entries.insert(id, *style);
+            self.max_id = self.max_id.max(id);
         }
     }
 
@@ -196,17 +249,17 @@ impl StyleTable {
         if id == 0 {
             return None;
         }
-        self.entries.get((id - 1) as usize).copied().flatten()
+        self.entries.get(&id).copied()
     }
 
     /// Number of id slots ever assigned (highest id, gaps included).
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.max_id as usize
     }
 
     /// True when no style has been stored.
     pub fn is_empty(&self) -> bool {
-        self.entries.iter().all(Option::is_none)
+        self.entries.is_empty()
     }
 
     /// Decode a packed style id: extended ids are looked up in the table,
@@ -509,8 +562,6 @@ pub struct DrawSpan {
     pub style: u32,
     /// Decoded foreground/background colors and attribute flags for `style`.
     pub resolved: ResolvedStyle,
-    /// Per-character cache keys (excluding zero-width combining codepoints).
-    pub glyph_keys: Vec<GlyphKey>,
 }
 
 impl DrawSpan {
@@ -548,7 +599,24 @@ pub fn cell_clusters(text: &str) -> Vec<(u16, u16, String)> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrawLine {
     pub row: u16,
-    pub spans: Vec<DrawSpan>,
+    /// Spans are reference-counted so unchanged lines can be shared across
+    /// frames without copying their text (PERF-03).
+    pub spans: Rc<[DrawSpan]>,
+}
+
+/// Estimated memory footprint of one draw line (descriptor, span slice and
+/// owned span text buffers). Used to enforce the scrollback byte budget.
+pub fn draw_line_bytes(line: &DrawLine) -> usize {
+    let spans = line.spans.as_ref();
+    let overhead = if spans.is_empty() {
+        0
+    } else {
+        std::mem::size_of::<usize>() * 2
+    };
+    std::mem::size_of::<DrawLine>()
+        + overhead
+        + spans.len() * std::mem::size_of::<DrawSpan>()
+        + spans.iter().map(|span| span.text.capacity()).sum::<usize>()
 }
 
 /// Renderable frame for the visible viewport.
@@ -558,7 +626,9 @@ pub struct Frame {
     pub revision: u64,
     pub cursor_row: u16,
     pub cursor_column: u16,
-    pub lines: Vec<DrawLine>,
+    /// Shared, immutable visible lines; `TerminalGrid::frame()` clones this
+    /// handle (O(1)) and only rebuilds new slices when rows are damaged.
+    pub lines: Rc<[DrawLine]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -584,6 +654,9 @@ impl Default for CellSlot {
 struct FrameCache {
     versions: Vec<u64>,
     lines: Vec<DrawLine>,
+    /// Shared frame view matching `lines`/`versions`; invalidated only when a
+    /// row is rebuilt so unchanged frames clone one `Rc`.
+    frame_lines: Option<Rc<[DrawLine]>>,
     frames_built: u64,
     rows_rebuilt: u64,
     rows_reused: u64,
@@ -594,6 +667,7 @@ impl Default for FrameCache {
         Self {
             versions: Vec::new(),
             lines: Vec::new(),
+            frame_lines: None,
             frames_built: 0,
             rows_rebuilt: 0,
             rows_reused: 0,
@@ -621,7 +695,9 @@ pub struct TerminalGrid {
     cells: Vec<Vec<CellSlot>>,
     styles: StyleTable,
     history: std::collections::VecDeque<DrawLine>,
+    history_bytes: usize,
     max_history: usize,
+    max_history_bytes: usize,
     history_offset: usize,
     /// Per-row mutation versions: bumped only for damaged rows so renderers
     /// can skip reshaping clean rows (docs/02 §5.6 P0).
@@ -638,6 +714,13 @@ impl TerminalGrid {
     /// from configuration explicitly).
     pub const DEFAULT_MAX_HISTORY: usize = 10_000;
 
+    /// Per-session byte budget for locally retained scrollback, aligned with
+    /// Core's `MAX_SCROLLBACK_BYTES` (12 MiB, docs/02 §5.6). The configured
+    /// `terminal.scrollback_lines` still caps the line count, and the byte
+    /// budget trims the oldest lines first when estimated draw-line memory
+    /// would exceed this limit.
+    pub const MAX_HISTORY_BYTES: usize = 12 * 1024 * 1024;
+
     pub fn new(cols: u16, rows: u16) -> Self {
         let cols = cols.max(1);
         let rows = rows.max(1);
@@ -652,7 +735,9 @@ impl TerminalGrid {
             cells: vec![vec![CellSlot::default(); cols as usize]; rows as usize],
             styles: StyleTable::default(),
             history: std::collections::VecDeque::new(),
+            history_bytes: 0,
             max_history: Self::DEFAULT_MAX_HISTORY,
+            max_history_bytes: Self::MAX_HISTORY_BYTES,
             history_offset: 0,
             row_versions: vec![0; rows as usize],
             version_counter: 0,
@@ -680,12 +765,11 @@ impl TerminalGrid {
         &self.row_versions
     }
 
-    /// Set the local scrollback capacity (lines). Existing history is trimmed.
+    /// Set the local scrollback capacity (lines). Existing history is trimmed
+    /// to the line cap and the per-session byte budget.
     pub fn set_max_history(&mut self, max_lines: usize) {
         self.max_history = max_lines.max(1);
-        while self.history.len() > self.max_history {
-            self.history.pop_front();
-        }
+        self.trim_history();
         self.history_offset = self.history_offset.min(self.history.len());
     }
 
@@ -694,21 +778,51 @@ impl TerminalGrid {
         self.history.len()
     }
 
+    /// Estimated bytes retained in the local scrollback (line descriptors +
+    /// span text; see `draw_line_bytes`).
+    pub fn history_bytes(&self) -> usize {
+        self.history_bytes
+    }
+
     /// Take the local scrollback out of the grid (used when replacing the grid
     /// on a snapshot so history survives reconnect/resize).
     pub fn take_history(&mut self) -> Vec<DrawLine> {
         self.history_offset = 0;
+        self.history_bytes = 0;
         self.history.drain(..).collect()
     }
 
-    /// Replace the local scrollback (trimmed to `max_history`), keeping the
-    /// most recent lines.
+    /// Drop the local scrollback immediately (used before replacing it with a
+    /// Core history snapshot so old lines are freed before new ones allocate).
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+        self.history_bytes = 0;
+        self.history_offset = 0;
+    }
+
+    /// Replace the local scrollback (trimmed to `max_history` and the byte
+    /// budget), keeping the most recent lines.
     pub fn set_history(&mut self, lines: Vec<DrawLine>) {
         self.history = lines.into();
-        while self.history.len() > self.max_history {
-            self.history.pop_front();
-        }
+        self.history_bytes = self.history.iter().map(draw_line_bytes).sum();
+        self.trim_history();
         self.history_offset = self.history_offset.min(self.history.len());
+    }
+
+    fn trim_history(&mut self) {
+        while self.history.len() > self.max_history {
+            if let Some(front) = self.history.pop_front() {
+                self.history_bytes = self.history_bytes.saturating_sub(draw_line_bytes(&front));
+            }
+        }
+        // Keep at least the newest retained line even in a pathological case
+        // where one line alone exceeds the budget; otherwise drop oldest lines
+        // until the estimated footprint fits.
+        while self.history.len() > 1 && self.history_bytes > self.max_history_bytes {
+            if let Some(front) = self.history.pop_front() {
+                self.history_bytes = self.history_bytes.saturating_sub(draw_line_bytes(&front));
+            }
+        }
     }
 
     /// Seed the local scrollback from Core's `session.history` response
@@ -732,21 +846,30 @@ impl TerminalGrid {
         if count == 0 {
             return 0;
         }
+        let existing_bytes = self.history_bytes;
         let existing = std::mem::take(&mut self.history);
+        let new_bytes: usize = lines.iter().map(draw_line_bytes).sum();
         let mut combined = std::collections::VecDeque::with_capacity(count + existing.len());
         combined.extend(lines);
         combined.extend(existing);
-        while combined.len() > self.max_history {
-            combined.pop_front();
-        }
         self.history = combined;
+        self.history_bytes = existing_bytes.saturating_add(new_bytes);
+        self.trim_history();
         self.history_offset = self.history_offset.min(self.history.len());
         count
     }
 
     fn history_draw_lines(&self, history: &TerminalHistory) -> Vec<DrawLine> {
         let mut styles = StyleTable::new();
-        styles.apply_snapshot(&history.styles);
+        let mut protected: HashSet<u32> = HashSet::new();
+        for line in &history.lines {
+            for run in &line.runs {
+                if let Some(id) = extended_style_id(run.style) {
+                    protected.insert(id);
+                }
+            }
+        }
+        styles.apply_snapshot_keeping(&history.styles, &protected);
         let cols = self.cols as usize;
         let mut lines: Vec<DrawLine> = Vec::with_capacity(history.lines.len());
         for line in &history.lines {
@@ -765,7 +888,7 @@ impl TerminalGrid {
             }
             lines.push(DrawLine {
                 row: line.row,
-                spans: build_spans(&slots[..end], &styles),
+                spans: build_spans(&slots[..end], &styles).into(),
             });
         }
         lines
@@ -803,14 +926,14 @@ impl TerminalGrid {
     /// output/scrollback recovery via a snapshot still works.
     pub fn clear_screen_local(&mut self) {
         self.clear();
-        self.history.clear();
-        self.history_offset = 0;
+        self.clear_history();
         self.version_counter = self.version_counter.wrapping_add(1);
         let counter = self.version_counter;
         self.row_versions.fill(counter);
         let mut cache = self.frame_cache.borrow_mut();
         cache.lines.clear();
         cache.versions.clear();
+        cache.frame_lines = None;
     }
 
     pub fn cols(&self) -> u16 {
@@ -860,7 +983,16 @@ impl TerminalGrid {
         }
         self.clear();
         // Snapshots carry the full extended style table (`start_id == 1`).
-        self.styles.apply_snapshot(&snapshot.styles);
+        // Protect ids referenced by snapshot runs from compaction.
+        let mut protected: HashSet<u32> = HashSet::new();
+        for line in &snapshot.lines {
+            for run in &line.runs {
+                if let Some(id) = extended_style_id(run.style) {
+                    protected.insert(id);
+                }
+            }
+        }
+        self.styles.apply_snapshot_keeping(&snapshot.styles, &protected);
         for line in &snapshot.lines {
             self.apply_line(line)?;
         }
@@ -901,7 +1033,8 @@ impl TerminalGrid {
         // Styles are resolved when frames are built, so applying the table
         // increment after the runs is safe even though runs reference it.
         let styles_overwritten = self.styles.would_overwrite(&delta.styles);
-        self.styles.apply_delta(&delta.styles);
+        let protected = self.referenced_style_ids();
+        self.styles.apply_delta_keeping(&delta.styles, &protected);
         if styles_overwritten {
             // A previously delivered style id changed value: every cached row
             // that may reference extended styles must re-resolve.
@@ -938,30 +1071,44 @@ impl TerminalGrid {
                 for (row, slots) in self.cells.iter().enumerate() {
                     cache.lines.push(DrawLine {
                         row: row as u16,
-                        spans: build_spans(slots, &self.styles),
+                        spans: build_spans(slots, &self.styles).into(),
                     });
                     cache.versions[row] = self.row_versions[row];
                 }
+                cache.frame_lines = None;
             } else {
+                let mut dirty = false;
                 for row in 0..rows {
                     if cache.versions[row] != self.row_versions[row] {
                         cache.lines[row] = DrawLine {
                             row: row as u16,
-                            spans: build_spans(&self.cells[row], &self.styles),
+                            spans: build_spans(&self.cells[row], &self.styles).into(),
                         };
                         cache.versions[row] = self.row_versions[row];
                         cache.rows_rebuilt += 1;
+                        dirty = true;
                     } else {
                         cache.rows_reused += 1;
                     }
                 }
+                if dirty {
+                    cache.frame_lines = None;
+                }
             }
+            let lines = match &cache.frame_lines {
+                Some(lines) => lines.clone(),
+                None => {
+                    let lines: Rc<[DrawLine]> = Rc::from(cache.lines.clone());
+                    cache.frame_lines = Some(lines.clone());
+                    lines
+                }
+            };
             return Frame {
                 seq: self.seq,
                 revision: self.revision,
                 cursor_row: self.cursor_row,
                 cursor_column: self.cursor_column,
-                lines: cache.lines.clone(),
+                lines,
             };
         }
         // Scrolled view: the retained history is a contiguous stream above the
@@ -981,7 +1128,7 @@ impl TerminalGrid {
         for (row, slots) in self.cells.iter().enumerate().take(live_take) {
             lines.push(DrawLine {
                 row: (hist_take + row) as u16,
-                spans: build_spans(slots, &self.styles),
+                spans: build_spans(slots, &self.styles).into(),
             });
         }
         Frame {
@@ -990,7 +1137,7 @@ impl TerminalGrid {
             // Out-of-range cursor hides it while viewing history.
             cursor_row: self.rows,
             cursor_column: self.cursor_column,
-            lines,
+            lines: Rc::from(lines),
         }
     }
 
@@ -1051,13 +1198,12 @@ impl TerminalGrid {
             }
             let line = DrawLine {
                 row: row as u16,
-                spans: spans_from_signature(&trimmed, &self.styles),
+                spans: spans_from_signature(&trimmed, &self.styles).into(),
             };
+            self.history_bytes = self.history_bytes.saturating_add(draw_line_bytes(&line));
             self.history.push_back(line);
         }
-        while self.history.len() > self.max_history {
-            self.history.pop_front();
-        }
+        self.trim_history();
         if self.history_offset > 0 {
             self.history_offset = (self.history_offset + k).min(self.history.len());
         }
@@ -1067,6 +1213,19 @@ impl TerminalGrid {
         for row in &mut self.cells {
             row.fill(CellSlot::default());
         }
+    }
+
+    /// Extended style ids referenced by the current visible cells.
+    fn referenced_style_ids(&self) -> HashSet<u32> {
+        let mut ids = HashSet::new();
+        for row in &self.cells {
+            for slot in row {
+                if let Some(id) = extended_style_id(slot.style) {
+                    ids.insert(id);
+                }
+            }
+        }
+        ids
     }
 
     fn apply_line(&mut self, line: &LineDelta) -> Result<(), RenderError> {
@@ -1089,13 +1248,11 @@ fn spans_from_signature(sig: &[(char, u32)], styles: &StyleTable) -> Vec<DrawSpa
         let style = sig[idx].1;
         let start_col = col;
         let mut text = String::new();
-        let mut keys = Vec::new();
         while idx < sig.len() && sig[idx].1 == style {
             let ch = sig[idx].0;
             let width = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1) as u16;
             if ch != ' ' || width > 0 {
                 text.push(ch);
-                keys.push(glyph_key(ch, style));
             }
             col = col.saturating_add(width.max(1));
             idx += 1;
@@ -1105,7 +1262,6 @@ fn spans_from_signature(sig: &[(char, u32)], styles: &StyleTable) -> Vec<DrawSpa
             text,
             style,
             resolved: styles.resolve(style),
-            glyph_keys: keys,
         });
     }
     out
@@ -1164,7 +1320,6 @@ fn build_spans(slots: &[CellSlot], styles: &StyleTable) -> Vec<DrawSpan> {
         let style = slot.style;
         let resolved = styles.resolve(style);
         let mut text = String::new();
-        let mut keys = Vec::new();
         let start_col = col as u16;
         while col < slots.len() {
             let s = &slots[col];
@@ -1177,10 +1332,9 @@ fn build_spans(slots: &[CellSlot], styles: &StyleTable) -> Vec<DrawSpan> {
             }
             text.push(s.ch);
             text.push_str(&s.combining);
-            keys.push(glyph_key(s.ch, style));
             col += 1;
         }
-        spans.push(DrawSpan { column: start_col, text, style, resolved, glyph_keys: keys });
+        spans.push(DrawSpan { column: start_col, text, style, resolved });
     }
     spans
 }
@@ -1192,7 +1346,6 @@ pub fn merge_spans(spans: &[DrawSpan]) -> Vec<DrawSpan> {
         if let Some(prev) = out.last_mut() {
             if prev.style == span.style && prev.column.saturating_add(prev.width()) == span.column {
                 prev.text.push_str(&span.text);
-                prev.glyph_keys.extend(span.glyph_keys.iter().copied());
                 continue;
             }
         }
@@ -1208,10 +1361,12 @@ pub fn clip_to_visible(lines: &[DrawLine], rows: u16) -> Vec<DrawLine> {
         .filter(|line| line.row < rows)
         .map(|line| DrawLine {
             row: line.row,
-            spans: merge_spans(&line.spans),
+            spans: merge_spans(&line.spans).into(),
         })
         .collect()
 }
 
+#[cfg(test)]
+mod render_perf_tests;
 #[cfg(test)]
 mod tests;

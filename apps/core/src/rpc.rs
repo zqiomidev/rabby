@@ -65,6 +65,28 @@ fn truncate_utf8_tail(text: &str, max_bytes: usize) -> (&str, bool) {
     (&text[cut..], true)
 }
 
+/// Streaming byte counter for measuring JSON serialization without allocating
+/// an output buffer (PERF-06).
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn json_serialized_len<T: serde::Serialize + ?Sized>(value: &T) -> usize {
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, value)
+        .map(|_| counter.0)
+        .unwrap_or(usize::MAX)
+}
+
 /// Keep a `session.history` response within the IPC frame limit. Extremely
 /// styled scrollback can serialize larger than `MAX_FRAME_BYTES`; drop the
 /// oldest lines (marking `truncated`) so the response never fails the writer
@@ -74,14 +96,68 @@ fn fit_history_frame(
 ) -> rabby_protocol::TerminalHistory {
     const MARGIN_BYTES: usize = 16 * 1024;
     let budget = rabby_protocol::MAX_FRAME_BYTES.saturating_sub(MARGIN_BYTES);
-    let serialized_len = |h: &rabby_protocol::TerminalHistory| {
-        serde_json::to_vec(h).map(|v| v.len()).unwrap_or(usize::MAX)
+    fit_history_frame_to_budget(history, budget)
+}
+
+/// Frame-fit selection with an explicit byte budget (unit-testable). Measures
+/// each line's JSON length once incrementally instead of re-serializing the
+/// whole history per binary-search probe, then keeps the newest suffix that
+/// fits.
+fn fit_history_frame_to_budget(
+    history: rabby_protocol::TerminalHistory,
+    budget: usize,
+) -> rabby_protocol::TerminalHistory {
+    let skeleton = |truncated: bool| rabby_protocol::TerminalHistory {
+        session_id: history.session_id.clone(),
+        seq: history.seq,
+        revision: history.revision,
+        cols: history.cols,
+        lines: Vec::new(),
+        styles: history.styles.clone(),
+        total_lines: history.total_lines,
+        truncated,
     };
-    if serialized_len(&history) <= budget {
+    let line_lens: Vec<usize> = history
+        .lines
+        .iter()
+        .map(json_serialized_len)
+        .collect();
+    let lines_total = line_lens
+        .iter()
+        .fold(0usize, |acc, len| acc.saturating_add(*len));
+    let commas = history.lines.len().saturating_sub(1);
+    let full_len = json_serialized_len(&skeleton(history.truncated))
+        .saturating_add(lines_total)
+        .saturating_add(commas);
+    if full_len <= budget {
         return history;
     }
+    let base_truncated = json_serialized_len(&skeleton(true));
+    if base_truncated > budget {
+        // Even the style table alone exceeds a frame (pathological history).
+        return rabby_protocol::TerminalHistory {
+            session_id: history.session_id,
+            seq: history.seq,
+            revision: history.revision,
+            cols: history.cols,
+            lines: Vec::new(),
+            styles: rabby_protocol::StyleTableUpdate::default(),
+            total_lines: history.total_lines,
+            truncated: true,
+        };
+    }
+    let mut keep = 0usize;
+    let mut used = base_truncated;
+    for len in line_lens.iter().rev() {
+        let add = len.saturating_add(if keep > 0 { 1 } else { 0 });
+        if used.saturating_add(add) > budget {
+            break;
+        }
+        used += add;
+        keep += 1;
+    }
     let total = history.lines.len();
-    let build = |keep: usize| rabby_protocol::TerminalHistory {
+    rabby_protocol::TerminalHistory {
         session_id: history.session_id.clone(),
         seq: history.seq,
         revision: history.revision,
@@ -90,24 +166,7 @@ fn fit_history_frame(
         styles: history.styles.clone(),
         total_lines: history.total_lines,
         truncated: true,
-    };
-    let (mut lo, mut hi) = (0usize, total);
-    while lo < hi {
-        let mid = lo + (hi - lo + 1) / 2;
-        if serialized_len(&build(mid)) <= budget {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
     }
-    let mut fitted = build(lo);
-    if serialized_len(&fitted) > budget {
-        // Even the style table alone exceeds a frame (pathological history).
-        fitted.lines.clear();
-        fitted.styles = rabby_protocol::StyleTableUpdate::default();
-        fitted.truncated = true;
-    }
-    fitted
 }
 
 pub const CAPABILITIES: &[&str] = &[

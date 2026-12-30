@@ -12,7 +12,7 @@ use rabby_logging::{
 use unicode_width::UnicodeWidthChar;
 
 use crate::{
-    glyph_key, DrawLine, DrawSpan, Frame, ResolvedStyle, StyleColor, StyleFlags,
+    DrawLine, DrawSpan, Frame, ResolvedStyle, StyleColor, StyleFlags,
 };
 
 /// A highlighted column range on one visible row. `rule` indexes
@@ -162,7 +162,7 @@ fn build_layout(line: &DrawLine) -> LineLayout {
     let mut pending_text = String::new();
     let mut pending_chars: Vec<usize> = Vec::new();
 
-    for span in &line.spans {
+    for span in line.spans.iter() {
         let mut col = span.column;
         for ch in span.text.chars() {
             char_bytes.push(text.len());
@@ -344,21 +344,12 @@ fn apply_spans_with_layout(
                 break;
             }
         }
-        let mut keys = Vec::new();
-        if let Some(base) = cell
-            .text
-            .chars()
-            .find(|ch| UnicodeWidthChar::width(*ch).unwrap_or(0) > 0)
-        {
-            keys.push(glyph_key(base, cell.style));
-        }
         if let Some(prev) = out.last_mut() {
             if prev.style == cell.style
                 && prev.resolved == resolved
                 && prev.column.saturating_add(prev.width()) == cell.col_start
             {
                 prev.text.push_str(&cell.text);
-                prev.glyph_keys.extend(keys);
                 continue;
             }
         }
@@ -367,10 +358,9 @@ fn apply_spans_with_layout(
             text: cell.text.clone(),
             style: cell.style,
             resolved,
-            glyph_keys: keys,
         });
     }
-    DrawLine { row: line.row, spans: out }
+    DrawLine { row: line.row, spans: out.into() }
 }
 
 /// Convenience: match and apply highlights for one line. Builds the text/cell
@@ -409,7 +399,8 @@ pub fn highlighted_frame(
             .lines
             .iter()
             .map(|line| highlighted_line(line, rules, overlays))
-            .collect(),
+            .collect::<Vec<_>>()
+            .into(),
     }
 }
 
@@ -425,22 +416,11 @@ mod tests {
     }
 
     fn span(col: u16, text: &str, style: u32, resolved: ResolvedStyle) -> DrawSpan {
-        let keys = text
-            .chars()
-            .filter(|c| UnicodeWidthChar::width(*c).unwrap_or(0) > 0)
-            .map(|c| glyph_key(c, style))
-            .collect();
-        DrawSpan {
-            column: col,
-            text: text.into(),
-            style,
-            resolved,
-            glyph_keys: keys,
-        }
+        DrawSpan { column: col, text: text.into(), style, resolved }
     }
 
     fn line(row: u16, spans: Vec<DrawSpan>) -> DrawLine {
-        DrawLine { row, spans }
+        DrawLine { row, spans: spans.into() }
     }
 
     fn rule(id: &str, pattern: &str, priority: i64, style: HighlightStyle) -> HighlightRule {
@@ -734,7 +714,8 @@ mod tests {
             lines: vec![
                 line(0, vec![span(0, "ok ERR done", 0, base_style())]),
                 line(1, vec![span(0, "plain", 0, base_style())]),
-            ],
+            ]
+            .into(),
         };
         let rules = set(&[rule(
             "err",

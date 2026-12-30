@@ -200,7 +200,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
   # 全局终端默认（GUI 消费；terminal Profile 自身仍可覆写自己的 terminal 段）
   terminal:
-    scrollback_lines: 10000      # 单个终端缓存行数（1000–100000；默认 10000；新会话生效；Profile 显式 terminal.scrollback_lines 可覆盖）
+    scrollback_lines: 10000      # 单个终端缓存行数（1000–100000；默认 10000；新会话生效；实际容量受单会话 12 MiB 字节预算封顶；Profile 显式 terminal.scrollback_lines 可覆盖）
     copy_on_select: false        # 选中文本后自动复制（设置 → 终端 / 剪贴板）
     right_click: menu            # off | menu（默认）| paste | clipboard（设置 → 终端 / 鼠标）
     paste_on_middle_click: false # 中间键粘贴
@@ -711,7 +711,7 @@ GUI 配置和连接页「内置」分组与顶部配置选择器都固定提供�
 | --- | --- | --- |
 | `cwd` | 用户主目录 | 初始工作目录 |
 | `env` | `{}` | 显式环境变量 |
-| `scrollback_lines` | 10000 | 滚动历史行数（1000–100000，缺省继承全局 `terminal.scrollback_lines`；Profile 显式覆盖优先于全局；实际容量按单会话 12 MiB 内存预算封顶；修改后对新打开会话生效，已打开会话保持原容量） |
+| `scrollback_lines` | 10000 | 滚动历史行数（1000–100000，缺省继承全局 `terminal.scrollback_lines`；Profile 显式覆盖优先于全局；Core 终端模型与 GUI 本地滚动缓冲各自按单会话 12 MiB 内存/估算字节预算封顶（`MAX_SCROLLBACK_BYTES` / `TerminalGrid::MAX_HISTORY_BYTES`，超限先淘汰最旧行），行数上限同时生效；修改后对新打开会话生效，已打开会话保持原容量） |
 | `encoding` | utf-8 | 显示编码（串口/Telnet 仅校验 `utf-8`，传输字节保持透明） |
 | `cursor_shape` | block | block（方块）/ beam（竖线）/ underline（下划线）；`kind: global` 的 `terminal` 段作为全局默认由 GUI 消费，Profile 自身段仍可覆写 |
 | `cursor_blink` | true | 光标闪烁；`kind: global` 的 `terminal` 段作为全局默认由 GUI 消费，Profile 自身段仍可覆写 |

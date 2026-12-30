@@ -12,6 +12,7 @@ mod chrome;
 mod controller;
 mod connection_dialogs;
 mod connections;
+mod highlight_cache;
 #[cfg(all(test, feature = "gpu-test"))]
 mod connections_ui_tests;
 mod about;
@@ -43,7 +44,6 @@ use gpui_platform::application;
 use rabby_protocol::{
     ProfileDocument, ProfileSummary, SessionInfo,
 };
-use rabby_logging::HighlightRuleCache;
 use rabby_terminal_input::EncodingConfig;
 use rabby_terminal_render::{Selection, TerminalGrid};
 use rabby_theme::{ResolvedTheme, ThemeRegistry};
@@ -484,7 +484,7 @@ pub struct GuiApp {
     pub(super) settings_save_in_flight: bool,
     /// Compiled `terminal_output` highlight rules, invalidated when the global
     /// Profile's `logging.highlights` changes (docs/08 §5 hot update).
-    pub(super) highlight_cache: HighlightRuleCache,
+    pub(super) highlight_cache: highlight_cache::GuiHighlightCache,
 
     // IPC
     pub(super) ipc: IpcClient,
@@ -665,7 +665,7 @@ impl GuiApp {
             settings_dirty: false,
             settings_save_at: None,
             settings_save_in_flight: false,
-            highlight_cache: HighlightRuleCache::new(),
+            highlight_cache: highlight_cache::GuiHighlightCache::new(),
             ipc,
             connection: ConnectionStatus::Connecting,
             pending: HashMap::new(),
@@ -956,7 +956,7 @@ impl GuiApp {
                                 app.cursor_blink_visible = true;
                                 cx.notify();
                             }
-                        } else if app.active_session_id().is_some() {
+                        } else if app.cursor_blink_should_animate() {
                             app.cursor_blink_visible = !app.cursor_blink_visible;
                             cx.notify();
                         }
