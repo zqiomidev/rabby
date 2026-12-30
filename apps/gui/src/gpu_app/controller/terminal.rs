@@ -426,7 +426,7 @@ impl GuiApp {
             return None;
         }
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
-            self.notice_error(t("notices.core_offline_paste"), cx);
+            self.notice_error(t("notices.daemon_offline_paste"), cx);
             return None;
         }
         Some(session_id)

@@ -18,31 +18,6 @@ gpu_app/settings/control.rs	中文（简体）
 gpu_app/settings/state.rs	secret://mcp/server/token 或自动生成的 Token
 gpu_app/settings_view/general.rs	中文（简体）
 gpu_app/settings_view/preview.rs	中文 符号 → => != ★ 日本語 🚀 🎉
-gpu_app/status_bar.rs	上行/下行速率；累计输入 {} / 输出 {}；控制事件 {}；带外应答 {}（{} 字节）
-gpu_app/status_bar.rs	命令栏
-gpu_app/status_bar.rs	失败
-gpu_app/status_bar.rs	已关闭
-gpu_app/status_bar.rs	已断开
-gpu_app/status_bar.rs	已连接
-gpu_app/status_bar.rs	开始录制
-gpu_app/status_bar.rs	录制
-gpu_app/status_bar.rs	录制中：点击暂停录制
-gpu_app/status_bar.rs	暂停
-gpu_app/status_bar.rs	暂停录制
-gpu_app/status_bar.rs	点击开始录制会话输出
-gpu_app/status_bar.rs	连接中
-gpu_app/status_bar.rs	连接信息：{target}（{profile_id}）
-gpu_app/status_bar.rs	重新连接
-gpu_app/status_bar.rs	重新连接当前会话
-gpu_app/status_bar.rs	重新连接当前会话（保留标签与输出）
-gpu_app/status_bar.rs	重连
-gpu_app/status_bar.rs	重连中
-gpu_app/term_menu.rs	全选
-gpu_app/term_menu.rs	复制
-gpu_app/term_menu.rs	查找
-gpu_app/term_menu.rs	清屏
-gpu_app/term_menu.rs	粘贴
-gpu_app/term_menu.rs	重新连接
 quick_commands.rs	帮助
 quick_commands.rs	快速命令
 quick_commands.rs	清屏
