@@ -1,8 +1,368 @@
 //! Pure helpers for the bottom command bar.
 
+use rabby_profile::model::QuickCommandNewline;
 use rabby_protocol::Target;
 use rabby_terminal_input::{encode_key, encode_paste, Key, KeyEvent};
 use rabby_ui_kit::{QuickChip, TargetSelector};
+
+/// Anchor keys for the bottom command bar's shared anchored dropdowns.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DockAnchor {
+    Group,
+}
+
+/// Bottom dock group switcher overlay state.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DockDropdown {
+    Group,
+}
+
+/// Automatic pause inserted between adjacent command lines on serial sessions.
+pub const SERIAL_LINE_DELAY_MS: u64 = 50;
+/// Maximum in-memory command history entries kept per tab.
+pub const COMMAND_HISTORY_CAPACITY: usize = 50;
+
+/// A single terminal write produced by parsing a quick command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandWrite {
+    pub bytes: Vec<u8>,
+    /// Delay before this write (explicit `\sNNN` or the serial line rhythm).
+    pub delay_before_ms: u64,
+}
+
+/// Parsed multi-write command ready for sequential `session.input` calls.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ParsedCommand {
+    pub writes: Vec<CommandWrite>,
+}
+
+impl ParsedCommand {
+    pub fn is_empty(&self) -> bool {
+        self.writes.is_empty()
+    }
+}
+
+/// Resolve the newline terminator for a quick command send.
+///
+/// Auto detection (docs/03 §9): serial -> `\r`; local bash/zsh -> `\n`; other
+/// local shells -> `\r\n`; SSH -> `\n`; WSL follows its shell (Linux default
+/// `\n`); Telnet -> `\r\n`.
+pub fn resolve_newline(
+    mode: QuickCommandNewline,
+    connection_type: Option<&str>,
+    shell_hint: Option<&str>,
+) -> &'static [u8] {
+    match mode {
+        QuickCommandNewline::Cr => b"\r",
+        QuickCommandNewline::Crlf => b"\r\n",
+        QuickCommandNewline::Lf => b"\n",
+        QuickCommandNewline::Auto => {
+            let kind = connection_type.unwrap_or_default().trim().to_ascii_lowercase();
+            let shell = shell_hint.unwrap_or_default().to_ascii_lowercase();
+            let posix_shell = shell.contains("bash") || shell.contains("zsh");
+            match kind.as_str() {
+                "serial" => b"\r",
+                "ssh" => b"\n",
+                "wsl" => {
+                    if posix_shell || shell.is_empty() {
+                        b"\n"
+                    } else {
+                        b"\r\n"
+                    }
+                }
+                "local" => {
+                    if posix_shell {
+                        b"\n"
+                    } else {
+                        b"\r\n"
+                    }
+                }
+                "telnet" => b"\r\n",
+                _ => {
+                    if posix_shell {
+                        b"\n"
+                    } else {
+                        b"\r\n"
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whether adjacent command lines must be separated by [`SERIAL_LINE_DELAY_MS`].
+pub fn has_serial_line_rhythm(connection_type: Option<&str>) -> bool {
+    connection_type
+        .map(|kind| kind.trim().eq_ignore_ascii_case("serial"))
+        .unwrap_or(false)
+}
+
+enum LexItem {
+    Byte(u8),
+    Delay(u64),
+}
+
+fn push_char_bytes(out: &mut Vec<LexItem>, ch: char) {
+    let mut buf = [0u8; 4];
+    for &byte in ch.encode_utf8(&mut buf).as_bytes() {
+        out.push(LexItem::Byte(byte));
+    }
+}
+
+fn hex_value(ch: char) -> Option<u8> {
+    ch.to_digit(16).map(|v| v as u8)
+}
+
+fn control_byte(ch: char) -> Option<u8> {
+    if !ch.is_ascii() {
+        return None;
+    }
+    match ch {
+        'A'..='Z' => Some(ch as u8 - b'A' + 1),
+        'a'..='z' => Some(ch as u8 - b'a' + 1),
+        '@' => Some(0x00),
+        '[' => Some(0x1b),
+        '\\' => Some(0x1c),
+        ']' => Some(0x1d),
+        '^' => Some(0x1e),
+        '_' => Some(0x1f),
+        '?' => Some(0x7f),
+        _ => None,
+    }
+}
+
+/// Parse `\r \n \t \xNN \sNNN \cX` (plus `\\ \0 \a \b \e \f \v \uNNNN`)
+/// into byte and delay tokens. Unknown escapes drop the backslash and keep
+/// the escaped character literal.
+fn lex_command(template: &str) -> Vec<LexItem> {
+    let chars: Vec<char> = template.chars().collect();
+    let mut out = Vec::with_capacity(chars.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch != '\\' {
+            push_char_bytes(&mut out, ch);
+            i += 1;
+            continue;
+        }
+        if i + 1 >= chars.len() {
+            out.push(LexItem::Byte(b'\\'));
+            break;
+        }
+        let next = chars[i + 1];
+        match next {
+            '\\' => {
+                out.push(LexItem::Byte(b'\\'));
+                i += 2;
+            }
+            'r' => {
+                out.push(LexItem::Byte(b'\r'));
+                i += 2;
+            }
+            'n' => {
+                out.push(LexItem::Byte(b'\n'));
+                i += 2;
+            }
+            't' => {
+                out.push(LexItem::Byte(b'\t'));
+                i += 2;
+            }
+            '0' => {
+                out.push(LexItem::Byte(0x00));
+                i += 2;
+            }
+            'a' => {
+                out.push(LexItem::Byte(0x07));
+                i += 2;
+            }
+            'b' => {
+                out.push(LexItem::Byte(0x08));
+                i += 2;
+            }
+            'e' => {
+                out.push(LexItem::Byte(0x1b));
+                i += 2;
+            }
+            'f' => {
+                out.push(LexItem::Byte(0x0c));
+                i += 2;
+            }
+            'v' => {
+                out.push(LexItem::Byte(0x0b));
+                i += 2;
+            }
+            'x' => {
+                if i + 3 < chars.len() {
+                    if let (Some(hi), Some(lo)) =
+                        (hex_value(chars[i + 2]), hex_value(chars[i + 3]))
+                    {
+                        out.push(LexItem::Byte((hi << 4) | lo));
+                        i += 4;
+                        continue;
+                    }
+                }
+                out.push(LexItem::Byte(b'x'));
+                i += 2;
+            }
+            'u' => {
+                if i + 5 < chars.len() {
+                    let hex: String = chars[i + 2..i + 6].iter().collect();
+                    if hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                        if let Some(value) = char::from_u32(
+                            u32::from_str_radix(&hex, 16).unwrap_or(0),
+                        ) {
+                            push_char_bytes(&mut out, value);
+                            i += 6;
+                            continue;
+                        }
+                    }
+                }
+                out.push(LexItem::Byte(b'u'));
+                i += 2;
+            }
+            'c' => {
+                if i + 2 < chars.len() {
+                    if let Some(byte) = control_byte(chars[i + 2]) {
+                        out.push(LexItem::Byte(byte));
+                        i += 3;
+                        continue;
+                    }
+                }
+                out.push(LexItem::Byte(b'c'));
+                i += 2;
+            }
+            's' => {
+                let mut end = i + 2;
+                let mut value: u64 = 0;
+                while end < chars.len() && chars[end].is_ascii_digit() {
+                    value = value
+                        .saturating_mul(10)
+                        .saturating_add(chars[end].to_digit(10).unwrap_or(0) as u64);
+                    end += 1;
+                }
+                if end > i + 2 {
+                    out.push(LexItem::Delay(value));
+                    i = end;
+                } else {
+                    out.push(LexItem::Byte(b's'));
+                    i += 2;
+                }
+            }
+            other => {
+                push_char_bytes(&mut out, other);
+                i += 2;
+            }
+        }
+    }
+    out
+}
+
+fn push_write(writes: &mut Vec<CommandWrite>, bytes: Vec<u8>, delay_before_ms: u64) {
+    if bytes.is_empty() {
+        return;
+    }
+    writes.push(CommandWrite {
+        bytes,
+        delay_before_ms,
+    });
+}
+
+fn take_pending_delay(
+    pending_delay: &mut u64,
+    preceded_by_line: &mut bool,
+    serial: bool,
+) -> u64 {
+    let explicit = std::mem::take(pending_delay);
+    let auto = if explicit == 0 && serial && *preceded_by_line {
+        SERIAL_LINE_DELAY_MS
+    } else {
+        0
+    };
+    *preceded_by_line = false;
+    explicit.saturating_add(auto)
+}
+
+/// Parse a quick-command template into sequential writes.
+///
+/// - Escapes are decoded (`\r \n \t \xNN \sNNN \cX`); `\sNNN` splits writes
+///   and records the delay.
+/// - Multi-line commands are split into line writes (no whole-block paste);
+///   a `\r\n` pair stays in one write.
+/// - When `serial` is true, adjacent line writes get a 50 ms delay unless an
+///   explicit `\sNNN` delay overrides that gap.
+/// - `auto_newline` appends `terminator` to the end (unless false).
+pub fn parse_command_template(
+    template: &str,
+    auto_newline: bool,
+    terminator: &[u8],
+    serial: bool,
+) -> ParsedCommand {
+    let mut items = lex_command(template);
+    if auto_newline {
+        for &byte in terminator {
+            items.push(LexItem::Byte(byte));
+        }
+    }
+    let mut writes: Vec<CommandWrite> = Vec::new();
+    let mut current: Vec<u8> = Vec::new();
+    let mut pending_delay: u64 = 0;
+    let mut preceded_by_line = false;
+    let mut i = 0;
+    while i < items.len() {
+        match items[i] {
+            LexItem::Delay(ms) => {
+                if !current.is_empty() {
+                    let delay = take_pending_delay(&mut pending_delay, &mut preceded_by_line, serial);
+                    push_write(&mut writes, std::mem::take(&mut current), delay);
+                }
+                pending_delay = pending_delay.saturating_add(ms);
+                preceded_by_line = false;
+                i += 1;
+            }
+            LexItem::Byte(b'\r') => {
+                current.push(b'\r');
+                if i + 1 < items.len() && matches!(items[i + 1], LexItem::Byte(b'\n')) {
+                    current.push(b'\n');
+                    i += 1;
+                }
+                let delay = take_pending_delay(&mut pending_delay, &mut preceded_by_line, serial);
+                push_write(&mut writes, std::mem::take(&mut current), delay);
+                preceded_by_line = true;
+                i += 1;
+            }
+            LexItem::Byte(b'\n') => {
+                current.push(b'\n');
+                let delay = take_pending_delay(&mut pending_delay, &mut preceded_by_line, serial);
+                push_write(&mut writes, std::mem::take(&mut current), delay);
+                preceded_by_line = true;
+                i += 1;
+            }
+            LexItem::Byte(byte) => {
+                current.push(byte);
+                i += 1;
+            }
+        }
+    }
+    if !current.is_empty() {
+        let delay = take_pending_delay(&mut pending_delay, &mut preceded_by_line, serial);
+        push_write(&mut writes, current, delay);
+    }
+    ParsedCommand { writes }
+}
+
+/// Compatibility helper for raw single-line input: parse with CR terminator
+/// and no escape decoding (`encode_paste` semantics).
+pub fn parse_plain_input(draft: &str) -> ParsedCommand {
+    let mut bytes = encode_paste(draft, false);
+    bytes.push(b'\r');
+    ParsedCommand {
+        writes: vec![CommandWrite {
+            bytes,
+            delay_before_ms: 0,
+        }],
+    }
+}
+
 
 /// How the command bar draft should be delivered to Core.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -271,6 +631,7 @@ pub fn builtin_quick_commands(
             needs_args: false,
             confirm: false,
             target: None,
+            auto_newline: true,
         },
         QuickChip {
             id: "builtin:hostname".into(),
@@ -279,6 +640,7 @@ pub fn builtin_quick_commands(
             needs_args: false,
             confirm: false,
             target: None,
+            auto_newline: true,
         },
     ]
 }
@@ -545,6 +907,7 @@ mod tests {
             needs_args,
             confirm: false,
             target: None,
+            auto_newline: true,
         }
     }
 
@@ -719,5 +1082,71 @@ mod tests {
         assert_eq!(cmds[1]["command"].as_str(), Some("echo b\necho c\n"));
         assert!(out.contains("terminal:\n  cwd: ~"));
         assert!(parsed["terminal"]["cwd"].is_null());
+    }
+
+    #[test]
+    fn newline_resolution_covers_auto_rules_and_explicit_modes() {
+        use QuickCommandNewline::*;
+        assert_eq!(resolve_newline(Auto, Some("serial"), None), b"\r");
+        assert_eq!(resolve_newline(Auto, Some("ssh"), None), b"\n");
+        assert_eq!(resolve_newline(Auto, Some("local"), Some("bash")), b"\n");
+        assert_eq!(resolve_newline(Auto, Some("local"), Some("git-bash")), b"\n");
+        assert_eq!(resolve_newline(Auto, Some("local"), Some("zsh")), b"\n");
+        assert_eq!(resolve_newline(Auto, Some("local"), Some("cmd.exe")), b"\r\n");
+        assert_eq!(resolve_newline(Auto, Some("local"), Some("pwsh")), b"\r\n");
+        assert_eq!(resolve_newline(Auto, Some("wsl"), None), b"\n");
+        assert_eq!(resolve_newline(Auto, Some("telnet"), None), b"\r\n");
+        assert_eq!(resolve_newline(Cr, Some("ssh"), None), b"\r");
+        assert_eq!(resolve_newline(Crlf, Some("serial"), None), b"\r\n");
+        assert_eq!(resolve_newline(Lf, Some("serial"), None), b"\n");
+        assert!(has_serial_line_rhythm(Some("serial")));
+        assert!(!has_serial_line_rhythm(Some("ssh")));
+    }
+
+    #[test]
+    fn command_parser_decodes_escapes_splits_lines_and_handles_delays() {
+        // Escapes: \t, \xNN, \cX and literal text.
+        let parsed = parse_command_template(r"A\t\x42\cC", false, b"\r", false);
+        assert_eq!(parsed.writes.len(), 1);
+        assert_eq!(parsed.writes[0].bytes, b"A\tB\x03");
+        assert_eq!(parsed.writes[0].delay_before_ms, 0);
+
+        // Multi-line + explicit delay: \sNNN splits writes.
+        let parsed = parse_command_template(r"cmd\r\s500cmd2\r", false, b"\r", true);
+        assert_eq!(parsed.writes.len(), 2);
+        assert_eq!(parsed.writes[0].bytes, b"cmd\r");
+        assert_eq!(parsed.writes[0].delay_before_ms, 0);
+        assert_eq!(parsed.writes[1].bytes, b"cmd2\r");
+        assert_eq!(parsed.writes[1].delay_before_ms, 500);
+
+        // CRLF stays in one write; serial inserts 50ms between lines.
+        let parsed = parse_command_template("cmd\r\nnext", false, b"\r", true);
+        assert_eq!(parsed.writes.len(), 2);
+        assert_eq!(parsed.writes[0].bytes, b"cmd\r\n");
+        assert_eq!(parsed.writes[0].delay_before_ms, 0);
+        assert_eq!(parsed.writes[1].bytes, b"next");
+        assert_eq!(parsed.writes[1].delay_before_ms, SERIAL_LINE_DELAY_MS);
+
+        // SSH/local (serial=false) has no line delay.
+        let parsed = parse_command_template("a\nb", false, b"\n", false);
+        assert_eq!(parsed.writes.len(), 2);
+        assert_eq!(parsed.writes[1].delay_before_ms, 0);
+
+        // Auto newline appends the detected terminator; unchecked does not.
+        let parsed = parse_command_template("echo hi", true, b"\r\n", false);
+        assert_eq!(parsed.writes.len(), 1);
+        assert_eq!(parsed.writes[0].bytes, b"echo hi\r\n");
+        let parsed = parse_command_template("echo hi", false, b"\r\n", false);
+        assert_eq!(parsed.writes[0].bytes, b"echo hi");
+
+        // Explicit delay overrides the automatic serial line gap.
+        let parsed = parse_command_template(r"a\r\s10b", false, b"\r", true);
+        assert_eq!(parsed.writes[1].delay_before_ms, 10);
+
+        // Unknown escape drops the backslash; trailing backslash is kept.
+        let parsed = parse_command_template(r"\q", false, b"", false);
+        assert_eq!(parsed.writes[0].bytes, b"q");
+        let parsed = parse_command_template("x\\", false, b"", false);
+        assert_eq!(parsed.writes[0].bytes, b"x\\");
     }
 }

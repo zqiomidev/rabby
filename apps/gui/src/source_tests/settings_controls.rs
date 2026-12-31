@@ -86,7 +86,7 @@ fn native_command_bar_and_logging_own_dock_and_status_segments() {
     assert!(!app.contains("command_bar_plugin_disabled"));
     assert!(!app.contains("logging_plugin_disabled"));
     assert!(bottom.contains("set_session_bottom_bar_visible"));
-    assert!(bottom.contains("display_quick_chips"));
+    assert!(bottom.contains("resolve_group_for"));
 
     // Status-bar right action order is strictly plugin-more -> native
     // segments (command-bar toggle then logging) -> external plugin segments
@@ -113,8 +113,8 @@ fn native_command_bar_and_logging_own_dock_and_status_segments() {
     assert!(status_bar.contains("status-recording"));
     assert!(status_bar.contains("status-baud"));
     assert!(status_bar.contains("status-reconnect"));
-    assert!(status_bar.contains("topbar.hide_command_bar"));
-    assert!(status_bar.contains("topbar.show_command_bar"));
+    assert!(status_bar.contains("topbar.hide_quick_commands"));
+    assert!(status_bar.contains("topbar.show_quick_commands"));
     assert!(!topbar.contains("toggle-bottom-bar"));
 
     // Settings → Plugins renders Core plugin.list rows (external + WASM)

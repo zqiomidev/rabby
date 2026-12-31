@@ -2,6 +2,7 @@
 //! picker/quick-dialogs, sessions, terminal interaction, theme and profiles.
 //! Methods remain inherent `GuiApp` methods so callers keep the same API.
 
+mod dock_layout;
 mod focus;
 mod history;
 mod input;

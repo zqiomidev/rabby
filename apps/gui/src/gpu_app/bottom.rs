@@ -1,41 +1,43 @@
-//! tmux-style bottom command dock: a flat, edge-to-edge panel with two stacked
-//! regions — bracketed monospace quick commands on top and the borderless
-//! command input below. Enter sends, Shift+Enter inserts a newline; there is no
-//! send button and no persistent key-hint strip. Quick commands can be
-//! added/edited through one shared two-field dialog (name + command). Resizable
-//! 96–320 px (default 108 px), hideable from the top bar; the segmented status
-//! bar below owns identity/actions. The quiet notice toast lives here too.
+//! Bottom command bar: a flat, edge-to-edge panel with a fixed button row on
+//! top (group switcher, quick-command buttons, add/manage/send actions) and an
+//! optional resizable one-shot command input below. The expanded state and the
+//! input height are remembered per terminal Profile in the quick-commands
+//! Profile (`ui.expanded_profiles` / `ui.send_input_expanded_profiles` /
+//! `ui.input_heights`). Quick commands send through the shared parsed send
+//! path; there is no persistent key-hint strip. The quiet notice toast lives
+//! here too.
 
 use gpui::{
-    div, px, AnyElement, AppContext as _, ClickEvent, Context, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window,
+    anchored, deferred, div, point, px, Anchor, AnyElement, AppContext as _, ClickEvent, Context,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window,
 };
 use rabby_theme::MetricsKey;
 use rabby_ui_kit::layout;
 
-use super::icons::{ui_icon_inline, IconTier};
+use super::icons::ui_icon_inline;
 use super::widgets::*;
 use super::util::{mono_font, rp, status_dot, tip, DragGhost};
-use super::{DragKind, GuiApp, NoticeKind};
+use super::{DragKind, GuiApp, NoticeKind, QuickCommandsSaveAction};
 use crate::i18n::{t, t_args};
-use crate::quickbar_logic::draft_args_hint;
+use crate::quickbar_logic::{draft_args_hint, DockAnchor, DockDropdown};
 
 impl GuiApp {
     pub(super) fn toggle_bottom_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.quick_commands_enabled() {
-            // Feature master switch off: keep per-session state untouched and
+            // Feature master switch off: keep per-profile state untouched and
             // never reveal a hidden dock.
             return;
         }
         let Some(active_id) = self.active_session_id() else {
             return;
         };
-        let visible = !self.quick_commands_store.visible_for(&active_id);
+        let visible = !self.bottom_bar_visible();
         self.set_session_bottom_bar_visible(&active_id, visible, cx);
         self.bottom_menu_open = false;
+        self.dock_dropdown = None;
         self.sync_command_rows(cx);
-        if visible {
+        if visible && self.bottom_input_expanded() {
             self.focus_command_input(window, cx);
         } else {
             self.focus_terminal(window, cx);
@@ -43,56 +45,254 @@ impl GuiApp {
         cx.notify();
     }
 
+    /// Expand/collapse the one-shot "send command" input area for the active
+    /// Profile (persisted per profile). Expanding focuses the input; collapsing
+    /// returns focus to the terminal.
+    pub(super) fn toggle_send_input_area(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.quick_commands_enabled() {
+            return;
+        }
+        let profile_id = self.quick_profile_id().unwrap_or_default();
+        let next = !self.quick_commands_store.send_input_visible_for(&profile_id);
+        self.quick_commands_store
+            .set_send_input_visible(&profile_id, next);
+        self.dock_dropdown = None;
+        self.persist_quick_commands_ui_change(cx);
+        self.sync_command_rows(cx);
+        if next {
+            self.focus_command_input(window, cx);
+        } else {
+            self.focus_terminal(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Bind the active Profile to a command group selected from the command
+    /// bar's group switcher (persisted in `groups[].sessions`).
+    fn select_dock_group_by_index(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let profile_id = self.quick_profile_id().unwrap_or_default();
+        let mut file = self.quick_commands_store.profile();
+        self.dock_dropdown = None;
+        let Some(group_id) = file.groups.get(idx).map(|group| group.id.clone()) else {
+            cx.notify();
+            return;
+        };
+        if profile_id.is_empty() {
+            cx.notify();
+            return;
+        }
+        for group in &mut file.groups {
+            group.sessions.retain(|id| id != &profile_id);
+        }
+        if let Some(group) = file.groups.iter_mut().find(|group| group.id == group_id) {
+            group.sessions.push(profile_id);
+        }
+        self.commit_quick_commands_profile(file, QuickCommandsSaveAction::UiState, cx);
+    }
+
     pub(super) fn render_bottom_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette();
-        let bottom_height = self.settings.layout.bottom_bar_height as f32;
+        let profile_id = self.quick_profile_id().unwrap_or_default();
+        let input_expanded = self.bottom_input_expanded();
+        let input_height = self.bottom_input_height();
+        let total_height = layout::QUICK_COMMANDS_ROW_HEIGHT as f32
+            + if input_expanded {
+                layout::BOTTOM_BAR_RESIZER_HEIGHT as f32 + input_height as f32
+            } else {
+                0.0
+            };
         let draft = self
             .command_input
             .as_ref()
             .map(|input| input.read(cx).value().to_string())
             .unwrap_or_else(|| self.quick_bar.draft.clone());
 
-        // Quick-command area: Profile chips, or two built-in fallbacks when the
-        // active Profile defines none. `+` opens the add dialog.
-        let chips: Vec<(String, String, bool, bool, String)> = self
-            .display_quick_chips()
-            .into_iter()
-            .map(|chip| (chip.id, chip.label, chip.needs_args, chip.confirm, chip.template))
-            .collect();
+        // Resolve the active command group once from the immutable Profile
+        // snapshot and derive chips directly (no group + command double clone
+        // per frame).
+        let file = self.quick_commands_store.profile_arc();
+        let active_group = if self.profile_is_bindable_session(&profile_id) {
+            let profile_group = self.profile_binding_group(&profile_id);
+            file.resolve_group_for(&profile_id, profile_group.as_deref())
+        } else {
+            file.groups
+                .iter()
+                .find(|group| group.id == file.default_group)
+                .or_else(|| file.groups.first())
+        };
+        let group_id = active_group
+            .map(|group| group.id.clone())
+            .unwrap_or_default();
+        let group_label = active_group
+            .map(|group| {
+                if group.name.trim().is_empty() {
+                    group.id.clone()
+                } else {
+                    group.name.clone()
+                }
+            })
+            .unwrap_or_else(|| t("settings.quick_commands.groups"));
+
+        // Command group switcher (shared anchored select; opens above the dock).
+        let group_open = self.dock_dropdown == Some(DockDropdown::Group);
+        let group_anchors = self.dock_anchors.clone();
+        let group_select = anchored_select(
+            &p,
+            "dock-group-select",
+            group_label,
+            Some(p.metric(MetricsKey::ControlWidthNumeric)),
+            group_open,
+            false,
+            false,
+            DockAnchor::Group,
+            group_anchors,
+            cx,
+            |this, cx| {
+                this.dock_dropdown = if this.dock_dropdown == Some(DockDropdown::Group) {
+                    None
+                } else {
+                    Some(DockDropdown::Group)
+                };
+                cx.notify();
+            },
+        );
+
+        let chips: Vec<rabby_ui_kit::QuickChip> = active_group
+            .map(|group| {
+                group
+                    .commands
+                    .iter()
+                    .filter(|item| item.enabled)
+                    .map(|item| rabby_ui_kit::QuickChip {
+                        id: item.id.clone(),
+                        label: item.name.clone().unwrap_or_else(|| item.id.clone()),
+                        template: item.command.clone(),
+                        needs_args: item.command.contains("${"),
+                        confirm: item
+                            .extra
+                            .get("confirm")
+                            .and_then(serde_yaml::Value::as_bool)
+                            .unwrap_or(false),
+                        target: None,
+                        auto_newline: item.auto_newline,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut chip_elements: Vec<AnyElement> = Vec::new();
-        for (chip_id, label, needs_args, confirm, template) in chips {
-            let click_id = chip_id.clone();
-            let edit_id = chip_id.clone();
-            let applied = self.applied_chip.as_deref() == Some(chip_id.as_str());
-            let direct = !needs_args && !confirm && !template.contains("${");
-            let preview = template.lines().next().unwrap_or("").to_string();
-            let mut chip_tip = if direct {
-                t_args("bottom.click_send", &[("cmd", preview)])
-            } else {
-                t_args("bottom.click_fill", &[("cmd", preview)])
-            };
-            if needs_args || template.contains("${") {
-                chip_tip.push_str(&t("bottom.needs_args"));
+        if self.quick_manage_mode {
+            for (idx, chip) in chips.iter().enumerate() {
+                let safe_id = chip.id.replace(':', "-");
+                let label = chip.label.clone();
+                let edit_id = chip.id.clone();
+                let delete_id = chip.id.clone();
+                let delete_group = group_id.clone();
+                let edit = row_icon_button(
+                    &p,
+                    format!("dock-manage-edit-{safe_id}-{idx}"),
+                    "edit",
+                    t("common.edit"),
+                    false,
+                    cx,
+                    move |this, window, cx| {
+                        this.open_quick_edit_dialog(&edit_id, window, cx);
+                    },
+                );
+                let delete = row_icon_button(
+                    &p,
+                    format!("dock-manage-delete-{safe_id}-{idx}"),
+                    "trash",
+                    t("common.delete"),
+                    true,
+                    cx,
+                    move |this, _window, cx| {
+                        this.request_delete_quick_command(&delete_group, &delete_id, cx);
+                    },
+                );
+                chip_elements.push(
+                    div()
+                        .id(SharedString::from(format!("dock-manage-item-{safe_id}")))
+                        .flex()
+                        .items_center()
+                        .gap(p.metric_rem(MetricsKey::SpaceXxs))
+                        .h(p.metric_rem(MetricsKey::IconButtonSizeSmall))
+                        .px(p.metric_rem(MetricsKey::SpaceSm))
+                        .flex_shrink_0()
+                        .rounded(p.metric_rem(MetricsKey::RadiusMd))
+                        .border(p.metric_rem(MetricsKey::BorderWidth))
+                        .border_color(p.border_default)
+                        .bg(p.bg_elevated)
+                        .child(
+                            div()
+                                .max_w(p.metric_rem(MetricsKey::ControlWidthNumeric))
+                                .truncate()
+                                .font_family(mono_font())
+                                .text_size(p.text_metric(MetricsKey::ChipFontSize))
+                                .text_color(p.text_primary)
+                                .child(SharedString::from(label)),
+                        )
+                        .child(edit)
+                        .child(delete)
+                        .into_any_element(),
+                );
             }
-            if confirm {
-                chip_tip.push_str(&t("bottom.needs_confirm"));
+            if chips.is_empty() {
+                chip_elements.push(
+                    div()
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
+                        .text_color(p.text_muted)
+                        .child(SharedString::from(t("bottom.empty")))
+                        .into_any_element(),
+                );
             }
-            chip_tip.push_str(&t("bottom.right_click_edit"));
-            let safe_id = chip_id.replace(':', "-");
-            chip_elements.push(chip(
-                &p,
-                format!("chip-{safe_id}"),
-                label,
-                applied,
-                Some(chip_tip),
-                cx,
-                move |this, window, cx| {
-                    this.on_chip_click(click_id.clone(), window, cx);
-                },
-                Some(Box::new(move |this, window, cx| {
-                    this.open_quick_edit_dialog(&edit_id, window, cx);
-                })),
-            ));
+        } else if chips.is_empty() {
+            chip_elements.push(
+                div()
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(t("bottom.empty")))
+                    .into_any_element(),
+            );
+        } else {
+            for (chip_id, label, needs_args, confirm, template) in chips
+                .into_iter()
+                .map(|chip| (chip.id, chip.label, chip.needs_args, chip.confirm, chip.template))
+            {
+                let click_id = chip_id.clone();
+                let edit_id = chip_id.clone();
+                let applied = self.applied_chip.as_deref() == Some(chip_id.as_str());
+                let direct = !needs_args && !confirm && !template.contains("${");
+                let action_hint = if direct {
+                    t_args("bottom.click_send", &[("cmd", template.clone())])
+                } else {
+                    t_args("bottom.click_fill", &[("cmd", template.clone())])
+                };
+                let mut tooltip = template.clone();
+                tooltip.push('\n');
+                tooltip.push_str(&action_hint);
+                if needs_args || template.contains("${") {
+                    tooltip.push_str(&t("bottom.needs_args"));
+                }
+                if confirm {
+                    tooltip.push_str(&t("bottom.needs_confirm"));
+                }
+                tooltip.push_str(&t("bottom.right_click_edit"));
+                let safe_id = chip_id.replace(':', "-");
+                chip_elements.push(chip(
+                    &p,
+                    format!("chip-{safe_id}"),
+                    label,
+                    applied,
+                    Some(tooltip),
+                    cx,
+                    move |this, window, cx| {
+                        this.on_chip_click(click_id.clone(), window, cx);
+                    },
+                    Some(Box::new(move |this, window, cx| {
+                        this.open_quick_edit_dialog(&edit_id, window, cx);
+                    })),
+                ));
+            }
         }
 
         // Parameter hints for `${arg}` placeholders (only while relevant).
@@ -113,47 +313,73 @@ impl GuiApp {
             .unwrap_or_default();
         let args_hint = draft_args_hint(&draft, &params);
 
-        let add_size = p.metric(MetricsKey::IconButtonSize);
-        let add_button = icon_button(
+        let add_button = compact_button(
             &p,
             "quick-add",
-            "plus",
-            IconButtonOptions {
-                width: add_size,
-                height: add_size,
-                tooltip: Some(t("bottom.add_quick")),
-                aria_label: Some(t("bottom.add_quick")),
-                outlined: true,
-                ..Default::default()
-            }
-            .tier(IconTier::Inline),
+            t("bottom.add_command"),
+            Some("plus"),
+            false,
+            true,
+            Some(t("bottom.add_command_tip")),
             cx,
             |this, window, cx| {
                 if this.quick_dialog.is_some() {
                     this.close_quick_dialog(window, cx);
                 } else {
-                    this.open_quick_add_dialog(window, cx);
+                    this.open_quick_add_command_dialog(window, cx);
                 }
             },
+        );
+        let manage_label = if self.quick_manage_mode {
+            t("bottom.manage_done")
+        } else {
+            t("bottom.manage")
+        };
+        let manage_button = compact_button(
+            &p,
+            "quick-manage",
+            manage_label,
+            Some("gear"),
+            self.quick_manage_mode,
+            true,
+            Some(t("bottom.manage_tip")),
+            cx,
+            |this, _window, cx| {
+                this.quick_manage_mode = !this.quick_manage_mode;
+                cx.notify();
+            },
+        );
+        let send_button = compact_button(
+            &p,
+            "quick-send-toggle",
+            t("bottom.send_command"),
+            Some("send"),
+            input_expanded,
+            true,
+            Some(t("bottom.send_command_tip")),
+            cx,
+            |this, window, cx| this.toggle_send_input_area(window, cx),
         );
 
         let quick_row = div()
             .h(rp(layout::QUICK_COMMANDS_ROW_HEIGHT as f32))
             .flex()
             .items_center()
-            .gap(p.metric_rem(MetricsKey::SpaceXs))
+            .gap(p.metric_rem(MetricsKey::SpaceSm))
             .px(p.metric_rem(MetricsKey::ListRowPaddingX))
             .flex_shrink_0()
             .border_b(p.metric_rem(MetricsKey::BorderWidth))
             .border_color(p.border_subtle)
+            .child(group_select)
             .child(
                 div()
+                    .id("dock-chips")
                     .flex()
                     .items_center()
                     .gap(p.metric_rem(MetricsKey::SpaceSm))
                     .flex_1()
                     .min_w(rp(0.0))
-                    .overflow_hidden()
+                    .overflow_x_scroll()
                     .children(chip_elements),
             )
             .children(args_hint.map(|hint| {
@@ -166,10 +392,47 @@ impl GuiApp {
                     .text_color(p.warning)
                     .child(SharedString::from(hint))
             }))
-            .child(add_button);
+            .child(add_button)
+            .child(manage_button)
+            .child(send_button);
+
+        let resizer = input_expanded.then(|| {
+            let profile_reset = profile_id.clone();
+            div()
+                .id("bottom-resizer")
+                .key_context("CommandBar")
+                .flex()
+                .items_center()
+                .justify_center()
+                .h(rp(layout::BOTTOM_BAR_RESIZER_HEIGHT as f32))
+                .w_full()
+                .flex_shrink_0()
+                .cursor_row_resize()
+                .hover(|s| s.bg(p.accent))
+                .on_drag(DragKind::BottomBarResize, move |_drag, _offset, _window, cx| {
+                    cx.new(|_| DragGhost::resize(&p))
+                })
+                .on_click(cx.listener(move |this, ev: &ClickEvent, _window, cx| {
+                    if ev.click_count() >= 2 {
+                        this.quick_commands_store.set_input_height(
+                            &profile_reset,
+                            crate::quick_commands::DEFAULT_INPUT_HEIGHT,
+                        );
+                        this.persist_quick_commands_ui_change(cx);
+                        this.sync_command_rows(cx);
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    div()
+                        .w(p.metric_rem(MetricsKey::IconButtonSize))
+                        .h(p.metric_rem(MetricsKey::SpaceXxs))
+                        .rounded_full()
+                        .bg(p.border_subtle),
+                )
+        });
 
         let command_input = self.command_input.clone();
-        let show_input = self.quick_commands_store.show_input();
         let input_row = div()
             .flex()
             .flex_1()
@@ -209,48 +472,111 @@ impl GuiApp {
                     .flex()
                     .flex_col()
                     .flex_shrink_0()
-                    .h(rp(bottom_height))
+                    .h(rp(total_height))
                     .bg(p.bg_surface)
                     .border_t(p.metric_rem(MetricsKey::BorderWidth))
                     .border_color(p.border_subtle)
                     .overflow_hidden()
-                    // Top resize handle (drag 96–320 px, double click resets to default).
-                    .child(
-                        div()
-                            .id("bottom-resizer")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .h(p.metric_rem(MetricsKey::SpaceXs))
-                            .w_full()
-                            .cursor_row_resize()
-                            .hover(|s| s.bg(p.accent))
-                            .on_drag(DragKind::BottomBarResize, move |_drag, _offset, _window, cx| {
-                                cx.new(|_| DragGhost::resize(&p))
-                            })
-                            .on_click(cx.listener(|this, ev: &ClickEvent, _window, cx| {
-                                if ev.click_count() >= 2 {
-                                    this.settings
-                                        .layout
-                                        .set_bottom_bar_height(layout::BOTTOM_BAR_DEFAULT_HEIGHT);
-                                    this.mark_settings_dirty();
-                                    this.sync_command_rows(cx);
-                                    this.save_settings_now(cx);
-                                    cx.notify();
-                                }
-                            }))
-                            .child(
-                                div()
-                                    .w(p.metric_rem(MetricsKey::IconButtonSize))
-                                    .h(p.metric_rem(MetricsKey::SpaceXxs))
-                                    .rounded_full()
-                                    .bg(p.border_subtle),
-                            ),
-                    )
+                    .children(resizer)
                     .child(quick_row)
-                    .children(show_input.then_some(input_row)),
+                    .children(input_expanded.then_some(input_row)),
             )
             .into_any_element()
+    }
+
+    /// Group switcher dropdown rendered at the root (opens above the dock).
+    pub(super) fn render_bottom_group_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.dock_dropdown != Some(DockDropdown::Group)
+            || self.settings_ui.is_open()
+            || !self.bottom_bar_visible()
+        {
+            return None;
+        }
+        let p = self.palette();
+        let (vw, vh) = self.viewport;
+        let file = self.quick_commands_store.profile_arc();
+        let active_group_id = self.active_command_group().map(|group| group.id).unwrap_or_default();
+        let options: Vec<DropdownItem> = file
+            .groups
+            .iter()
+            .map(|group| DropdownItem {
+                label: group.name.clone(),
+                description: (group.id == file.default_group)
+                    .then(|| t("settings.quick_commands.default_badge")),
+                selected: group.id == active_group_id,
+                header: false,
+            })
+            .collect();
+        let anchor = self.dock_anchors.borrow().get(&DockAnchor::Group).copied();
+        let width = anchor
+            .map(|bounds| f32::from(bounds.size.width))
+            .unwrap_or(p.metric(MetricsKey::ControlWidthNumeric));
+        let panel = dropdown_panel(
+            &p,
+            "dock-group-dropdown",
+            "dock-group-dropdown-row",
+            width,
+            p.metric(MetricsKey::DropdownMaxHeight),
+            options,
+            None,
+            cx,
+            move |this, idx, _label, _window, cx| {
+                this.select_dock_group_by_index(idx, cx);
+            },
+        );
+        let snap_margin = p.metric(MetricsKey::SpaceSm);
+        let offset = p.metric(MetricsKey::DropdownOffsetY);
+        let menu = match anchor {
+            Some(target) => deferred(
+                anchored()
+                    .attach(target, Anchor::TopLeft)
+                    .anchor(Anchor::BottomLeft)
+                    .offset(point(px(0.), px(-offset)))
+                    .snap_to_window_with_margin(px(snap_margin))
+                    .child(panel),
+            )
+            .with_priority(10)
+            .into_any_element(),
+            None => deferred(
+                anchored()
+                    .position(point(
+                        px(p.metric(MetricsKey::SpaceMd)),
+                        px((vh - p.metric(MetricsKey::SpaceXl)).max(0.0)),
+                    ))
+                    .snap_to_window_with_margin(px(snap_margin))
+                    .child(panel),
+            )
+            .with_priority(10)
+            .into_any_element(),
+        };
+        let close_left = |this: &mut GuiApp,
+                          _event: &gpui::MouseDownEvent,
+                          _window: &mut Window,
+                          cx: &mut Context<GuiApp>| {
+            this.dock_dropdown = None;
+            cx.notify();
+        };
+        let close_right = |this: &mut GuiApp,
+                           _event: &gpui::MouseDownEvent,
+                           _window: &mut Window,
+                           cx: &mut Context<GuiApp>| {
+            this.dock_dropdown = None;
+            cx.notify();
+        };
+        Some(
+            div()
+                .id("bottom-group-dropdown-backdrop")
+                .absolute()
+                .left(rp(0.0))
+                .top(rp(0.0))
+                .w(px(vw))
+                .h(px(vh))
+                .occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(close_left))
+                .on_mouse_down(MouseButton::Right, cx.listener(close_right))
+                .child(menu)
+                .into_any_element(),
+        )
     }
 
     pub(super) fn render_quick_dialog_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -268,6 +594,7 @@ impl GuiApp {
         let error = dialog.error.clone();
         let name_input = self.quick_name_input.clone();
         let command_input = self.quick_command_input.clone();
+        let auto_newline = dialog.auto_newline;
 
         let mut body = div()
             .flex()
@@ -304,8 +631,28 @@ impl GuiApp {
                             id: Some("quick-dialog-command".into()),
                             ..Default::default()
                         },
-                    )),
-            );
+                    ))
+                    .child(
+                        div()
+                            .text_size(p.text_metric(MetricsKey::TextDesc))
+                            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                            .text_color(p.text_muted)
+                            .child(SharedString::from(t("settings.quick_commands.escape_hint"))),
+                    ),
+            )
+            .child(checkbox(
+                &p,
+                "quick-dialog-auto-newline",
+                t("settings.quick_commands.field.auto_newline"),
+                auto_newline,
+                cx,
+                |this, _window, cx| {
+                    if let Some(d) = this.quick_dialog.as_mut() {
+                        d.auto_newline = !d.auto_newline;
+                    }
+                    cx.notify();
+                },
+            ));
         if let Some(message) = error {
             body = body.child(
                 div()

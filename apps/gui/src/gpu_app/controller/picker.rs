@@ -19,7 +19,6 @@ use crate::ipc_client::ConnectionStatus;
 use crate::profile_parse::{
     parse_global_profiles_ui, ProfileMeta,
 };
-use crate::quickbar_logic::encode_command_input;
 
 
 impl GuiApp {
@@ -515,6 +514,12 @@ impl GuiApp {
         // Templates with arguments or a confirm flag need review/input first.
         if chip.needs_args || chip.template.contains("${") || chip.confirm {
             let template = chip.template.clone();
+            let profile_id = self.quick_profile_id().unwrap_or_default();
+            if !self.quick_commands_store.send_input_visible_for(&profile_id) {
+                self.quick_commands_store
+                    .set_send_input_visible(&profile_id, true);
+                self.persist_quick_commands_ui_change(cx);
+            }
             self.quick_bar.draft = template.clone();
             self.applied_chip = if is_builtin { None } else { Some(chip_id) };
             if let Some(input) = &self.command_input {
@@ -524,7 +529,7 @@ impl GuiApp {
             cx.notify();
             return;
         }
-        // Plain quick command: send raw bytes through the GUI Core client
+        // Plain quick command: send parsed writes through the GUI Core client
         // (`source=gui`).
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.notice_error(t("notices.daemon_offline_send"), cx);
@@ -545,10 +550,18 @@ impl GuiApp {
             Target::Active => Target::Session(active_id.clone()),
             other => other,
         };
-        let bytes = encode_command_input(&command);
-        let rid = self.ipc.session_input(&active_id, cmd_target, &bytes);
-        self.track(rid, Pending::SessionInput { session_id: active_id });
-        self.command_history.record(&command);
+        let parsed = self.parse_command_for_session(&active_id, &command, chip.auto_newline);
+        if parsed.is_empty() {
+            return;
+        }
+        self.send_session_input_writes(
+            active_id.clone(),
+            cmd_target,
+            parsed.writes,
+            cx,
+        );
+        let history_key = active_id.clone();
+        self.record_command_history(&history_key, &command);
         self.applied_chip = None;
         cx.notify();
     }

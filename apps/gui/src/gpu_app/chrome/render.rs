@@ -93,8 +93,8 @@ impl GuiApp {
     }
 
     pub(crate) fn sync_command_rows(&mut self, cx: &mut Context<Self>) {
-        let cmd_height = self.settings.layout.input_block_height();
-        let rows = (((cmd_height.saturating_sub(14)) as f32 / 18.0).floor() as usize).clamp(2, 12);
+        let cmd_height = self.bottom_input_height();
+        let rows = (((cmd_height.saturating_sub(14)) as f32 / 18.0).floor() as usize).clamp(2, 32);
         if rows != self.command_max_rows {
             self.command_max_rows = rows;
             if let Some(input) = &self.command_input {

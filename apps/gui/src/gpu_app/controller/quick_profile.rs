@@ -69,7 +69,7 @@ impl GuiApp {
     }
 
     /// Refresh UI derived from the quick-commands Profile (dock chips, picker,
-    /// selected group, open dialogs).
+    /// selected group, open dialogs, per-profile dock visibility).
     pub(crate) fn on_quick_commands_profile_changed(&mut self, cx: &mut Context<Self>) {
         self.quick_bar.set_chips(Vec::new());
         self.applied_chip = None;
@@ -77,6 +77,8 @@ impl GuiApp {
         if !profile.enabled {
             self.bottom_menu_open = false;
             self.quick_dialog = None;
+            self.dock_dropdown = None;
+            self.quick_manage_mode = false;
         }
         if !profile
             .groups
@@ -85,7 +87,63 @@ impl GuiApp {
         {
             self.settings_ui.config_panels.cmd_group = profile.default_group.clone();
         }
+        if let Some(group_id) = self.settings_ui.config_panels.cmd_rename_group.clone() {
+            if !profile.groups.iter().any(|group| group.id == group_id) {
+                self.settings_ui.config_panels.cmd_rename_group = None;
+                let key = format!("cmd-g-name-{group_id}");
+                self.settings_ui.config_panels.values.remove(&key);
+                self.settings_ui.config_panels.inputs.remove(&key);
+            }
+        }
+        self.sync_bottom_bar_visibility_from_profile();
+        self.sync_command_rows(cx);
         self.refresh_quick_picker_items();
+        cx.notify();
+    }
+
+    /// Push per-profile command-bar expansion preferences into each session's
+    /// cached `bottom_bar_visible` flag (used by layout/focus checks).
+    pub(crate) fn sync_bottom_bar_visibility_from_profile(&mut self) {
+        let mut updates: Vec<(String, bool)> = Vec::new();
+        for (id, session) in &self.sessions {
+            let profile_id = session.info.profile_id.trim();
+            updates.push((id.clone(), self.quick_commands_store.visible_for(profile_id)));
+        }
+        for (id, visible) in updates {
+            if let Some(session) = self.sessions.get_mut(&id) {
+                session.bottom_bar_visible = visible;
+            }
+        }
+    }
+
+    /// Persist the current in-memory quick-commands Profile (after mutating UI
+    /// preferences in the store) through the serialized Core save queue.
+    pub(crate) fn persist_quick_commands_ui_change(&mut self, cx: &mut Context<Self>) {
+        self.quick_bar.set_chips(Vec::new());
+        self.applied_chip = None;
+        self.sync_bottom_bar_visibility_from_profile();
+        self.quick_ui_save_at = None;
+        self.quick_commands_save_queue.push(QuickCommandsSaveAction::UiState);
+        self.drive_quick_commands_save(cx);
+        cx.notify();
+    }
+
+    /// Debounce dragged input-height writes (each drag move mutates the local
+    /// Profile immediately; persistence happens after the drag settles).
+    pub(crate) fn schedule_quick_commands_ui_save(&mut self, cx: &mut Context<Self>) {
+        self.quick_ui_save_at = Some(Instant::now());
+        self.sync_bottom_bar_visibility_from_profile();
+        self.sync_command_rows(cx);
+        let at = self.quick_ui_save_at;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.quick_ui_save_at == at {
+                    app.persist_quick_commands_ui_change(cx);
+                }
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -109,6 +167,8 @@ impl GuiApp {
         self.applied_chip = None;
         if !sanitized.enabled {
             self.bottom_menu_open = false;
+            self.dock_dropdown = None;
+            self.quick_manage_mode = false;
             if !matches!(action, QuickCommandsSaveAction::Dialog { .. }) {
                 self.quick_dialog = None;
             }
@@ -122,6 +182,8 @@ impl GuiApp {
         {
             self.settings_ui.config_panels.cmd_group = sanitized.default_group.clone();
         }
+        self.sync_bottom_bar_visibility_from_profile();
+        self.sync_command_rows(cx);
         self.quick_commands_save_queue.push(action);
         self.drive_quick_commands_save(cx);
         cx.notify();
@@ -255,10 +317,17 @@ impl GuiApp {
                     self.quick_dialog = None;
                     self.quick_bar.set_chips(Vec::new());
                     self.applied_chip = None;
+                    if origin == QuickDialogOrigin::Bottom {
+                        // Saving from the dock returns to run mode.
+                        self.quick_manage_mode = false;
+                    }
+                    let profile_id = self.quick_profile_id().unwrap_or_default();
                     self.pending_focus = Some(
                         if origin == QuickDialogOrigin::Settings || self.settings_ui.is_open() {
                             FocusTarget::Root
-                        } else if self.bottom_bar_visible() {
+                        } else if self.bottom_bar_visible()
+                            && self.quick_commands_store.send_input_visible_for(&profile_id)
+                        {
                             FocusTarget::Command
                         } else {
                             FocusTarget::Terminal
@@ -276,6 +345,7 @@ impl GuiApp {
                         );
                     }
                 }
+                QuickCommandsSaveAction::UiState => {}
                 QuickCommandsSaveAction::ResetDefaults => {}
             }
         }
@@ -315,7 +385,8 @@ impl GuiApp {
                     &[("message", message.to_string())],
                 ),
                 QuickCommandsSaveAction::Commit
-                | QuickCommandsSaveAction::ToggleEnabled { .. } => t_args(
+                | QuickCommandsSaveAction::ToggleEnabled { .. }
+                | QuickCommandsSaveAction::UiState => t_args(
                     "settings.quick_commands.save_failed",
                     &[("message", message.to_string())],
                 ),

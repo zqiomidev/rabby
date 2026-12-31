@@ -445,6 +445,10 @@ fn parse_quick_chips(value: &Value) -> Vec<QuickChip> {
             let has_parameters = item.get("parameters").and_then(Value::as_sequence).is_some_and(|p| !p.is_empty());
             let needs_args = has_parameters || template.contains("${");
             let confirm = item.get("confirm").and_then(Value::as_bool).unwrap_or(false);
+            let auto_newline = item
+                .get("auto_newline")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
             let target = item
                 .get("target")
                 .and_then(Value::as_str)
@@ -453,7 +457,7 @@ fn parse_quick_chips(value: &Value) -> Vec<QuickChip> {
                     "all-splits" => Some(Target::AllSplits),
                     _ => None,
                 });
-            Some(QuickChip { id, label, template, needs_args, confirm, target })
+            Some(QuickChip { id, label, template, needs_args, confirm, target, auto_newline })
         })
         .collect()
 }

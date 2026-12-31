@@ -79,7 +79,7 @@ keymap:
             parsed.layout.open_profiles,
             vec!["gui-local".to_string(), "gui-second".to_string()]
         );
-        assert_eq!(parsed.layout.bottom_bar_height, 108);
+        assert_eq!(parsed.layout.bottom_bar_height, 140);
         assert!(!parsed.layout.bottom_bar_hidden);
         // Ligatures are opt-out via app.font.ligatures.
         let no_liga = parse_global_settings("app:\n  font:\n    ligatures: false\n");
@@ -91,7 +91,7 @@ keymap:
         let yaml = "schema_version: 1\nid: global\nkind: global\n# keep heading\nworkspace:\n  restore_layout: false\n  bottom_bar_height: 200\n  bottom_bar_hidden: true\n  bottom_bar_visible_sessions: [\"s-old-1\"] # keep inline\n";
         let parsed = parse_global_settings(yaml);
         assert!(!parsed.restore_layout);
-        assert_eq!(parsed.layout.bottom_bar_height, 108);
+        assert_eq!(parsed.layout.bottom_bar_height, 140);
         // Per-session dock state is not geometry and survives restore_layout=false.
         assert_eq!(parsed.bottom_bar_visible_sessions, vec!["s-old-1".to_string()]);
 
@@ -270,7 +270,7 @@ keymap:
         let layout = WorkspaceLayout::default();
         let patched = patch_global_workspace(existing, &layout);
         let parsed = parse_global_settings(&patched);
-        assert_eq!(parsed.layout.bottom_bar_height, 108);
+        assert_eq!(parsed.layout.bottom_bar_height, 140);
         assert!(!parsed.layout.bottom_bar_hidden);
         assert!(patched.contains("bottom_bar_hidden: false"));
         assert!(patched.contains("other:\n  x: 1"));
