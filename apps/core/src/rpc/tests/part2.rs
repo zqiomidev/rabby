@@ -221,15 +221,14 @@ async fn session_logging_writes_timestamp_template_and_group_directory() {
         .lines()
         .find(|line| line.contains(marker))
         .expect("marker line present");
-    // `<epoch> <YYYY-MM-DD> <HH:MM:SS> Z INFO output ...`
-    let parts: Vec<&str> = marker_line.splitn(6, ' ').collect();
-    assert_eq!(parts.len(), 6, "{marker_line}");
+    // `<epoch> <YYYY-MM-DD> <HH:MM:SS> Z <message>`
+    let parts: Vec<&str> = marker_line.splitn(5, ' ').collect();
+    assert_eq!(parts.len(), 5, "{marker_line}");
     assert!(parts[0].chars().all(|c| c.is_ascii_digit()), "{marker_line}");
     assert_eq!(parts[1].len(), 10, "{marker_line}");
     assert_eq!(parts[2].len(), 8, "{marker_line}");
     assert_eq!(parts[3], "Z", "{marker_line}");
-    assert_eq!(parts[4], "INFO", "{marker_line}");
-    assert!(parts[5].starts_with("output "), "{marker_line}");
+    assert!(parts[4].contains(marker), "{marker_line}");
 }
 
 

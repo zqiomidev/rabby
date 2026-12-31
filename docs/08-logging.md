@@ -31,11 +31,11 @@ related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
 
 ## 2. 时间戳与格式
 
-- 默认 RFC 3339；`timezone: local | utc`。文本前缀 `<timestamp> <LEVEL> <component> <message>`；JSONL 字段 `ts/level/component/session_id/message`。
+- 默认 RFC 3339；`timezone: local | utc`。`text` 格式为 `<timestamp> <message>`（只加配置的时间戳，不附带 `INFO`/流名等前缀）；JSONL 字段 `ts/level/component/session_id/message`。
 - 会话日志格式：`text`（默认）| `raw`（原始输出字节）| `jsonl`；时间戳按写入块生成，不依赖文件 mtime。
 - 内容时间戳模板 `logging.sessions.timestamp_template`（默认 `{rfc3339}`）：支持 `{rfc3339}`（含毫秒与偏移，如 `2026-12-23T21:30:00.123+08:00` / UTC 为 `Z`）、`{date}`（`YYYY-MM-DD`）、`{time}`（`HH:MM:SS`）、`{time_ms}`（`HH:MM:SS.mmm`）、`{offset}`（`+HH:MM` 或 `Z`）、`{epoch}`（Unix 秒）、`{epoch_ms}`（Unix 毫秒）；字面量可自由组合，未知变量、未闭合花括号、控制字符或超长（>128 字符）由 `profile.validate` 报 `profile.semantic.logging_timestamp_template`。`runtime.logging.timestamps` / `runtime.logging.timestamp_template` 可按 Profile 覆盖；`timezone` 始终作用于模板中所有日期/时间/偏移变量。
 - **`raw` 语义**：逐字节原样写入终端输出（不含时间戳、不跳过空行、不做换行归一化、不剥离 ANSI）；`timestamps` / `timestamp_template` / `skip_empty_lines` / `strip_ansi` 仅对 `text`/`jsonl` 生效，GUI 在 `raw` 下隐藏这些控件避免无效设置（`strip_ansi` 在 GUI 为二选一「去掉 / 不去掉」）。需要时间戳或清洗输出请选择 `text` 或 `jsonl`。
-- **ANSI/控制序列剥离**：`logging.sessions.strip_ansi`（默认 `true`）仅对 `text`/`jsonl` 生效：写入前经 `crates/logging/src/ansi.rs` 纯函数状态机移除 CSI（`ESC [` / C1 `U+009B`）、OSC（BEL/ST 终止）、DCS/SOS/PM/APC（ST 终止）及两字节/中间态 ESC 序列（如字符集 `ESC ( B`），状态跨输出块边界保持；普通文本、换行、制表符与 Unicode 原样保留。`raw` 忽略该开关并逐字节写入。
+- **ANSI/控制序列剥离**：`logging.sessions.strip_ansi`（默认 `true`）仅对 `text`/`jsonl` 生效：写入前经 `crates/logging/src/ansi.rs` 纯函数状态机移除 CSI（`ESC [` / C1 `U+009B`）、OSC（BEL/ST 终止）、DCS/SOS/PM/APC（ST 终止）及两字节/中间态 ESC 序列（如字符集 `ESC ( B`），状态跨输出块边界保持；同时按终端行编辑语义应用退格（`0x08` 删除当前行前一字符）并忽略其余非制表 C0 控制字符/`0x7f`；普通文本、换行、制表符与 Unicode 原样保留。`raw` 忽略该开关并逐字节写入。
 - 文件名模板 `logging.sessions.filename_template`（默认 `{profile}-{session}`）定义日志文件名主干（不含目录与 `.log` 扩展名），在打开会话日志时渲染：支持 `{profile}`（清洗后的 Profile id）、`{session}`（清洗后的会话 id）、`{group}`（分组目录名，规则见 §3）、`{date}`（`YYYY-MM-DD`）、`{time}`（`HH-MM-SS`）、`{timestamp}`（`YYYY-MM-DDTHH-MM-SS`，均为日志 `timezone` 下的文件系统安全格式）。字面量只允许字母/数字/`-`/`_`/`.`，禁止路径分隔符、`..`、首尾 `.`、控制字符与未知/畸形变量（`profile.semantic.logging_filename_template`）；GUI 内联提示错误。渲染后的名称若与既有活跃文件 `<stem>.log` 冲突，会自动追加 `-2`、`-3`… 后缀，绝不覆盖或续写既有文件；内容文件名时间戳与内容时间戳解耦。
 
 ## 3. 轮转与保留与目录分组
