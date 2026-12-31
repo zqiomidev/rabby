@@ -128,6 +128,7 @@ fn qc() -> QuickCommand {
         command: "./deploy.sh ${environment} ${tag}".into(),
         description: None,
         enabled: true,
+        auto_newline: true,
         parameters: vec![
             QuickCommandParam {
                 name: "environment".into(),

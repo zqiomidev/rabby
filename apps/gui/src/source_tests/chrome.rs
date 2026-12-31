@@ -204,9 +204,8 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(bottom.contains(".border_t(p.metric_rem(MetricsKey::BorderWidth))"));
     assert!(!bottom.contains("rounded(px(12.))"));
     assert!(!bottom.contains("BOTTOM_CARD_SIDE_MARGIN"));
-    assert!(bottom.contains("\"plus\""));
+    assert!(bottom.contains("compact_button"));
     assert!(bottom.contains("MetricsKey::IconButtonSize"));
-    assert!(bottom.contains("IconTier::Inline"));
     assert!(bottom.contains("MetricsKey::SpaceSm"));
     assert!(!topbar.contains("Some(\"chevron-down\")"));
     // Input has no prompt glyph; focused Textarea renders a blinking caret.
@@ -241,8 +240,12 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(!bottom.contains("target-selector"));
     // Quick command chips send directly (args/confirm fill input first).
     assert!(bottom.contains("bottom.click_send") && bottom.contains("bottom.click_fill"));
-    // Bottom dock visibility is per-session (default hidden, follows tabs).
+    // Bottom dock visibility is per-profile and remembered in the
+    // quick-commands Profile; group switch / manage / one-shot input actions.
     assert!(bottom.contains("toggle_bottom_bar"));
+    assert!(bottom.contains("dock-group-select"));
+    assert!(bottom.contains("quick-manage"));
+    assert!(bottom.contains("quick-send-toggle"));
     assert!(bottom.contains("bottom_menu_open") || bottom.contains("bottom-menu"));
     assert!(app.contains("bottom_bar_visible"));
     // GUI YAML parsing only speaks YAML.
@@ -552,14 +555,15 @@ fn tab_rename_and_per_session_dock_state_use_shared_controls_and_session_ids() {
     assert!(status_bar.contains("sftp_unsupported"));
     assert!(session_ui.contains("pub(crate) fn session_display_name"));
 
-    // ISSUE-003: per-session command dock visibility persists keyed by the
-    // immutable session id in workspace.bottom_bar_visible_sessions.
+    // Command dock expanded state is remembered per terminal Profile in the
+    // quick-commands Profile (`ui.expanded_profiles`) and synced to all open
+    // sessions; the workspace patch helper remains for legacy layout fields.
     assert!(workspace.contains("bottom_bar_visible_sessions"));
     assert!(workspace.contains("patch_workspace_bottom_bar_visible_sessions"));
     assert!(session_ui.contains("set_session_bottom_bar_visible"));
     assert!(session_ui.contains("apply_session_ui_state"));
     assert!(session_ui.contains("forget_session_ui_state"));
-    assert!(session_ui.contains("bottom_bar_visible_sessions"));
+    assert!(session_ui.contains("quick_commands_store.visible_for"));
     assert!(sessions.contains("session_display_name"));
     // Toggles route through the shared setter (no ad-hoc visibility writes).
     let bottom = source("gpu_app/bottom.rs");

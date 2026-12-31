@@ -440,19 +440,29 @@ impl GuiApp {
             .into_any_element()
     }
 
-    /// Native status-bar command-bar visibility toggle.
+    /// Native status-bar quick-command bar visibility toggle (stable segment
+    /// id `status-dock-toggle`). Expanded state switches the label/icon to the
+    /// hide state and highlights the segment.
     fn render_command_bar_segment(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let visible = self.bottom_bar_visible();
-        let tooltip = if visible {
-            t("topbar.hide_command_bar")
+        let (label, tooltip, icon) = if visible {
+            (
+                t("statusbar.quick_commands_hide"),
+                t("topbar.hide_quick_commands"),
+                "eye-off",
+            )
         } else {
-            t("topbar.show_command_bar")
+            (
+                t("statusbar.quick_commands"),
+                t("topbar.show_quick_commands"),
+                "bolt",
+            )
         };
         let color = if visible { p.text_primary } else { p.text_secondary };
         status_segment(
             p,
-            StatusSegment::new("status-dock-toggle", t("statusbar.command_bar"))
-                .icon("panel-bottom")
+            StatusSegment::new("status-dock-toggle", label)
+                .icon(icon)
                 .color(color)
                 .aria_label(tooltip.clone())
                 .tooltip(tooltip)

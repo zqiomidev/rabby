@@ -493,37 +493,6 @@ impl GuiApp {
         }
     }
 
-    /// Feature master switch for quick commands / the bottom command dock
-    /// (`quick-commands` Profile `enabled`, default `true`).
-    pub(crate) fn quick_commands_enabled(&self) -> bool {
-        self.quick_commands_store.feature_enabled()
-    }
-
-    /// Whether the bottom command dock is visible for the active session: it
-    /// is hidden by default and each session keeps its own toggle state
-    /// (follows the session when switching tabs). Also hidden in focus mode
-    /// and whenever the quick-commands feature master switch is off (the
-    /// per-session toggle state is preserved, not cleared).
-    pub(crate) fn bottom_bar_visible(&self) -> bool {
-        self.quick_commands_enabled()
-            && !self.focus_mode
-            && self
-                .active_session_id()
-                .and_then(|id| self.sessions.get(&id))
-                .map(|session| session.bottom_bar_visible)
-                .unwrap_or(false)
-    }
-
-    /// Total vertical space occupied by the docked bottom command bar. Zero
-    /// when the command bar is hidden.
-    pub(crate) fn bottom_bar_outer_height(&self) -> f32 {
-        if self.bottom_bar_visible() {
-            self.settings.layout.bottom_bar_height as f32 * self.ui_scale_factor()
-        } else {
-            0.0
-        }
-    }
-
     pub(crate) fn ensure_stats_timer(&mut self, cx: &mut Context<Self>) {
         if self.stats_timer_started {
             return;

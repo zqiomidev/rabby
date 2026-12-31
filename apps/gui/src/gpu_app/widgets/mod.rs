@@ -19,6 +19,7 @@
 //! - [`status`]: flat status-bar segments.
 
 mod cards;
+mod compact;
 mod controls;
 mod dialog;
 mod dropdown;
@@ -28,6 +29,7 @@ mod pill;
 mod status;
 
 pub(super) use cards::*;
+pub(super) use compact::*;
 pub(super) use controls::*;
 pub(super) use dialog::*;
 pub(super) use dropdown::*;

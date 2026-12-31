@@ -11,6 +11,7 @@
             edit_id: None,
             name: String::new(),
             command: String::new(),
+            auto_newline: true,
             error: None,
             busy: false,
         }

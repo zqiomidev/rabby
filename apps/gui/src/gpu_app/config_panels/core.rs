@@ -44,31 +44,80 @@ impl GuiApp {
         });
         let k = key.to_string();
         let subscription = cx.subscribe_in(&entity, window, move |this, input, event, _window, cx| {
+            match event {
+                BaseInputEvent::Change => {
+                    let v = input.read(cx).value().to_string();
+                    this.settings_ui.config_panels.values.insert(k.clone(), v.clone());
+                    if k.starts_with("cmd-g-name-") {
+                        this.on_command_group_inline_input(&k, &v, cx);
+                    } else {
+                        match k.as_str() {
+                            "log-sess-size"
+                            | "log-sess-files"
+                            | "log-sess-age"
+                            | "log-sess-duration"
+                            | "log-sess-lines"
+                            | "log-sess-filename"
+                            | "log-sess-ts-template" => {
+                                this.on_logging_numeric_input(&k, cx);
+                            }
+                            "hl-scheme-name" => {
+                                let value = this
+                                    .settings_ui
+                                    .config_panels
+                                    .values
+                                    .get("hl-scheme-name")
+                                    .cloned()
+                                    .unwrap_or_default();
+                                this.apply_highlight_scheme_name_input(&value, cx);
+                            }
+                            _ => cx.notify(),
+                        }
+                    }
+                }
+                BaseInputEvent::PressEnter { .. } if k.starts_with("cmd-g-name-") => {
+                    this.finish_command_group_inline_rename(cx);
+                }
+                _ => {}
+            }
+        });
+        self.subscriptions.push(subscription);
+        self.settings_ui
+            .config_panels
+            .inputs
+            .insert(key.to_string(), entity.clone());
+        entity
+    }
+
+    /// Persistent search input with a placeholder (config-panel filters).
+    pub(in crate::gpu_app) fn config_search_input(
+        &mut self,
+        key: &str,
+        placeholder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Entity<InputState> {
+        if let Some(entity) = self.settings_ui.config_panels.inputs.get(key).cloned() {
+            return entity;
+        }
+        let value = self
+            .settings_ui
+            .config_panels
+            .values
+            .get(key)
+            .cloned()
+            .unwrap_or_default();
+        let entity = cx.new(|cx| {
+            let mut state = InputState::new(window, cx).placeholder(placeholder.to_string());
+            state.set_value(value, window, cx);
+            state
+        });
+        let k = key.to_string();
+        let subscription = cx.subscribe_in(&entity, window, move |this, input, event, _window, cx| {
             if matches!(event, BaseInputEvent::Change) {
                 let v = input.read(cx).value().to_string();
                 this.settings_ui.config_panels.values.insert(k.clone(), v);
-                match k.as_str() {
-                    "log-sess-size"
-                    | "log-sess-files"
-                    | "log-sess-age"
-                    | "log-sess-duration"
-                    | "log-sess-lines"
-                    | "log-sess-filename"
-                    | "log-sess-ts-template" => {
-                        this.on_logging_numeric_input(&k, cx);
-                    }
-                    "hl-scheme-name" => {
-                        let value = this
-                            .settings_ui
-                            .config_panels
-                            .values
-                            .get("hl-scheme-name")
-                            .cloned()
-                            .unwrap_or_default();
-                        this.apply_highlight_scheme_name_input(&value, cx);
-                    }
-                    _ => cx.notify(),
-                }
+                cx.notify();
             }
         });
         self.subscriptions.push(subscription);
@@ -367,7 +416,7 @@ impl GuiApp {
         self.commit_highlights(cx);
     }
 
-    pub(super) fn commit_command_groups(
+    pub(in crate::gpu_app) fn commit_command_groups(
         &mut self,
         profile: QuickCommandsProfile,
         cx: &mut Context<Self>,

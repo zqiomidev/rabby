@@ -323,7 +323,7 @@ impl GuiApp {
         }
     }
 
-    pub(super) fn request_delete_quick_command(
+    pub(in crate::gpu_app) fn request_delete_quick_command(
         &mut self,
         group: &str,
         command_id: &str,
