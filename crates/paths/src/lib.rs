@@ -207,7 +207,7 @@ pub fn install_root_from(exe: &Path) -> Option<PathBuf> {
 }
 
 /// Whether `exe` is a Cargo/development build (target/debug|release), which
-/// must never write runtime data into the build tree or shared target dir.
+/// must never write runtime data into the build tree or target dir.
 pub fn is_dev_binary(exe: &Path) -> bool {
     if let Some(dir) = exe.parent() {
         if let Some(name) = dir.file_name().and_then(|n| n.to_str()) {
@@ -222,9 +222,6 @@ pub fn is_dev_binary(exe: &Path) -> bool {
         }
         if let Some(name) = ancestor.file_name().and_then(|n| n.to_str()) {
             let lower = name.to_ascii_lowercase();
-            if lower.starts_with(".cargo-target") {
-                return true;
-            }
             if lower == "target"
                 && ancestor
                     .parent()
@@ -508,14 +505,21 @@ mod tests {
     }
 
     #[test]
-    fn dev_binary_detection_covers_shared_target_and_deps() {
+    fn dev_binary_detection_covers_target_and_deps() {
         let root = temp_root("dev");
-        let target = root.join(".cargo-target");
+        fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
+        let target = root.join("target");
         fs::create_dir_all(target.join("debug").join("deps")).unwrap();
-        fs::write(target.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
         assert!(is_dev_binary(&target.join("debug").join("rabby-daemon.exe")));
         assert!(is_dev_binary(
             &target.join("debug").join("deps").join("rabby_paths-test.exe")
+        ));
+        // An external target dir (CARGO_TARGET_DIR) is detected via CACHEDIR.TAG.
+        let external = root.join("custom-target");
+        fs::create_dir_all(external.join("debug").join("deps")).unwrap();
+        fs::write(external.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
+        assert!(is_dev_binary(
+            &external.join("debug").join("deps").join("rabby_paths-test.exe")
         ));
         // A packaged install layout is not a dev binary.
         let install = root.join("Rabby");
@@ -641,7 +645,7 @@ mod tests {
     #[test]
     fn explicit_portable_marker_selects_portable_mode_even_for_dev_binaries() {
         let root = temp_root("portable-marker");
-        let target = root.join(".cargo-target");
+        let target = root.join("target");
         let debug = target.join("debug");
         fs::create_dir_all(&debug).unwrap();
         fs::write(target.join("CACHEDIR.TAG"), "sig").unwrap();
@@ -672,7 +676,7 @@ mod tests {
     #[test]
     fn dev_binaries_never_use_the_build_tree_or_install_data_dir() {
         let root = temp_root("dev-layout");
-        let target = root.join(".cargo-target");
+        let target = root.join("target");
         fs::create_dir_all(target.join("debug").join("deps")).unwrap();
         fs::write(target.join("CACHEDIR.TAG"), "sig").unwrap();
         let env = snap(&[

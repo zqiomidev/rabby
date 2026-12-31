@@ -35,11 +35,13 @@ fn find_bin(name: &str) -> PathBuf {
         }
     }
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let candidates = [
-        PathBuf::from("D:/Workplace/Codes/.cargo-target/debug").join(name),
+    let mut candidates = vec![
         manifest_dir.join("../../target/debug").join(name),
         manifest_dir.join("../../target/debug/deps").join(name),
     ];
+    if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
+        candidates.insert(0, PathBuf::from(dir).join("debug").join(name));
+    }
     for candidate in &candidates {
         if candidate.exists() {
             return candidate.clone();

@@ -12,4 +12,5 @@
 - 代码结构：Core 为唯一事实来源；GUI/CLI/MCP Server 只做薄客户端；CLI/MCP Server 共用 `crates/core-client`；Profile 仅支持 YAML。
 - 安全：不提交密钥/密码/Token；日志与错误必须脱敏；MCP 不允许读取密钥值。
 - GUI：先读并遵循 [docs/12-ui-design.md](docs/12-ui-design.md)、[docs/07-theme-design.md](docs/07-theme-design.md) 与项目 Skill [.agents/skills/ui-design/SKILL.md](.agents/skills/ui-design/SKILL.md)（执行清单与强制 Review）；[AGENTS.md](AGENTS.md) §3 为摘要与入口（简洁、控件最小化、无小字堆叠、无重复信息；底部栏可拖拽/隐藏）。
+- 构建与缓存：每个 worktree 使用各自本地 `target/`（Cargo 默认，不提交 `.cargo/config.toml`；不要把 target 指回共享目录）；Cargo 依赖下载缓存仍共用默认 `CARGO_HOME`（`~/.cargo`），不重复下载。并行槽位可用 `bash scripts/dev/cargo-parallel.sh <cargo 参数...>`（默认 `$ROOT/target`）；dev profile 对第三方依赖关闭 debuginfo 以压缩 target 体积（见根 `Cargo.toml`）。
 - 验证命令见 AGENTS.md §6。提交 PR 前确认：`cargo check --workspace --exclude rabby-gui`、`cargo test --workspace --exclude rabby-gui`、`cargo test -p rabby-gui --no-default-features`、`cargo check -p rabby-gui`（若改动涉及）通过，且进度文档由主智能体按规范处理。

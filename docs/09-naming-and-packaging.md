@@ -5,7 +5,7 @@ summary: "Rabby 命名规范、安装布局、统一数据目录与打包分发"
 type: guide
 status: current
 order: 9
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 
 # 命名与安装布局
@@ -38,9 +38,9 @@ updated: 2026-12-30
 
 - **只把 `bin` 加入 PATH**，避免 GUI/Core 二进制污染命令行；由安装器按安装作用域写入（当前为 per-user 安装，写入用户 PATH `HKCU\Environment\Path`）。
 - 桌面/开始菜单快捷方式指向根目录 `rabby-gui.exe`。
-- 运行数据默认使用**用户数据目录**（Windows `%APPDATA%\rabby`，即 Roaming AppData）；只有显式便携模式（安装根存在 `.portable` 标记或 `RABBY_PORTABLE=1`）才使用 `<安装根目录>/data/{profiles,logs,state,plugins}`（便携版 ZIP 带 `.portable` 标记，安装包**不带**）；详见 §4。开发/测试二进制（`target/debug|release` 或共享 target）默认使用用户数据目录，不污染源码或构建目录。
-- 打包脚本：`scripts/packaging/package-windows.sh`（默认 release；`--debug` 使用 debug 产物）同时生成标准安装包 `dist/Rabby-<version>-windows-x64-setup.exe` 与便携 ZIP `dist/Rabby-<version>-windows-x64-portable.zip`（附 `dist/SHA256SUMS.txt`）；构建产物不入库（`/dist/` 已在 `.gitignore`）。脚本识别 `CARGO_TARGET_DIR` 与 `.cargo/config.toml` 的 `target-dir`（共享 target），详见 §5。
-- 开发环境产物：`target/debug/rabby.exe`、`target/debug/rabby-daemon.exe`、`target/debug/rabby-gui.exe`（Cargo 包名 `rabby-cli` 的 `[[bin]]` 名为 `rabby`；MCP 为 `crates/mcp-server` 共享库，无独立可执行文件）；共享 target 时实际位于配置的 `target-dir` 下同名路径。
+- 运行数据默认使用**用户数据目录**（Windows `%APPDATA%\rabby`，即 Roaming AppData）；只有显式便携模式（安装根存在 `.portable` 标记或 `RABBY_PORTABLE=1`）才使用 `<安装根目录>/data/{profiles,logs,state,plugins}`（便携版 ZIP 带 `.portable` 标记，安装包**不带**）；详见 §4。开发/测试二进制（各 worktree 本地 `target/debug|release`）默认使用用户数据目录，不污染源码或构建目录。
+- 打包脚本：`scripts/packaging/package-windows.sh`（默认 release；`--debug` 使用 debug 产物）同时生成标准安装包 `dist/Rabby-<version>-windows-x64-setup.exe` 与便携 ZIP `dist/Rabby-<version>-windows-x64-portable.zip`（附 `dist/SHA256SUMS.txt`）；构建产物不入库（`/dist/` 已在 `.gitignore`）。脚本识别 `CARGO_TARGET_DIR`，未设置时使用当前 worktree 的本地 `target/`（不依赖 `.cargo/config.toml`），详见 §5。
+- 开发环境产物：各 worktree 本地 `target/debug/rabby.exe`、`target/debug/rabby-daemon.exe`、`target/debug/rabby-gui.exe`（Cargo 包名 `rabby-cli` 的 `[[bin]]` 名为 `rabby`；MCP 为 `crates/mcp-server` 共享库，无独立可执行文件）；每个 worktree 使用独立 target，依赖下载缓存仍共享默认 `CARGO_HOME`。
 - GUI 子系统：Windows 下 `rabby-gui.exe` 使用 `windows_subsystem = "windows"`（测试构建除外），启动时不会弹出黑色控制台窗口；Core daemon 仍由 GUI 以 `CREATE_NO_WINDOW` 后台拉起。
 
 ## 3. `bin\rabby.exe` 行为
@@ -80,7 +80,7 @@ Core / CLI / GUI / MCP Server 共用同一解析模块，禁止在各处硬编�
    - Linux/BSD：`$XDG_DATA_HOME/rabby`，缺省 `~/.local/share/rabby`；
    - 无法确定 home 时回退临时目录下 `rabby`。
 
-**安装根**：`rabby-gui.exe` / `rabby-daemon.exe` 所在目录；若可执行文件位于 `<安装根>/bin/`（`bin/rabby.exe`）则取其父目录。**开发态检测**：可执行文件位于 `debug`/`release` 目录，或其祖先（≤5 层）包含 `CACHEDIR.TAG`、`.cargo-target*` 或仓库 `target/` 时按开发态识别（共享 target 位于仓库外也通过 `CACHEDIR.TAG` 识别）；开发态默认同样使用用户数据目录，不污染源码或构建目录。
+**安装根**：`rabby-gui.exe` / `rabby-daemon.exe` 所在目录；若可执行文件位于 `<安装根>/bin/`（`bin/rabby.exe`）则取其父目录。**开发态检测**：可执行文件位于 `debug`/`release` 目录，或其祖先（≤5 层）包含 `CACHEDIR.TAG` 或仓库 `target/` 时按开发态识别（自定义 `CARGO_TARGET_DIR` 等仓库外 target 通过 `CACHEDIR.TAG` 识别）；开发态默认同样使用用户数据目录，不污染源码或构建目录。
 
 **可写判定**：便携判定会在安装根创建并删除临时探针文件；创建失败（Program Files/只读介质/权限受限）即回退用户数据目录。首次运行自动创建 `profiles/`、`logs/`、`state/`、`runtime/`、`plugins/` 子目录。
 
@@ -138,7 +138,7 @@ bash scripts/packaging/package-windows.sh --debug          # debug 产物
 bash scripts/packaging/package-windows.sh --skip-build     # 复用已构建二进制
 bash scripts/packaging/package-windows.sh --portable-only  # 仅便携 ZIP（不要求 NSIS）
 
-# 并行工作区共享 target 时可让脚本经 cargo-parallel.sh 串行构建
+# 可选：经 cargo-parallel.sh 包装（默认当前 worktree 本地 target/，无共享锁）
 RABBY_USE_CARGO_PARALLEL=1 bash scripts/packaging/package-windows.sh
 ```
 
