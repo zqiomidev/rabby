@@ -317,9 +317,10 @@ fn buffered_cursor_decodes_coalesced_partial_and_large_frames() {
 
 #[test]
 fn bounded_event_emitter_coalesces_dropped_deltas_into_resync() {
-    let (tx, mut rx) = mpsc::channel(1);
+    let (tx, mut rx) = mpsc::channel(2);
     let mut emitter = EventEmitter::new(tx);
-    // Fill the single slot with a non-delta control event.
+    // Fill both slots with non-delta control events.
+    emitter.emit(ClientEvent::Connection(ConnectionStatus::Connecting));
     emitter.emit(ClientEvent::Connection(ConnectionStatus::Connecting));
     // Two deltas overflow: both are dropped and coalesced into one resync.
     for seq in 1..=2 {
@@ -339,13 +340,49 @@ fn bounded_event_emitter_coalesces_dropped_deltas_into_resync() {
         rx.try_recv().unwrap(),
         ClientEvent::Connection(ConnectionStatus::Connecting)
     ));
-    // Once the UI drains, the coalesced resync is emitted exactly once.
+    assert!(matches!(
+        rx.try_recv().unwrap(),
+        ClientEvent::Connection(ConnectionStatus::Connecting)
+    ));
+    // Once the UI drains, the coalesced resync is emitted exactly once
+    // alongside the next event.
     emitter.emit(ClientEvent::Connection(ConnectionStatus::Connecting));
     assert!(emitter.resync_pending.is_empty());
     assert!(matches!(
         rx.try_recv().unwrap(),
         ClientEvent::Connection(ConnectionStatus::Connecting)
     ));
+    assert!(matches!(
+        rx.try_recv().unwrap(),
+        ClientEvent::Event(CoreEvent::TerminalResync { session_id, .. }) if session_id == "s1"
+    ));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn pending_resync_flushes_when_queue_drains_without_new_event() {
+    let (tx, mut rx) = mpsc::channel(1);
+    let mut emitter = EventEmitter::new(tx);
+    emitter.emit(ClientEvent::Connection(ConnectionStatus::Connecting));
+    emitter.emit(ClientEvent::Event(CoreEvent::TerminalDelta(TerminalDelta {
+        session_id: "s1".into(),
+        seq: 1,
+        revision: 1,
+        lines: vec![],
+        cursor_row: 0,
+        cursor_column: 0,
+        modes: Default::default(),
+        styles: Default::default(),
+    })));
+    assert!(emitter.resync_pending.contains("s1"));
+    assert!(matches!(
+        rx.try_recv().unwrap(),
+        ClientEvent::Connection(ConnectionStatus::Connecting)
+    ));
+    // The UI drained the queue; the worker retries the pending resync even
+    // without another event from Core.
+    emitter.flush_pending_resync();
+    assert!(emitter.resync_pending.is_empty());
     assert!(matches!(
         rx.try_recv().unwrap(),
         ClientEvent::Event(CoreEvent::TerminalResync { session_id, .. }) if session_id == "s1"

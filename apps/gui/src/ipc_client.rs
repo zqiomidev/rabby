@@ -547,19 +547,32 @@ impl EventEmitter {
             },
             Err(mpsc::error::TrySendError::Closed(_)) => return,
         }
-        if !self.resync_pending.is_empty() {
-            let sessions: Vec<String> = self.resync_pending.iter().cloned().collect();
-            for session_id in sessions {
-                match self.tx.try_send(ClientEvent::Event(Event::TerminalResync {
-                    session_id: session_id.clone(),
-                    latest_seq: 0,
-                })) {
-                    Ok(()) => {
-                        self.resync_pending.remove(&session_id);
-                    }
-                    Err(mpsc::error::TrySendError::Full(_)) => break,
-                    Err(mpsc::error::TrySendError::Closed(_)) => return,
+        self.flush_pending_resync();
+    }
+
+    fn has_pending_resync(&self) -> bool {
+        !self.resync_pending.is_empty()
+    }
+
+    /// Emit one coalesced `TerminalResync` per affected session when the UI
+    /// queue has capacity again. Called after every `emit` and periodically
+    /// while pending so a drained queue recovers without waiting for a new
+    /// event that may never arrive.
+    fn flush_pending_resync(&mut self) {
+        if self.resync_pending.is_empty() {
+            return;
+        }
+        let sessions: Vec<String> = self.resync_pending.iter().cloned().collect();
+        for session_id in sessions {
+            match self.tx.try_send(ClientEvent::Event(Event::TerminalResync {
+                session_id: session_id.clone(),
+                latest_seq: 0,
+            })) {
+                Ok(()) => {
+                    self.resync_pending.remove(&session_id);
                 }
+                Err(mpsc::error::TrySendError::Full(_)) => break,
+                Err(mpsc::error::TrySendError::Closed(_)) => return,
             }
         }
     }
@@ -785,6 +798,12 @@ async fn serve_connected(
 
     loop {
         tokio::select! {
+            // The UI queue was full when deltas were dropped: retry the
+            // coalesced resync once capacity frees up even if no new event
+            // arrives from Core.
+            _ = tokio::time::sleep(Duration::from_millis(25)), if emitter.has_pending_resync() => {
+                emitter.flush_pending_resync();
+            }
             // `read` is cancel-safe: if a command wins the select, no bytes
             // are consumed; frames are only decoded after they arrive whole.
             read = reader.read(&mut chunk) => {
