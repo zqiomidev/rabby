@@ -464,7 +464,7 @@ impl GuiApp {
             (
                 t("statusbar.quick_commands_hide"),
                 t("topbar.hide_quick_commands"),
-                "eye-off",
+                "bolt-fill",
             )
         } else {
             (
