@@ -83,15 +83,9 @@ impl GuiApp {
         let Some(session) = self.sessions.get(session_id) else {
             return div().into_any_element();
         };
-        // Resolve the highlight group bound to this session's profile id,
-        // then compile/cache by rule fingerprint (multiple groups coexist).
-        let profile_id = session.info.profile_id.clone();
-        let profile_group = self.profile_binding_group(&profile_id);
-        let highlight_rules = self.highlight_cache.resolve(
-            &self.settings,
-            &profile_id,
-            profile_group.as_deref(),
-        );
+        // Terminal output highlighting is injected as SGR sequences by Core's
+        // SessionMiddleware highlight pipeline (issue #32 feature 3); the GUI
+        // only renders the resulting terminal cells (no paint-time overlay).
         let state = session.info.state.clone();
         let frame = session.grid.frame();
         let selection = session.selection;
@@ -111,7 +105,6 @@ impl GuiApp {
                 .as_ref()
                 .map(|c| c.key.as_str())
                 .hash(&mut epoch_hasher);
-            highlight_rules.fingerprint().hash(&mut epoch_hasher);
             session.shape_generation.hash(&mut epoch_hasher);
         }
         let shape_epoch = std::hash::Hasher::finish(&epoch_hasher);
@@ -145,7 +138,6 @@ impl GuiApp {
                 },
                 self.term_search.current_match(),
             )
-            .with_highlights(highlight_rules)
             .with_background_opacity(opacity)
             .with_cursor(self.cursor_visible())
             .with_cursor_shape(self.terminal_ui.cursor_shape)

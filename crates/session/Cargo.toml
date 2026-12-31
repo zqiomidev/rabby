@@ -20,6 +20,7 @@ serde.workspace = true
 serde_json.workspace = true
 rabby-logging = { path = "../logging" }
 regex = { workspace = true }
+unicode-segmentation = { workspace = true }
 
 [dev-dependencies]
 tempfile.workspace = true

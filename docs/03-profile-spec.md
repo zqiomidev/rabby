@@ -338,11 +338,17 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     highlights:
       - id: errors
         pattern: '(?i)\b(ERROR|FATAL|panic)\b'
+        match_mode: regex       # regex（默认，u 语义）| literal
+        case_sensitive: false   # 默认关闭（忽略大小写）
+        whole_word: false       # 仅 literal 生效：\b...\b 边界
         scope: terminal_output
-        style: { fg: "#FF6B6B", bold: true }
+        style: { fg: "#FF6B6B", bold: true, underline: true }
         priority: 100
-    highlight_default_group: default   # 缺省/空/default=隐式默认组；命名组 id=该组作为默认组（见 docs/08 §6）
-    highlight_default_name: 常用规则   # 可选：隐式默认高亮组显示名（空回退本地化「默认组」；≤64 字符/无控制字符，见 docs/08 §6）
+    highlight_groups: {}      # 命名高亮方案（name/enabled/rules 等，见 docs/08 §6）
+    highlight_enabled_profiles: []  # 开启终端高亮的 profile id（默认全关；三层启用之一）
+    highlight_bindings: {}         # profile id -> 方案 id（default 或缺省=全局默认方案）
+    highlight_default_group: default   # 缺省/空/default=内置默认方案；命名方案 id=该方案作为默认方案（见 docs/08 §6）
+    highlight_default_name: 常用规则   # 可选：内置默认方案显示名（空回退本地化「默认组」；≤64 字符/无控制字符，见 docs/08 §6）
 
 详细字段/轮转/高亮规则见 [08-logging.md](08-logging.md)。
   ```

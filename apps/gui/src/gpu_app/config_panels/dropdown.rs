@@ -190,21 +190,15 @@ impl GuiApp {
             PanelDropdown::HlSession(profile_id) => {
                 let bound = self
                     .settings
-                    .highlight_groups
-                    .iter()
-                    .find(|(_, group)| group.sessions.iter().any(|id| id == profile_id))
-                    .map(|(id, _)| id.clone());
-                let off = self
-                    .settings
-                    .highlight_disabled_sessions
-                    .iter()
-                    .any(|id| id == profile_id);
-                let fallback = if self.panel_session_group(profile_id).is_some() {
-                    t("settings.common.follow_group")
-                } else {
-                    t("settings.common.default_group")
-                };
-                let mut out = vec![item(fallback, bound.is_none() && !off)];
+                    .highlight_bindings
+                    .get(profile_id)
+                    .map(|id| id.trim().to_string())
+                    .filter(|id| !id.is_empty() && id != rabby_logging::DEFAULT_HIGHLIGHT_GROUP);
+                let default_label = t_args(
+                    "settings.highlights.default_scheme_option",
+                    &[("name", self.highlight_default_group_name())],
+                );
+                let mut out = vec![item(default_label, bound.is_none())];
                 for (id, group) in &self.settings.highlight_groups {
                     let name = if group.name.trim().is_empty() {
                         id.clone()
@@ -213,7 +207,6 @@ impl GuiApp {
                     };
                     out.push(item(name, bound.as_deref() == Some(id.as_str())));
                 }
-                out.push(item(t("settings.common.highlight_off"), off));
                 out
             }
             PanelDropdown::CmdGroup(group_id) => {
@@ -330,22 +323,15 @@ impl GuiApp {
             }
             PanelDropdown::HlSession(profile_id) => {
                 let ids: Vec<String> = self.settings.highlight_groups.keys().cloned().collect();
-                for group in self.settings.highlight_groups.values_mut() {
-                    group.sessions.retain(|id| id != profile_id);
+                let target = if index == 0 {
+                    rabby_logging::DEFAULT_HIGHLIGHT_GROUP.to_string()
+                } else {
+                    ids.get(index - 1).cloned().unwrap_or_default()
+                };
+                if !target.is_empty() {
+                    set_highlight_profile_binding(&mut self.settings, profile_id, &target);
+                    self.commit_highlights(cx);
                 }
-                self.settings
-                    .highlight_disabled_sessions
-                    .retain(|id| id != profile_id);
-                if index >= 1 && index <= ids.len() {
-                    if let Some(group) = self.settings.highlight_groups.get_mut(&ids[index - 1]) {
-                        group.sessions.push(profile_id.clone());
-                    }
-                } else if index == ids.len() + 1 {
-                    self.settings
-                        .highlight_disabled_sessions
-                        .push(profile_id.clone());
-                }
-                self.commit_highlights(cx);
             }
             PanelDropdown::CmdGroup(group_id) => {
                 let mut file = self.quick_commands_store.profile();
@@ -486,20 +472,39 @@ impl GuiApp {
         open: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.panel_select_state(p, id, label, kind, open, false, None, cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::gpu_app) fn panel_select_state(
+        &self,
+        p: &Palette,
+        id: impl Into<SharedString>,
+        label: String,
+        kind: PanelDropdown,
+        open: bool,
+        disabled: bool,
+        width: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let anchors = self.settings_ui.config_panels.dropdown_anchors.clone();
         let key = PanelAnchorKey::from_kind(&kind);
         anchored_select(
             p,
             id,
             label,
-            Some(p.metric(MetricsKey::SelectWidth)),
+            Some(width.unwrap_or_else(|| p.metric(MetricsKey::SelectWidth))),
             open,
-            false,
+            disabled,
             false,
             key,
             anchors,
             cx,
-            move |this, cx| this.toggle_panel_dropdown(kind.clone(), cx),
+            move |this, cx| {
+                if !disabled {
+                    this.toggle_panel_dropdown(kind.clone(), cx);
+                }
+            },
         )
     }
 }

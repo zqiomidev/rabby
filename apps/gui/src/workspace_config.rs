@@ -73,6 +73,12 @@ pub struct GuiSettings {
     pub highlight_disabled_groups: Vec<String>,
     /// Profile ids whose sessions explicitly disable highlighting.
     pub highlight_disabled_sessions: Vec<String>,
+    /// Profile ids with terminal highlighting enabled
+    /// (`logging.highlight_enabled_profiles`; default off for all profiles).
+    pub highlight_enabled_profiles: Vec<String>,
+    /// Per-profile scheme binding (`logging.highlight_bindings`):
+    /// profile id -> `"default"` or a named scheme id.
+    pub highlight_bindings: std::collections::BTreeMap<String, String>,
     /// `keymap.bindings` entries from the global Profile (`action`, `keys`).
     pub keymap_bindings: Vec<(String, String)>,
     /// `keymap.disabled_bindings` entries: built-in defaults hidden/disabled
@@ -109,6 +115,37 @@ impl GuiSettings {
             ..Default::default()
         };
         cfg.resolve_highlight_rules_for(profile_id, profile_group)
+    }
+
+    /// Resolve terminal stream highlight rules for a profile (issue #32
+    /// feature 3: three-level enable, per-profile default off, scheme binding).
+    pub fn resolve_terminal_highlight_rules_for(
+        &self,
+        profile_id: &str,
+        profile_group: Option<&str>,
+    ) -> Vec<rabby_logging::HighlightRule> {
+        let cfg = rabby_logging::LoggingConfig {
+            highlights_enabled: self.highlights_enabled,
+            highlights: self.highlights.clone(),
+            highlight_groups: self.highlight_groups.clone(),
+            highlight_default_group: self.highlight_default_group.clone(),
+            highlight_default_name: self.highlight_default_name.clone(),
+            highlight_disabled_groups: self.highlight_disabled_groups.clone(),
+            highlight_disabled_sessions: self.highlight_disabled_sessions.clone(),
+            highlight_enabled_profiles: self.highlight_enabled_profiles.clone(),
+            highlight_bindings: self.highlight_bindings.clone(),
+            ..Default::default()
+        };
+        cfg.resolve_terminal_highlight_rules_for(profile_id, profile_group)
+    }
+
+    /// Restore only the built-in default scheme/rules; user-created named
+    /// schemes and their rules are preserved.
+    pub fn restore_builtin_highlight_defaults(&mut self) {
+        self.highlights = default_highlight_rules();
+        self.highlight_default_group =
+            rabby_logging::DEFAULT_HIGHLIGHT_GROUP.to_string();
+        self.highlight_default_name.clear();
     }
 
     /// Existing named highlight group currently acting as the default group,
@@ -149,6 +186,8 @@ impl Default for GuiSettings {
             highlight_default_name: String::new(),
             highlight_disabled_groups: Vec::new(),
             highlight_disabled_sessions: Vec::new(),
+            highlight_enabled_profiles: Vec::new(),
+            highlight_bindings: std::collections::BTreeMap::new(),
             keymap_bindings: Vec::new(),
             keymap_disabled_bindings: Vec::new(),
         }
@@ -362,6 +401,8 @@ pub fn parse_global_settings_from_value(value: &Value) -> GuiSettings {
             .to_string();
         settings.highlight_disabled_groups = string_values(logging.get("highlight_disabled_groups"));
         settings.highlight_disabled_sessions = string_values(logging.get("highlight_disabled_sessions"));
+        settings.highlight_enabled_profiles = string_values(logging.get("highlight_enabled_profiles"));
+        settings.highlight_bindings = parse_string_map(logging.get("highlight_bindings"));
     } else {
         settings.highlights = default_highlight_rules();
         settings.highlights_enabled = true;
@@ -372,6 +413,8 @@ pub fn parse_global_settings_from_value(value: &Value) -> GuiSettings {
         settings.highlight_default_name.clear();
         settings.highlight_disabled_groups.clear();
         settings.highlight_disabled_sessions.clear();
+        settings.highlight_enabled_profiles.clear();
+        settings.highlight_bindings.clear();
     }
     if let Some(keymap) = value.get("keymap") {
         settings.keymap_bindings = parse_key_binding_entries(keymap.get("bindings"));
@@ -398,6 +441,23 @@ fn parse_key_binding_entries(value: Option<&Value>) -> Vec<(String, String)> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn parse_string_map(value: Option<&Value>) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let Some(map) = value.and_then(Value::as_mapping) else {
+        return out;
+    };
+    for (key, val) in map {
+        let Some(key) = key.as_str().map(str::trim).filter(|k| !k.is_empty()) else {
+            continue;
+        };
+        let Some(val) = val.as_str().map(str::trim).filter(|v| !v.is_empty()) else {
+            continue;
+        };
+        out.insert(key.to_string(), val.to_string());
+    }
+    out
 }
 
 fn string_values(value: Option<&Value>) -> Vec<String> {

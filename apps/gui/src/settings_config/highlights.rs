@@ -23,3 +23,16 @@ pub fn render_highlight_groups_yaml(
     }
     serde_yaml::to_string(groups).unwrap_or_else(|_| "{}".to_string())
 }
+
+/// Serialize a string -> string map (`logging.highlight_bindings`) as YAML.
+pub fn render_string_map_yaml(map: &std::collections::BTreeMap<String, String>) -> String {
+    if map.is_empty() {
+        return "{}".to_string();
+    }
+    serde_yaml::to_string(map).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// Serialize a string list as a YAML sequence flow block.
+pub fn render_string_list_yaml(items: &[String]) -> String {
+    serde_yaml::to_string(items).unwrap_or_else(|_| "[]".to_string())
+}

@@ -99,6 +99,8 @@ mod tests {
             name: None,
             enabled: true,
             match_mode: Default::default(),
+            case_sensitive: false,
+            whole_word: false,
             pattern: pattern.into(),
             scope: HighlightScope::TerminalOutput,
             style: HighlightStyle { bold: Some(true), ..Default::default() },

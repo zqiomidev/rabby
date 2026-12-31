@@ -9,13 +9,12 @@
 
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use std::collections::BTreeMap;
 
-use crate::highlights::HighlightRule;
+use crate::highlights::{default_highlight_rules, HighlightRule};
 
 /// Default bounded queue capacity between callers and the background writer.
 pub const DEFAULT_QUEUE_CAPACITY: usize = 8192;
@@ -484,14 +483,24 @@ pub struct LoggingConfig {
     /// Master switch for terminal highlighting (default `true`).
     #[serde(default = "default_true")]
     pub highlights_enabled: bool,
-    /// Log / terminal highlight rules for the default group (docs/08 §5).
-    /// Strongly typed; validation findings are emitted by `crates/profile` and
-    /// the renderer compiles the valid rules (`crate::highlights`).
-    #[serde(default)]
+    /// Log / terminal highlight rules for the built-in default scheme
+    /// (docs/08 §5). Absent in YAML uses the eight built-in rules; an explicit
+    /// `highlights: []` clears them. Validation findings are emitted by
+    /// `crates/profile` and the renderer compiles the valid rules.
+    #[serde(default = "default_highlight_rules")]
     pub highlights: Vec<HighlightRule>,
-    /// Named highlight groups bound to config groups / profiles.
+    /// Named highlight schemes / groups (`logging.highlight_groups.<id>`).
     #[serde(default)]
     pub highlight_groups: BTreeMap<String, HighlightGroupConfig>,
+    /// Profile ids with terminal highlighting enabled (issue #32 feature 3:
+    /// per-profile switch defaults to off; empty = every profile disabled).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub highlight_enabled_profiles: Vec<String>,
+    /// Per-profile scheme binding (`profile_id -> "default" | group id`).
+    /// Missing entries follow the global default scheme
+    /// (`highlight_default_group` / built-in default scheme).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub highlight_bindings: BTreeMap<String, String>,
     /// Default highlight group for sessions without an explicit session /
     /// profile-group binding: empty / `"default"` uses the implicit default
     /// group `logging.highlights`; a named group id uses
@@ -520,8 +529,10 @@ impl Default for LoggingConfig {
             app: AppLogConfig::default(),
             sessions: SessionLogConfig::default(),
             highlights_enabled: true,
-            highlights: Vec::new(),
+            highlights: default_highlight_rules(),
             highlight_groups: BTreeMap::new(),
+            highlight_enabled_profiles: Vec::new(),
+            highlight_bindings: BTreeMap::new(),
             highlight_default_group: String::new(),
             highlight_default_name: String::new(),
             highlight_disabled_groups: Vec::new(),
@@ -607,6 +618,114 @@ impl LoggingConfig {
             }
         }
         self.highlights.clone()
+    }
+
+    /// Whether terminal highlighting is enabled for `profile_id`: the module
+    /// master switch must be on and the profile explicitly enabled (default
+    /// off for every profile, including built-in and SSH-imported ones).
+    pub fn terminal_highlight_enabled_for(&self, profile_id: &str) -> bool {
+        if !self.highlights_enabled || profile_id.trim().is_empty() {
+            return false;
+        }
+        self.highlight_enabled_profiles
+            .iter()
+            .any(|id| id == profile_id)
+    }
+
+    /// Scheme id selected for a profile ("default" = built-in/default scheme;
+    /// named scheme id = `highlight_groups.<id>`). Explicit profile binding
+    /// wins, then a named group binding by profile/group, then the default.
+    pub fn terminal_highlight_scheme_for(
+        &self,
+        profile_id: &str,
+        profile_group: Option<&str>,
+    ) -> String {
+        if let Some(bound) = self
+            .highlight_bindings
+            .get(profile_id)
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            return bound.to_string();
+        }
+        if !profile_id.is_empty() {
+            for (id, group) in &self.highlight_groups {
+                if group.sessions.iter().any(|sid| sid == profile_id) {
+                    return id.clone();
+                }
+            }
+        }
+        if let Some(group_id) = profile_group.map(str::trim).filter(|g| !g.is_empty()) {
+            for (id, group) in &self.highlight_groups {
+                if group.groups.iter().any(|gid| gid == group_id) {
+                    return id.clone();
+                }
+            }
+        }
+        DEFAULT_HIGHLIGHT_GROUP.to_string()
+    }
+
+    /// Effective highlight rules for the terminal output stream of one
+    /// session. Returns an empty vector unless the master switch is on, the
+    /// profile is explicitly enabled, and the resolved scheme is enabled with
+    /// valid effective rules. Callers mount the middleware only for non-empty
+    /// compiled rule sets.
+    pub fn resolve_terminal_highlight_rules_for(
+        &self,
+        profile_id: &str,
+        profile_group: Option<&str>,
+    ) -> Vec<HighlightRule> {
+        if !self.terminal_highlight_enabled_for(profile_id) {
+            return Vec::new();
+        }
+        // An explicit binding to a deleted scheme yields no rules so the
+        // session's highlight middleware is flushed and removed (zero residue)
+        // instead of silently falling back to another scheme.
+        if let Some(bound) = self
+            .highlight_bindings
+            .get(profile_id)
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            if bound == DEFAULT_HIGHLIGHT_GROUP {
+                return self.resolve_default_highlight_rules();
+            }
+            return match self.highlight_groups.get(bound) {
+                Some(group) if group.enabled => group.rules.clone(),
+                _ => Vec::new(),
+            };
+        }
+        let scheme = self.terminal_highlight_scheme_for(profile_id, profile_group);
+        if scheme.is_empty() || scheme == DEFAULT_HIGHLIGHT_GROUP {
+            return self.resolve_default_highlight_rules();
+        }
+        match self.highlight_groups.get(&scheme) {
+            Some(group) if group.enabled => group.rules.clone(),
+            Some(_) => Vec::new(),
+            None => self.resolve_default_highlight_rules(),
+        }
+    }
+
+    /// Resolve terminal highlight rules without a profile group context.
+    pub fn resolve_terminal_highlight_rules(&self, profile_id: &str) -> Vec<HighlightRule> {
+        self.resolve_terminal_highlight_rules_for(profile_id, None)
+    }
+
+    /// Restore only the built-in default scheme and its eight built-in rules;
+    /// user-created named schemes/rules are untouched (issue #32 feature 3).
+    pub fn restore_builtin_highlight_defaults(&mut self) {
+        self.highlights = default_highlight_rules();
+        self.highlight_default_group = DEFAULT_HIGHLIGHT_GROUP.to_string();
+        self.highlight_default_name.clear();
+        self.highlight_enabled_profiles.retain(|id| !id.trim().is_empty());
+        self.highlight_bindings.retain(|profile, scheme| {
+            !profile.trim().is_empty()
+                && (scheme.trim().is_empty()
+                    || scheme == DEFAULT_HIGHLIGHT_GROUP
+                    || self.highlight_groups.contains_key(scheme))
+        });
     }
 
     /// Resolve the app log settings with platform defaults and path expansion.

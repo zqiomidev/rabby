@@ -234,13 +234,13 @@ GUI **不持有**：
     sdk/               # 外部 SDK `rabby-sdk`：稳定 DTO、操作封装、事件订阅、plugin_runtime（docs/10）
     wasm-plugin-sdk/   # WASM 插件 `no_std` ABI SDK（docs/10 §6.5）
     plugin/            # 插件 Manifest/发现/权限/外部进程 Host（docs/10）
-    logging/           # 日志配置、会话日志 sink/轮转/保留、正则高亮规则
+    logging/           # 日志配置、会话日志 sink/轮转/保留、高亮规则模型/校验/编译/匹配
     paths/             # 统一数据根/插件数据目录解析
     profile/           # Profile 模型、Schema、解析、继承、校验
     profile-detect/    # 动态自动检测（本机 Shell / ssh config / WSL / 串口，只读 auto Profile）
     profile-store/     # 文件发现、watch、原子保存、revision、自动检测合并与 TTL 缓存
     config-sync/       # 配置同步引擎：文件夹 / WebDAV 后端、三方清单、秘密扫描（仅 Core 依赖）
-    session/           # Session Supervisor、状态机、重连、日志 sink 扩展点
+    session/           # Session Supervisor、状态机、重连、日志 sink 扩展点、末端流式终端高亮中间件
     terminal-model/    # alacritty_terminal / vte 封装
     terminal-render/   # GPUI 自定义 Element：网格、字形、背景、选区与高亮叠加
     terminal-input/    # 键盘、鼠标、粘贴到 ANSI 字节序列

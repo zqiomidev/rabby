@@ -41,12 +41,15 @@ pub use config::{
     UNGROUPED_LOG_DIR,
 };
 pub use highlights::{
-    compile_highlight_pattern, compile_highlight_pattern_for, validate_highlight_rules,
+    compile_highlight_pattern, compile_highlight_pattern_for,
+    compile_highlight_pattern_for_options, compile_highlight_rule_pattern,
+    default_highlight_rules, unsafe_regex_reason, validate_highlight_rules,
     CompiledHighlightRule, HighlightAction, HighlightColor, HighlightColorError, HighlightField,
     HighlightFinding, HighlightFindingKind, HighlightMatchMode, HighlightPatternError,
     HighlightRule, HighlightRuleCache, HighlightRuleSet, HighlightScope, HighlightScopeKind,
     HighlightSeverity, HighlightStyle, ResolvedHighlightColor, TextHighlightSpan,
-    MAX_HIGHLIGHT_PATTERN_LEN, MAX_HIGHLIGHT_RULES,
+    HIGHLIGHT_LITERAL_CONTEXT_CHARS, MAX_HIGHLIGHT_PATTERN_LEN, MAX_HIGHLIGHT_RULES,
+    MAX_HIGHLIGHT_SEGMENT_CHARS,
 };
 pub use rotation::RollingWriter;
 pub use session::{LogError, SessionLogSink, SessionLogTarget, SESSION_CLOSE_TIMEOUT};
@@ -93,9 +96,14 @@ mod tests {
         assert_eq!(sess_rot.max_files, 20);
         assert_eq!(sess_rot.max_age_days, 30);
         assert!(!sess_rot.compress);
-        assert!(cfg.highlights.is_empty());
+        assert_eq!(cfg.highlights.len(), 8);
+        assert!(cfg.highlights.iter().any(|rule| rule.id == "ipv4"));
+        assert!(cfg.highlights.iter().any(|rule| rule.id == "version"));
+        assert!(cfg.highlights.iter().any(|rule| rule.id == "hex"));
         assert!(cfg.highlights_enabled);
         assert!(cfg.highlight_groups.is_empty());
+        assert!(cfg.highlight_enabled_profiles.is_empty());
+        assert!(cfg.highlight_bindings.is_empty());
         assert!(cfg.highlight_default_name.is_empty());
         assert!(validate_highlight_default_name("").is_ok());
         assert!(validate_highlight_default_name("常用规则").is_ok());
