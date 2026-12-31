@@ -397,6 +397,61 @@ groups:
         }
     }
 
+    #[test]
+    fn quick_commands_profile_accepts_newline_ui_and_auto_newline() {
+        let valid = r#"
+schema_version: 1
+id: quick-commands
+kind: quick-commands
+enabled: true
+newline: crlf
+default_group: default
+ui:
+  expanded_profiles: [gui-local]
+  send_input_expanded_profiles: [prod-ssh]
+  input_heights:
+    gui-local: 220
+groups:
+  - id: default
+    name: 默认
+    commands:
+      - id: one
+        command: echo one
+        auto_newline: false
+"#;
+        let report = validate_text(valid, Format::Yaml, "quick-commands.yaml", &ctx());
+        assert!(
+            !report.diagnostics.iter().any(|d| d.severity == "error"),
+            "{:?}",
+            report.diagnostics
+        );
+        let parsed: crate::Profile = serde_yaml::from_str(valid).unwrap();
+        assert_eq!(
+            parsed.newline,
+            Some(crate::model::QuickCommandNewline::Crlf)
+        );
+        assert_eq!(
+            parsed.ui.as_ref().unwrap().expanded_profiles,
+            vec!["gui-local".to_string()]
+        );
+        assert_eq!(parsed.ui.as_ref().unwrap().input_heights["gui-local"], 220);
+        assert!(!parsed.groups[0].commands[0].auto_newline);
+
+        let bad_height = valid.replace("gui-local: 220", "gui-local: 900");
+        let report = validate_text(&bad_height, Format::Yaml, "quick-commands.yaml", &ctx());
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "profile.semantic.quick_command_ui_height"));
+
+        let terminal_with_newline = "schema_version: 1\nid: t\nkind: terminal\nnewline: lf\n";
+        let report = validate_text(terminal_with_newline, Format::Yaml, "t.yaml", &ctx());
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "profile.semantic.quick_commands_kind"));
+    }
+
 
     #[test]
     fn variable_expansion_rules() {

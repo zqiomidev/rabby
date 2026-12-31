@@ -470,8 +470,131 @@ impl GuiApp {
         }
         if apply_command_group_delete(&mut file, group) {
             self.settings_ui.config_panels.cmd_group = file.default_group.clone();
+            if self.settings_ui.config_panels.cmd_rename_group.as_deref() == Some(group) {
+                self.settings_ui.config_panels.cmd_rename_group = None;
+            }
             self.commit_command_groups(file, cx);
         }
+    }
+
+    /// Start inline editing of a command group name (input in the group row;
+    /// changes are persisted with a short debounce).
+    pub(super) fn start_command_group_inline_rename(
+        &mut self,
+        group_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(name) = self
+            .quick_commands_store
+            .profile()
+            .groups
+            .iter()
+            .find(|group| group.id == group_id)
+            .map(|group| group.name.clone())
+        else {
+            return;
+        };
+        self.settings_ui.config_panels.cmd_rename_group = Some(group_id.to_string());
+        let key = format!("cmd-g-name-{group_id}");
+        let entity = self.config_input(&key, &name, true, window, cx);
+        entity.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Live-update the group name while typing inline (`ui.cmd_rename_group` is
+    /// some). Empty names are ignored (the previous name stays persisted).
+    pub(super) fn on_command_group_inline_input(
+        &mut self,
+        key: &str,
+        value: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(group_id) = key.strip_prefix("cmd-g-name-") else {
+            return;
+        };
+        let name = value.trim();
+        if name.is_empty() || name.chars().count() > crate::quick_commands::MAX_GROUP_NAME_CHARS {
+            return;
+        }
+        let mut file = self.quick_commands_store.profile();
+        let Some(group) = file.groups.iter_mut().find(|group| group.id == group_id) else {
+            return;
+        };
+        if group.name == name {
+            return;
+        }
+        group.name = name.to_string();
+        if self.quick_commands_store.apply_local(file).is_ok() {
+            self.schedule_quick_commands_ui_save(cx);
+        }
+    }
+
+    pub(super) fn finish_command_group_inline_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(group_id) = self.settings_ui.config_panels.cmd_rename_group.take() else {
+            return;
+        };
+        let key = format!("cmd-g-name-{group_id}");
+        self.settings_ui.config_panels.values.remove(&key);
+        self.settings_ui.config_panels.inputs.remove(&key);
+        cx.notify();
+    }
+
+    /// Duplicate a command group (commands copied, bindings cleared) directly
+    /// after the source group and select it.
+    pub(super) fn copy_command_group(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        let mut file = self.quick_commands_store.profile();
+        let Some(idx) = file.groups.iter().position(|group| group.id == group_id) else {
+            return;
+        };
+        let source = file.groups[idx].clone();
+        let base_name = if source.name.trim().is_empty() {
+            source.id.clone()
+        } else {
+            source.name.trim().to_string()
+        };
+        let copy_name = t_args(
+            "settings.quick_commands.copy_group_name",
+            &[("name", base_name)],
+        );
+        let existing_ids: Vec<String> = file.groups.iter().map(|group| group.id.clone()).collect();
+        let new_id = unique_id_from_name(&copy_name, "cmd-group", |candidate| {
+            existing_ids.iter().any(|id| id == candidate)
+        });
+        let new_group = QuickCommandGroup {
+            id: new_id.clone(),
+            name: copy_name,
+            sessions: Vec::new(),
+            groups: Vec::new(),
+            commands: source.commands,
+        };
+        file.groups.insert(idx + 1, new_group);
+        self.settings_ui.config_panels.cmd_group = new_id;
+        self.commit_command_groups(file, cx);
+    }
+
+    /// Move a command up or down inside its group (order = button order).
+    pub(super) fn move_quick_command(
+        &mut self,
+        group_id: &str,
+        idx: usize,
+        delta: i32,
+        cx: &mut Context<Self>,
+    ) {
+        let mut file = self.quick_commands_store.profile();
+        let Some(group) = file.groups.iter_mut().find(|group| group.id == group_id) else {
+            return;
+        };
+        let len = group.commands.len();
+        if idx >= len {
+            return;
+        }
+        let target = idx as isize + delta as isize;
+        if target < 0 || target >= len as isize {
+            return;
+        }
+        group.commands.swap(idx, target as usize);
+        self.commit_command_groups(file, cx);
     }
 }
 

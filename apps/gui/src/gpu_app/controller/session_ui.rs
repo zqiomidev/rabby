@@ -16,10 +16,9 @@ use crate::i18n::t;
 use crate::ipc_client::ConnectionStatus;
 
 impl GuiApp {
-    /// Apply persisted per-session GUI state (command dock visibility) to all
-    /// open sessions. Keyed by immutable session id so same-name sessions and
-    /// restored sessions (which reuse their persisted id) keep independent
-    /// state across restarts (ISSUE-003).
+    /// Apply per-profile command-bar preferences to all open sessions (the
+    /// expanded state is remembered per terminal Profile in the quick-commands
+    /// Profile `ui.expanded_profiles`, docs/03 §5).
     pub(crate) fn apply_session_ui_state(&mut self) {
         let ids: Vec<String> = self.sessions.keys().cloned().collect();
         for id in ids {
@@ -28,81 +27,48 @@ impl GuiApp {
     }
 
     pub(crate) fn apply_session_ui_state_for(&mut self, session_id: &str) {
-        let visible = self
-            .settings
-            .bottom_bar_visible_sessions
-            .iter()
-            .any(|id| id == session_id);
-        let pending = self
-            .sessions
-            .get(session_id)
-            .map(|session| session.pending_open)
-            .unwrap_or(true);
+        let Some(session) = self.sessions.get(session_id) else {
+            return;
+        };
+        let pending = session.pending_open;
+        let profile_id = session.info.profile_id.trim().to_string();
+        let visible = self.quick_commands_store.visible_for(&profile_id);
         if !pending {
             if let Some(session) = self.sessions.get_mut(session_id) {
                 session.bottom_bar_visible = visible;
             }
-            self.quick_commands_store.set_visible(session_id, visible);
         }
     }
 
-    /// Update a session's bottom command dock visibility and persist the
-    /// per-session id list into `workspace.bottom_bar_visible_sessions`.
+    /// Update the active Profile's command-bar expanded state. Every open
+    /// session backed by the same Profile follows immediately; persistence
+    /// goes through the quick-commands Profile (`ui.expanded_profiles`).
     pub(crate) fn set_session_bottom_bar_visible(
         &mut self,
         session_id: &str,
         visible: bool,
         cx: &mut Context<Self>,
     ) {
-        self.quick_commands_store.set_visible(session_id, visible);
-        let pending = self
+        let Some(profile_id) = self
             .sessions
             .get(session_id)
-            .map(|session| session.pending_open)
-            .unwrap_or(true);
-        if let Some(session) = self.sessions.get_mut(session_id) {
-            session.bottom_bar_visible = visible;
-        }
-        if pending {
-            // Client-side placeholder ids never reach Core persistence.
+            .map(|session| session.info.profile_id.trim().to_string())
+            .filter(|id| !id.is_empty())
+        else {
+            return;
+        };
+        if self.quick_commands_store.visible_for(&profile_id) == visible {
+            self.sync_bottom_bar_visibility_from_profile();
             return;
         }
-        let mut changed = false;
-        let contains = self
-            .settings
-            .bottom_bar_visible_sessions
-            .iter()
-            .any(|id| id == session_id);
-        if visible && !contains {
-            self.settings
-                .bottom_bar_visible_sessions
-                .push(session_id.to_string());
-            changed = true;
-        } else if !visible && contains {
-            self.settings
-                .bottom_bar_visible_sessions
-                .retain(|id| id != session_id);
-            changed = true;
-        }
-        if changed && self.settings_loaded && self.global_doc.is_some() {
-            self.mark_settings_dirty();
-            self.save_settings_now(cx);
-        }
+        self.quick_commands_store.set_visible(&profile_id, visible);
+        self.persist_quick_commands_ui_change(cx);
     }
 
-    /// Drop persisted per-session UI state when a session closes permanently.
-    pub(crate) fn forget_session_ui_state(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        let before = self.settings.bottom_bar_visible_sessions.len();
-        self.settings
-            .bottom_bar_visible_sessions
-            .retain(|id| id != session_id);
-        if self.settings.bottom_bar_visible_sessions.len() != before
-            && self.settings_loaded
-            && self.global_doc.is_some()
-        {
-            self.mark_settings_dirty();
-            self.save_settings_now(cx);
-        }
+    /// Per-profile command-bar preferences survive closing a session; only the
+    /// closed tab's in-memory command history is released.
+    pub(crate) fn forget_session_ui_state(&mut self, session_id: &str, _cx: &mut Context<Self>) {
+        self.command_histories.remove(session_id);
     }
 
     /// Authoritative display name for a session snapshot/event: Core resolves

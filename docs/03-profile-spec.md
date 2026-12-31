@@ -218,9 +218,9 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
   workspace:
     restore_layout: true
     restore_sessions: true     # 启动时恢复上次打开的会话（默认 true；false 仅打开默认终端）
-    bottom_bar_height: 152     # 默认 108，范围 96–320（GUI 可拖拽并持久化）
+    bottom_bar_height: 140     # 输入区全局默认高度（默认 140，范围 96–480；按 Profile 记忆见 quick-commands Profile ui.input_heights）
     bottom_bar_hidden: false
-    bottom_bar_visible_sessions: ["s-1a2b3c4d5-2"] # 底部命令栏可见的会话 ID 列表（按不可变 session_id 持久化，ISSUE-003）
+    bottom_bar_visible_sessions: [] # 保留字段（展开状态现按终端 Profile 记忆在 quick-commands Profile ui.expanded_profiles）
     default_profile: windows-pwsh         # 默认终端：启动时自动打开，顶部 + / Ctrl+Shift+T 使用
     open_profiles: [windows-pwsh]         # 当前打开的会话 Profile 列表（标签顺序），重启后重连恢复
 
@@ -374,9 +374,9 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 - `restore_sessions`（默认 `true`）：GUI 启动时是否恢复 `open_profiles` 记录的会话。`true` 时按 `open_profiles` 重连（缺失时回退默认终端；Core 已有存活会话则直接附着不重复打开）；`false` 时忽略已保存的 `open_profiles`，Core 无存活会话时仅打开默认终端（Core 已存活会话仍附着）。关闭时仍记录当前打开会话，便于重新开启后立即生效。设置 → 常规 → 基础 →「启动与恢复」提供开关。
 
-- `bottom_bar_height`（默认 108，范围 96–320）：底部命令 dock 高度持久化；双击分隔线可恢复默认尺寸。
-- `bottom_bar_hidden`：默认 false；底栏显隐状态跟随当前会话，并在切换标签时按会话恢复（设置保存仍可写该字段）。GUI 无侧栏；旧 `sidebar_width` / `sidebar_collapsed` 已从 `workspace` schema 移除，当前配置出现时按未知字段拒绝。
-- `bottom_bar_visible_sessions`：底部命令栏处于显示状态的会话 ID 列表（按不可变 `session_id` 持久化，不按显示名；ISSUE-003）。GUI 切换命令栏显隐/关闭会话时更新并经 `global.yaml` 行级 patch 写回；重启恢复时按 `session_id` 恢复（Core `--restore-sessions` 复用持久化会话 ID，因此恢复标签的显隐状态保持一致）。同名会话各自独立；`restore_layout: false` 只重置几何尺寸，不清除本列表。
+- `bottom_bar_height`（默认 140，范围 96–480）：底部命令栏一次性输入区的全局默认高度（终端 Profile 未在 quick-commands Profile `ui.input_heights` 中记录时使用）；双击分隔线可恢复默认尺寸。
+- `bottom_bar_hidden`：默认 false；底栏显隐状态按终端 Profile 记忆在 quick-commands Profile `ui.expanded_profiles`，并在切换标签时按 Profile 恢复（`global.yaml` 该字段保留可写）。GUI 无侧栏；旧 `sidebar_width` / `sidebar_collapsed` 已从 `workspace` schema 移除，当前配置出现时按未知字段拒绝。
+- `bottom_bar_visible_sessions`：底部命令栏显隐的会话 ID 列表（保留字段；当前 GUI 的展开状态以 quick-commands Profile `ui.expanded_profiles` 按终端 Profile 持久化，并在关闭会话后保留）。`restore_layout: false` 只重置几何尺寸，不清除该列表。
 - `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退到检测到的具体本地 Shell，Windows 优先 `auto-shell-powershell`/`auto-shell-cmd`，Unix 优先 `auto-shell-zsh`/`auto-shell-fish`/`local-bash`，再回退首个终端 Profile；不再有 `local-default` 兼容兜底或旧 `open_profiles`/`default_profile` 映射）。「设为默认终端」入口在设置 → 配置和连接页顶部「新标签页的默认配置」下拉中维护。
 - `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置底栏几何尺寸，不丢弃 `default_profile`/`open_profiles`。
 - 配置选择器不提供打开配置文件夹入口（也不保留底部操作栏）；用户 Profile 目录入口在设置 → 常规 → 关于与帮助 Tab 与配置文件页的统一打开文件夹路径控件；不再提供选择器右键菜单或齿轮右键外部编辑入口。
@@ -433,7 +433,12 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
   kind: quick-commands
   name: 快速命令
   enabled: true
+  newline: auto               # auto | cr | crlf | lf
   default_group: default
+  ui:                         # 按终端 Profile 记忆的命令栏偏好
+    expanded_profiles: []     # 命令栏展开的 Profile id
+    send_input_expanded_profiles: [] # 一次性发送命令输入区展开的 Profile id
+    input_heights: {}         # 每个 Profile 的输入区高度（96–480，默认 140）
   groups:
     - id: default
       name: 默认
@@ -444,15 +449,19 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
           name: 清屏
           command: clear
           enabled: true
+          auto_newline: true  # 发送时自动追加结束符（默认 true）
         - id: help
           name: 帮助
           command: help
           enabled: true
+          auto_newline: true
   ```
 
-字段：`enabled`（功能总开关，默认 `true`；关闭后隐藏底部命令 dock 与状态栏命令栏段并保留配置）、`default_group`（必填，必须引用 `groups[].id`）、`groups[].id`/`name`/`sessions`/`groups`/`commands`、`commands[].id`/`name`/`command`/`description`/`enabled`（`false` 为休眠：保留配置与设置页可见、不出现在底部 chip）以及兼容 `QuickCommand` 结构的可选 `parameters`/`confirm`/`target`/`shortcut`。限制：最多 64 个组、每组最多 100 条命令、组/命令 id 1–128 字符且各自唯一、命令文本非空且 ≤8192 字符、组名/命令名 ≤128 字符、说明 ≤512 字符。
+字段：`enabled`（功能总开关，默认 `true`；关闭后隐藏底部命令 dock、工具栏按钮与底部预留空间并保留配置）、`newline`（换行符模式：`auto`（默认）/`cr`/`crlf`/`lf`；自动检测规则：串口 → `\r`、本地 bash/zsh → `\n`、其他本地 shell → `\r\n`、SSH → `\n`、WSL 遵循其 shell、Telnet → `\r\n`）、`ui`（按终端 Profile 记忆的展开状态、一次性输入区状态与输入高度，高度限制 96–480）、`default_group`（必填，必须引用 `groups[].id`）、`groups[].id`/`name`/`sessions`/`groups`/`commands`、`commands[].id`/`name`/`command`/`description`/`enabled`（`false` 为休眠：保留配置与设置页可见、不出现在底部 chip）/`auto_newline`（发送时是否自动追加末尾换行，默认 `true`；关闭仅去掉自动追加的结束符，命令内部显式 `\r`/`\n` 仍生效）以及兼容 `QuickCommand` 结构的可选 `parameters`/`confirm`/`target`/`shortcut`（GUI 编辑仅修改名称、命令与自动换行，不覆盖其它字段）。限制：最多 64 个组、每组最多 100 条命令、组/命令 id 1–128 字符且各自唯一、命令文本非空且 ≤8192 字符、组名/命令名 ≤128 字符、说明 ≤512 字符。
 
-校验：非 `kind: quick-commands` Profile 出现 `default_group`/`groups` 或非 `triggers` 出现 `enabled` 报 `profile.semantic.quick_commands_kind`（`enabled` 由 quick-commands 与 triggers 共用）；缺失 `groups` 报 `profile.semantic.quick_commands_groups_required`；非法/重复 id、空命令、超限与 `default_group` 不匹配分别报 `profile.semantic.quick_command_*` / `duplicate_quick_command*` / `quick_commands_*`。按会话 Profile id / 分组绑定，内置与 `~/.ssh/config` 导入分组以虚拟组 `__builtin__`/`__sshconfig__` 保留显示但默认不绑定；未命中回退默认组。不保留旧本地 JSON 数据文件读写路径、旧版 JSON v1/v2 兼容/迁移逻辑，也不读取旧数据。旧版挂在 `QuickCommand.triggers` 上的触发器字段与 GUI 触发编辑已按禁兼容总则删除。
+发送解析：支持 `\r` 回车、`\n` 换行、`\t` Tab、`\xNN` 十六进制字节、`\sNNN` 延时毫秒与底层 `\cX` 控制键；多行命令逐行发送（不整段粘贴），`\r\n` 合并为一次写入；串口会话相邻行自动加 50ms 间隔（显式 `\sNNN` 覆盖该间隔），SSH/本地不加；一次性“发送命令”输入区复用同一解析与节奏。
+
+校验：非 `kind: quick-commands` Profile 出现 `default_group`/`groups`/`newline`/`ui` 或非 `triggers` 出现 `enabled` 报 `profile.semantic.quick_commands_kind`（`enabled` 由 quick-commands 与 triggers 共用）；缺失 `groups` 报 `profile.semantic.quick_commands_groups_required`；非法/重复 id、空命令、超限、非法 `ui` 高度（`profile.semantic.quick_command_ui_profile` / `quick_command_ui_height`）与 `default_group` 不匹配分别报 `profile.semantic.quick_command_*` / `quick_command_ui_*` / `duplicate_quick_command*` / `quick_commands_*`。按会话 Profile id / 分组绑定，内置与 `~/.ssh/config` 导入分组以虚拟组 `__builtin__`/`__sshconfig__` 保留显示但默认不绑定；未命中回退默认组。不保留旧本地 JSON 数据文件读写路径、旧版 JSON v1/v2 兼容/迁移逻辑，也不读取旧数据。旧版挂在 `QuickCommand.triggers` 上的触发器字段与 GUI 触发编辑已按禁兼容总则删除。
 
 ### 5.2 `kind: triggers`
 
@@ -833,7 +842,8 @@ Profile 可以覆盖全局外观：
 | --- | --- |
 | `id` | 稳定 ID |
 | `name` | 显示名称 |
-| `command` | 命令模板，支持 `${name}` |
+| `command` | 命令模板，支持 `${name}` 与 `\r \n \t \xNN \sNNN \cX` 转义 |
+| `auto_newline` | 发送时自动追加按设置检测的换行符（默认 `true`；仅 `kind: quick-commands` Profile 组内命令生效） |
 | `parameters` | 参数定义与校验 |
 | `confirm` | 执行前是否确认 |
 | `target` | `active` / `all-splits` / `ask` |
@@ -877,7 +887,7 @@ Profile 可以覆盖全局外观：
 
 `runtime.reconnect` **仅适用于有独立传输层的适配器**（SSH、串口、Telnet）的自动传输重连，遵循 `02-architecture.md` §4.1 的区分；本地 PTY 与 WSL 无自动传输重连概念。手动重连（GUI 状态栏/右键菜单“重新连接”、CLI `session reconnect`、MCP `session_reconnect`）对所有连接类型（Local/SSH/WSL/Serial/Telnet）均可使用：保留同一 session id、标签、终端模型与滚动历史，重建连接；失败进入 `Failed` 并可再次重试。
 
-`runtime.restore`：Core 默认使用数据根下的 `<data-root>/state/runtime-state.json`（`--state-dir` / `RABBY_STATE_DIR` 可覆盖；见 docs/09 §4；当前 schema_version 2）。`enabled: true` 允许 Core 在 `--restore-sessions` 启动时重新打开该 Profile 的会话，并**复用持久化的旧 `session_id`**（旧进程已不存在；使按 ID 持久化的日志录制/别名/UI 状态可延续；若 ID 已存在则跳过并记录失败）。恢复按有界并发（最多 4 个）执行；**WSL 会话不自动恢复**（启动不调用 `wsl.exe`/不等待发行版，计入跳过并记录需手动重连；用户手动重连时仍按正常 `session.open`/`session.reconnect` 流程工作）。`PersistedSession` 同时保存 `recording`（会话级日志录制开关）与 `alias`（`session.rename` 的显式别名）：恢复时按持久化 `session_id` 恢复别名与录制状态（不按显示名/Profile 名；`recording` 开启经 `session.logging` 重新挂接 sink，关闭则停止默认自动录制）。`include_scrollback: true` 额外在优雅退出时把该会话的滚动内容以纯文本持久化（保存在 `runtime-state.json`，不写日志），恢复时回注到会话终端历史，最大字节数受 `max_scrollback_mb` 约束（0 视为默认 16 MiB，硬上限 16 MiB）；崩溃退出不保存 scrollback。`include_scrollback` 默认 `false`。GUI 重启后通过 `session.history` 恢复本地滚动缓冲显示；底部命令栏显隐由 GUI 以 `workspace.bottom_bar_visible_sessions` 按同一 `session_id` 恢复。
+`runtime.restore`：Core 默认使用数据根下的 `<data-root>/state/runtime-state.json`（`--state-dir` / `RABBY_STATE_DIR` 可覆盖；见 docs/09 §4；当前 schema_version 2）。`enabled: true` 允许 Core 在 `--restore-sessions` 启动时重新打开该 Profile 的会话，并**复用持久化的旧 `session_id`**（旧进程已不存在；使按 ID 持久化的日志录制/别名/UI 状态可延续；若 ID 已存在则跳过并记录失败）。恢复按有界并发（最多 4 个）执行；**WSL 会话不自动恢复**（启动不调用 `wsl.exe`/不等待发行版，计入跳过并记录需手动重连；用户手动重连时仍按正常 `session.open`/`session.reconnect` 流程工作）。`PersistedSession` 同时保存 `recording`（会话级日志录制开关）与 `alias`（`session.rename` 的显式别名）：恢复时按持久化 `session_id` 恢复别名与录制状态（不按显示名/Profile 名；`recording` 开启经 `session.logging` 重新挂接 sink，关闭则停止默认自动录制）。`include_scrollback: true` 额外在优雅退出时把该会话的滚动内容以纯文本持久化（保存在 `runtime-state.json`，不写日志），恢复时回注到会话终端历史，最大字节数受 `max_scrollback_mb` 约束（0 视为默认 16 MiB，硬上限 16 MiB）；崩溃退出不保存 scrollback。`include_scrollback` 默认 `false`。GUI 重启后通过 `session.history` 恢复本地滚动缓冲显示；底部命令栏展开状态由 quick-commands Profile `ui.expanded_profiles` 按终端 Profile 恢复。
 
 ## 11. `kind: theme`
 

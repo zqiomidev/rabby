@@ -14,15 +14,16 @@ pub mod layout {
     pub const DEFAULT_WINDOW_WIDTH: u32 = 1440;
     pub const DEFAULT_WINDOW_HEIGHT: u32 = 900;
     pub const TAB_BAR_HEIGHT: u32 = 38;
-    /// Bottom command bar is a single panel with two stacked regions: the quick
-    /// commands area on top and the borderless command input below.
-    pub const QUICK_COMMANDS_ROW_HEIGHT: u32 = 32;
-    pub const COMMAND_INPUT_HEIGHT: u32 = 84;
-    pub const COMMAND_INPUT_MAX_HEIGHT: u32 = 150;
+    /// Bottom command bar is a single panel with two stacked regions: the fixed
+    /// button row on top and the resizable borderless command input below.
+    pub const QUICK_COMMANDS_ROW_HEIGHT: u32 = 40;
+    pub const BOTTOM_BAR_RESIZER_HEIGHT: u32 = 4;
+    pub const COMMAND_INPUT_HEIGHT: u32 = 140;
+    pub const COMMAND_INPUT_MAX_HEIGHT: u32 = 480;
     pub const QUICK_BAR_HEIGHT: u32 = QUICK_COMMANDS_ROW_HEIGHT + COMMAND_INPUT_HEIGHT;
     pub const BOTTOM_BAR_MIN_HEIGHT: u32 = 96;
-    pub const BOTTOM_BAR_MAX_HEIGHT: u32 = 320;
-    pub const BOTTOM_BAR_DEFAULT_HEIGHT: u32 = 108;
+    pub const BOTTOM_BAR_MAX_HEIGHT: u32 = 480;
+    pub const BOTTOM_BAR_DEFAULT_HEIGHT: u32 = 140;
     pub const STATUS_BAR_HEIGHT: u32 = 26;
     pub const TERMINAL_PADDING: u32 = 12;
     /// Nominal width of one session tab used by overflow estimation.
@@ -31,8 +32,9 @@ pub mod layout {
 
 /// Draggable, persisted workspace layout (`global.yaml` `workspace` section).
 ///
-/// Bottom command bar height is clamped to 96–320 px and can be hidden via
-/// `bottom_bar_hidden` (persisted as `global.workspace.bottom_bar_hidden`).
+/// Bottom command input height is clamped to 96–480 px (default 140 px) and
+/// can be hidden via `bottom_bar_hidden` (persisted as
+/// `global.workspace.bottom_bar_hidden`).
 /// `default_profile` selects the terminal opened on startup and by the `+` /
 /// new-terminal action. All setters clamp so out-of-range values (from disk or
 /// drags) can never leak into layout math.
@@ -93,12 +95,10 @@ impl WorkspaceLayout {
         }
     }
 
-    /// Height of the command input region: the bar minus the resizer, the quick
-    /// commands row and the thin divider between the two regions.
+    /// Height of the command input region (96–480 px, default 140 px). This is
+    /// the persisted per-profile input height; the button row height is fixed.
     pub fn input_block_height(&self) -> u32 {
         Self::clamp_bottom_bar(self.bottom_bar_height)
-            .saturating_sub(layout::QUICK_COMMANDS_ROW_HEIGHT + 6)
-            .max(48)
     }
 }
 
@@ -429,6 +429,13 @@ pub struct QuickChip {
     pub needs_args: bool,
     pub confirm: bool,
     pub target: Option<Target>,
+    /// Append the configured/detected newline when sending (default `true`).
+    #[serde(default = "default_quick_chip_auto_newline")]
+    pub auto_newline: bool,
+}
+
+fn default_quick_chip_auto_newline() -> bool {
+    true
 }
 
 /// Target selector on the right of the QuickBar.
@@ -916,6 +923,7 @@ mod tests {
                 needs_args: false,
                 confirm: false,
                 target: None,
+                auto_newline: true,
             },
             QuickChip {
                 id: "restart".into(),
@@ -924,6 +932,7 @@ mod tests {
                 needs_args: true,
                 confirm: true,
                 target: Some(Target::AllSplits),
+                auto_newline: true,
             },
         ]);
         bar.target = Some(TargetSelector::Active);
@@ -969,24 +978,24 @@ mod tests {
     #[test]
     fn workspace_layout_clamps_and_computes_effective_dimensions() {
         let mut layout = WorkspaceLayout::default();
-        assert_eq!(layout.bottom_bar_height, 108);
-        assert_eq!(layout.input_block_height(), 70);
+        assert_eq!(layout.bottom_bar_height, 140);
+        assert_eq!(layout.input_block_height(), 140);
         assert!(!layout.bottom_bar_hidden);
-        assert_eq!(layout.effective_bottom_bar_height(), 108);
+        assert_eq!(layout.effective_bottom_bar_height(), 140);
 
         layout.set_bottom_bar_height(10);
         assert_eq!(layout.bottom_bar_height, 96);
         layout.set_bottom_bar_height(500);
-        assert_eq!(layout.bottom_bar_height, 320);
-        assert_eq!(layout.input_block_height(), 282);
+        assert_eq!(layout.bottom_bar_height, 480);
+        assert_eq!(layout.input_block_height(), 480);
 
         layout.toggle_bottom_bar_hidden();
         assert!(layout.bottom_bar_hidden);
         assert_eq!(layout.effective_bottom_bar_height(), 0);
         layout.set_bottom_bar_hidden(false);
-        assert_eq!(layout.effective_bottom_bar_height(), 320);
-        layout.set_bottom_bar_height(108);
-        assert_eq!(layout.effective_bottom_bar_height(), 108);
+        assert_eq!(layout.effective_bottom_bar_height(), 480);
+        layout.set_bottom_bar_height(140);
+        assert_eq!(layout.effective_bottom_bar_height(), 140);
 
         let normalized = WorkspaceLayout {
             bottom_bar_height: u32::MAX,
@@ -995,7 +1004,7 @@ mod tests {
             open_profiles: vec!["a".into()],
         }
         .normalized();
-        assert_eq!(normalized.bottom_bar_height, 320);
+        assert_eq!(normalized.bottom_bar_height, 480);
         assert!(normalized.bottom_bar_hidden);
     }
 

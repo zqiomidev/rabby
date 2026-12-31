@@ -561,7 +561,13 @@ impl GuiApp {
                 return;
             }
         }
-        // Escape closes open transient menus / the bottom-bar menu first.
+        // Escape closes open transient menus / the bottom-bar group menu first.
+        if key == "escape" && self.dock_dropdown.is_some() && !self.profile_picker_open {
+            self.dock_dropdown = None;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if key == "escape" && self.bottom_menu_open && !self.profile_picker_open {
             self.bottom_menu_open = false;
             cx.stop_propagation();
@@ -574,8 +580,9 @@ impl GuiApp {
             cx.notify();
             return;
         }
-        // Esc while the bottom command input is focused hides the bar (persisted);
-        // Ctrl+L re-opens it and focuses the input.
+        // Esc while the one-shot command input is focused collapses the input
+        // area (restoring the previous focus); Ctrl+L re-expands it and focuses
+        // the input.
         if key == "escape"
             && !self.profile_picker_open
             && self.command_input_focused(window, cx)
@@ -675,7 +682,14 @@ impl GuiApp {
                 if !already_visible {
                     self.set_session_bottom_bar_visible(&active_id, true, cx);
                 }
+                let profile_id = self.quick_profile_id().unwrap_or_default();
+                if !self.quick_commands_store.send_input_visible_for(&profile_id) {
+                    self.quick_commands_store
+                        .set_send_input_visible(&profile_id, true);
+                    self.persist_quick_commands_ui_change(cx);
+                }
                 self.bottom_menu_open = false;
+                self.dock_dropdown = None;
                 self.sync_command_rows(cx);
                 self.focus_command_input(window, cx);
             }

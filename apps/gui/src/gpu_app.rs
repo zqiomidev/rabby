@@ -36,7 +36,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{px, App, AppContext, Bounds, Context, Entity, FocusHandle, Subscription, Window, WindowBounds, WindowOptions};
+use gpui::{px, App, AppContext, Bounds, Context, Entity, FocusHandle, Pixels, Subscription, Window, WindowBounds, WindowOptions};
 use gpui_kit::base::input::{
     InputState, TextareaState,
 };
@@ -61,7 +61,7 @@ use crate::ipc_client::{ConnectionStatus, IpcClient};
 use crate::perf_probe::PerfProbe;
 use crate::keymap::KeymapBindings;
 use crate::profile_parse::{ProfileMeta, SerialTransportConfig};
-use crate::quickbar_logic::CommandHistory;
+use crate::quickbar_logic::{CommandHistory, DockAnchor, DockDropdown};
 use crate::quick_commands::QuickCommandsStore;
 use crate::triggers::TriggersStore;
 use crate::terminal_element::TerminalMetrics;
@@ -350,6 +350,9 @@ pub(super) enum QuickCommandsSaveAction {
         origin: QuickDialogOrigin,
         command_id: String,
     },
+    /// Per-profile command-bar UI preference (expanded state / input height);
+    /// persisted silently without a toast.
+    UiState,
     /// "Restore defaults" from General settings.
     ResetDefaults,
 }
@@ -374,6 +377,8 @@ pub(super) struct QuickCommandDialog {
     pub edit_id: Option<String>,
     pub name: String,
     pub command: String,
+    /// Append the configured/detected newline when sending this command.
+    pub auto_newline: bool,
     pub error: Option<String>,
     pub busy: bool,
 }
@@ -572,7 +577,15 @@ pub struct GuiApp {
     // Command bar and notices
     pub(super) quick_bar: QuickBarState,
     pub(super) applied_chip: Option<String>,
-    pub(super) command_history: CommandHistory,
+    /// Per-tab in-memory history (max 50 entries per tab).
+    pub(super) command_histories: HashMap<String, CommandHistory>,
+    /// Bottom command-bar "manage" mode (commands become edit/delete rows).
+    pub(super) quick_manage_mode: bool,
+    /// Bottom command-bar group switcher dropdown state + trigger anchor.
+    pub(super) dock_dropdown: Option<DockDropdown>,
+    pub(super) dock_anchors: Rc<RefCell<HashMap<DockAnchor, Bounds<Pixels>>>>,
+    /// Debounced persistence timestamp for dragged command input height.
+    pub(super) quick_ui_save_at: Option<Instant>,
     pub(super) notice: Option<Notice>,
     pub(super) notice_seq: u64,
     pub(super) quick_dialog: Option<QuickCommandDialog>,
@@ -730,7 +743,11 @@ impl GuiApp {
             triggers_save_queue: Vec::new(),
             quick_bar,
             applied_chip: None,
-            command_history: CommandHistory::with_capacity(100),
+            command_histories: HashMap::new(),
+            quick_manage_mode: false,
+            dock_dropdown: None,
+            dock_anchors: Rc::new(RefCell::new(HashMap::new())),
+            quick_ui_save_at: None,
             notice: None,
             notice_seq: 0,
             quick_dialog: None,

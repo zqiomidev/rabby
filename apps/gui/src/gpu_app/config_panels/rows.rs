@@ -17,6 +17,8 @@ pub(in crate::gpu_app) struct PanelGroupRow {
     pub selected: bool,
     pub dot: Rgba,
     pub name: String,
+    /// Optional inline editor replacing the static name label (inline rename).
+    pub name_editor: Option<AnyElement>,
     pub description: String,
     pub first: bool,
     pub is_default: bool,
@@ -40,6 +42,7 @@ pub(in crate::gpu_app) fn panel_group_row(
         selected,
         dot,
         name,
+        name_editor,
         description,
         first,
         is_default,
@@ -104,8 +107,13 @@ pub(in crate::gpu_app) fn panel_group_row(
             .flex_shrink_0()
             .bg(dot),
     )
-    .child(
-        div()
+    .child(match name_editor {
+        Some(editor) => div()
+            .flex_shrink_0()
+            .w(p.metric_rem(MetricsKey::SelectWidth))
+            .child(editor)
+            .into_any_element(),
+        None => div()
             .flex_shrink_0()
             .max_w(p.metric_rem(MetricsKey::SelectWidth))
             .text_size(p.text_metric(MetricsKey::TextBody))
@@ -115,8 +123,9 @@ pub(in crate::gpu_app) fn panel_group_row(
             .whitespace_nowrap()
             .overflow_hidden()
             .text_ellipsis()
-            .child(SharedString::from(name)),
-    )
+            .child(SharedString::from(name))
+            .into_any_element(),
+    })
     .child(
         div()
             .flex_1()

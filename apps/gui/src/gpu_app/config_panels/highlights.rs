@@ -158,6 +158,7 @@ impl GuiApp {
                             p.text_secondary
                         },
                         name: default_name.clone(),
+                        name_editor: None,
                         description: default_desc,
                         first: true,
                         is_default: named_default.is_none(),
@@ -269,6 +270,7 @@ impl GuiApp {
                             selected,
                             dot: if selected { p.accent } else { p.text_secondary },
                             name: name.clone(),
+                            name_editor: None,
                             description,
                             first: false,
                             is_default,

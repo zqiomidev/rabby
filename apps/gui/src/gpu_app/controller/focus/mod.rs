@@ -236,7 +236,11 @@ impl GuiApp {
         let mut layers = Vec::new();
         let settings_open = self.settings_ui.is_open();
 
-        if !settings_open && self.bottom_bar_visible() && self.command_input.is_some() {
+        if !settings_open
+            && self.bottom_bar_visible()
+            && self.bottom_input_expanded()
+            && self.command_input.is_some()
+        {
             layers.push(FocusLayer::CommandDock);
         }
         if self.term_search.open {

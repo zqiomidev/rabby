@@ -755,6 +755,38 @@ fn is_zero_u64(v: &u64) -> bool {
     *v == 0
 }
 
+/// Newline terminator appended to quick commands (docs/03 §9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum QuickCommandNewline {
+    /// Detect from the session: serial -> CR, local bash/zsh & SSH -> LF,
+    /// other local shells -> CRLF.
+    #[default]
+    Auto,
+    /// `\r` (serial devices).
+    Cr,
+    /// `\r\n` (Windows shells).
+    Crlf,
+    /// `\n` (Unix shells / SSH).
+    Lf,
+}
+
+/// Per-profile command-bar UI preferences persisted in the `quick-commands`
+/// Profile (`ui:`), docs/03 §5.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QuickCommandsUiConfig {
+    /// Terminal Profile ids whose command bar is expanded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expanded_profiles: Vec<String>,
+    /// Terminal Profile ids whose one-shot "send command" input area is open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub send_input_expanded_profiles: Vec<String>,
+    /// Input-area heights (px, 96–480) remembered per terminal Profile id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub input_heights: BTreeMap<String, u32>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QuickCommand {
@@ -768,6 +800,10 @@ pub struct QuickCommand {
     /// bottom command-bar chip.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub enabled: bool,
+    /// Whether sending this command appends the configured/detected newline
+    /// terminator (default `true`).
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub auto_newline: bool,
     #[serde(default)]
     pub parameters: Vec<QuickCommandParam>,
     #[serde(default)]
@@ -1946,6 +1982,12 @@ pub struct Profile {
     /// Named quick-command groups. Only valid on `kind: quick-commands`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<QuickCommandGroupConfig>,
+    /// Newline mode appended to quick commands. Only valid on `kind: quick-commands`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newline: Option<QuickCommandNewline>,
+    /// Per-profile command-bar UI preferences. Only valid on `kind: quick-commands`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui: Option<QuickCommandsUiConfig>,
 
     // kind: triggers
     /// Terminal Profile ids where triggers are enabled (default all off).
@@ -2045,6 +2087,10 @@ struct ProfileDe {
     #[serde(default)]
     rules: Vec<TriggerRule>,
     #[serde(default)]
+    newline: Option<QuickCommandNewline>,
+    #[serde(default)]
+    ui: Option<QuickCommandsUiConfig>,
+    #[serde(default)]
     runtime: Option<RuntimeConfig>,
     #[serde(default)]
     secrets: BTreeMap<String, String>,
@@ -2100,6 +2146,8 @@ impl<'de> Deserialize<'de> for Profile {
             groups: de.groups,
             sessions: de.sessions,
             rules: de.rules,
+            newline: de.newline,
+            ui: de.ui,
             runtime: de.runtime,
             secrets: de.secrets,
             mode: de.mode,

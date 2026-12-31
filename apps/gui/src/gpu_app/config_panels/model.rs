@@ -112,6 +112,7 @@ pub(in crate::gpu_app) enum PanelDropdown {
     LogSchedule,
     LogLevel,
     LogScope,
+    CmdNewline,
     HlGroup(String),
     HlSession(String),
     CmdGroup(String),
@@ -160,6 +161,8 @@ pub(in crate::gpu_app) struct ConfigPanelsUi {
     pub hl_default_name_dialog: Option<GroupDialog>,
     /// Command group being viewed.
     pub cmd_group: String,
+    /// Command group currently being renamed inline (`None` = not editing).
+    pub cmd_rename_group: Option<String>,
     /// Dialog for adding/renaming a command group.
     pub cmd_group_dialog: Option<GroupDialog>,
     /// Delete action waiting for explicit confirmation (None = no confirm).
@@ -208,6 +211,7 @@ impl ConfigPanelsUi {
             logging: LoggingForm::default(),
             hl_group: String::new(),
             cmd_group: DEFAULT_GROUP_ID.to_string(),
+            cmd_rename_group: None,
             log_tab: LogTab::Record,
             hl_tab: HighlightTab::Groups,
             cmd_tab: CommandTab::Groups,

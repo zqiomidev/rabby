@@ -33,6 +33,7 @@ fn quick_command(id: &str, name: Option<&str>) -> QuickCommandItem {
         command: "echo hi".to_string(),
         description: None,
         enabled: true,
+        auto_newline: true,
         extra: Default::default(),
     }
 }

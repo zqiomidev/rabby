@@ -1,6 +1,7 @@
 //! Config panels — dropdown.
 
 use super::*;
+use rabby_profile::model::QuickCommandNewline;
 
 impl GuiApp {
     pub(in crate::gpu_app) fn set_log_tab(&mut self, tab: LogTab, cx: &mut Context<Self>) {
@@ -160,6 +161,30 @@ impl GuiApp {
                     .map(|value| item(t_o(value), value == current))
                     .collect()
             }
+            PanelDropdown::CmdNewline => {
+                let current = self.quick_commands_store.newline();
+                [
+                    (
+                        QuickCommandNewline::Auto,
+                        t("settings.quick_commands.newline_option.auto"),
+                    ),
+                    (
+                        QuickCommandNewline::Cr,
+                        t("settings.quick_commands.newline_option.cr"),
+                    ),
+                    (
+                        QuickCommandNewline::Crlf,
+                        t("settings.quick_commands.newline_option.crlf"),
+                    ),
+                    (
+                        QuickCommandNewline::Lf,
+                        t("settings.quick_commands.newline_option.lf"),
+                    ),
+                ]
+                .into_iter()
+                .map(|(value, label)| item(label, value == current))
+                .collect()
+            }
             PanelDropdown::HlGroup(group_id) => {
                 let bound = self
                     .settings
@@ -316,6 +341,23 @@ impl GuiApp {
                     logging.terminal_input = matches!(*value, "input" | "both");
                 }
                 self.commit_logging(cx);
+            }
+            PanelDropdown::CmdNewline => {
+                const VALUES: [QuickCommandNewline; 4] = [
+                    QuickCommandNewline::Auto,
+                    QuickCommandNewline::Cr,
+                    QuickCommandNewline::Crlf,
+                    QuickCommandNewline::Lf,
+                ];
+                if let Some(value) = VALUES.get(index).copied() {
+                    let mut file = self.quick_commands_store.profile();
+                    file.newline = value;
+                    self.commit_quick_commands_profile(
+                        file,
+                        QuickCommandsSaveAction::UiState,
+                        cx,
+                    );
+                }
             }
             PanelDropdown::HlGroup(group_id) => {
                 let ids: Vec<String> = self.settings.highlight_groups.keys().cloned().collect();
