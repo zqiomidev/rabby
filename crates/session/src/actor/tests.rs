@@ -828,40 +828,95 @@ async fn middleware_readline_buffers_until_enter_and_writes_line() {
     handle.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn trigger_fires_action_on_matching_output() {
-    use rabby_profile::model::TriggerMatchMode;
-    use crate::triggers::TriggerRuleSpec;
-    let written = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
-    let io = MockIo::new(vec![b"kernel panic: fatal\r\n".to_vec()])
-        .with_written_log(Arc::clone(&written));
-    let handle = spawn_actor("s-trigger".into(), 1, Box::new(io), 40, 6);
-    handle
-        .update_triggers(vec![TriggerRuleSpec {
-            id: "panic".into(),
-            command_id: "dmesg".into(),
-            pattern: "panic:".into(),
-            match_mode: TriggerMatchMode::Literal,
-            case_sensitive: false,
-            strip_ansi: true,
-            line_buffered: true,
-            scope: Default::default(),
-            cooldown_ms: 0,
-            max_fires: 1,
-            window_ms: 0,
-            action: b"dmesg\r".to_vec(),
-        }])
-        .await
-        .unwrap();
+fn trigger_spec(id: &str, pattern: &str, send: &str) -> crate::triggers::TriggerRuleSpec {
+    crate::triggers::TriggerRuleSpec {
+        id: id.into(),
+        name: id.into(),
+        pattern: pattern.into(),
+        is_regex: false,
+        line_start: false,
+        case_sensitive: false,
+        whole_line: false,
+        once_per_session: false,
+        delay_ms: 0,
+        send: send.into(),
+    }
+}
+
+async fn wait_written(
+    written: &Arc<Mutex<Vec<Vec<u8>>>>,
+    pred: impl Fn(&[Vec<u8>]) -> bool,
+) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     loop {
-        if !written.lock().unwrap().is_empty() {
-            break;
+        if pred(&written.lock().unwrap()) {
+            return;
         }
         assert!(tokio::time::Instant::now() < deadline, "trigger did not write");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+}
+
+#[tokio::test]
+async fn trigger_fires_action_on_matching_output() {
+    let written = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    // Delay the chunk slightly so the initial `update_triggers` command is
+    // installed before the actor's first read (multi-thread scheduling).
+    let io = MockIo::delayed(vec![b"kernel panic: fatal\r\n".to_vec()], 30)
+        .with_written_log(Arc::clone(&written));
+    let handle = spawn_actor("s-trigger".into(), 1, Box::new(io), 40, 6);
+    handle
+        .update_triggers(vec![trigger_spec("panic", "panic:", "dmesg\\r")])
+        .await
+        .unwrap();
+    wait_written(&written, |writes| !writes.is_empty()).await;
     assert_eq!(written.lock().unwrap().as_slice(), &[b"dmesg\r".to_vec()]);
+    handle.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn trigger_delayed_send_is_cancelled_when_rules_are_disabled() {
+    let written = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let io = MockIo::delayed(vec![b"go\r\n".to_vec()], 30)
+        .with_written_log(Arc::clone(&written));
+    let handle = spawn_actor("s-trigger-cancel".into(), 1, Box::new(io), 40, 6);
+    let mut immediate = trigger_spec("ack", "go", "ack\\r");
+    immediate.line_start = true;
+    let mut delayed = trigger_spec("late", "go", "late\\r");
+    delayed.line_start = true;
+    delayed.delay_ms = 150;
+    handle.update_triggers(vec![immediate, delayed]).await.unwrap();
+    wait_written(&written, |writes| {
+        writes.iter().any(|bytes| bytes == b"ack\r")
+    })
+    .await;
+    // Disabling/removing rules cancels the pending delayed send immediately.
+    handle.update_triggers(Vec::new()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(
+        !written
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|bytes| bytes == b"late\r"),
+        "delayed send must be cancelled: {:?}",
+        written.lock().unwrap()
+    );
+    handle.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn trigger_send_delay_splits_text_writes() {
+    let written = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let io = MockIo::delayed(vec![b"go\r\n".to_vec()], 30)
+        .with_written_log(Arc::clone(&written));
+    let handle = spawn_actor("s-trigger-delay".into(), 1, Box::new(io), 40, 6);
+    let mut rule = trigger_spec("steps", "go", "a\\s40b");
+    rule.line_start = true;
+    handle.update_triggers(vec![rule]).await.unwrap();
+    wait_written(&written, |writes| writes.len() >= 2).await;
+    let writes = written.lock().unwrap().clone();
+    assert_eq!(writes, vec![b"a".to_vec(), b"b".to_vec()]);
     handle.close().await.unwrap();
 }
 

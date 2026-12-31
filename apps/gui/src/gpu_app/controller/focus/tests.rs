@@ -11,9 +11,6 @@
             edit_id: None,
             name: String::new(),
             command: String::new(),
-            trigger_pattern: String::new(),
-            trigger_regex: true,
-            raw: false,
             error: None,
             busy: false,
         }

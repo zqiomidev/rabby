@@ -21,13 +21,14 @@ pub(in crate::gpu_app) enum SettingsPage {
     Logging,
     Highlights,
     QuickCommands,
+    Triggers,
     Mcp,
 }
 
 impl SettingsPage {
     /// Navigation order: regular settings first, then the bottom group
-    /// (日志 / 高亮 / 快速命令 / MCP) separated by a blank gap.
-    pub const ALL: [SettingsPage; 12] = [
+    /// (日志 / 高亮 / 快速命令 / 触发器 / MCP) separated by a blank gap.
+    pub const ALL: [SettingsPage; 13] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Connections,
@@ -39,6 +40,7 @@ impl SettingsPage {
         SettingsPage::Logging,
         SettingsPage::Highlights,
         SettingsPage::QuickCommands,
+        SettingsPage::Triggers,
         SettingsPage::Mcp,
     ];
 
@@ -55,6 +57,7 @@ impl SettingsPage {
             Self::Logging => "logging",
             Self::Highlights => "highlights",
             Self::QuickCommands => "quick-commands",
+            Self::Triggers => "triggers",
             Self::Mcp => "mcp",
         }
     }
@@ -72,6 +75,7 @@ impl SettingsPage {
             Self::Logging => "settings.nav.logging",
             Self::Highlights => "settings.nav.highlights",
             Self::QuickCommands => "settings.nav.quick_commands",
+            Self::Triggers => "settings.nav.triggers",
             Self::Mcp => "settings.nav.mcp",
         }
     }
@@ -89,6 +93,7 @@ impl SettingsPage {
             Self::Logging => "file-text",
             Self::Highlights => "highlighter",
             Self::QuickCommands => "lightbulb",
+            Self::Triggers => "zap",
             Self::Mcp => "list",
         }
     }

@@ -21,4 +21,5 @@ jsonschema = { workspace = true, features = ["draft202012"], optional = true }
 thiserror.workspace = true
 tracing.workspace = true
 regex = { workspace = true }
+rabby-trigger.workspace = true
 rabby-logging = { path = "../logging" }

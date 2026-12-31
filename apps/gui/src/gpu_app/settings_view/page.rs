@@ -40,6 +40,7 @@ impl GuiApp {
                 SettingsPage::Logging => self.render_config_logging(&p, window, cx),
                 SettingsPage::Highlights => self.render_config_highlights(&p, window, cx),
                 SettingsPage::QuickCommands => self.render_config_quick_commands(&p, window, cx),
+                SettingsPage::Triggers => self.render_config_triggers(&p, window, cx),
             };
             div()
                 .id("settings-content")

@@ -148,10 +148,6 @@ impl GuiApp {
                 .auto_grow(3, 8)
                 .placeholder(t("bottom.command_placeholder"))
         });
-        let trigger = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(t("settings.quick_commands.trigger_pattern_placeholder"))
-        });
         self.subscriptions.push(cx.subscribe_in(
             &name,
             window,
@@ -162,14 +158,8 @@ impl GuiApp {
             window,
             |this, input, event, window, cx| this.on_quick_command_event(input, event, window, cx),
         ));
-        self.subscriptions.push(cx.subscribe_in(
-            &trigger,
-            window,
-            |this, input, event, window, cx| this.on_quick_trigger_event(input, event, window, cx),
-        ));
         self.quick_name_input = Some(name);
         self.quick_command_input = Some(command);
-        self.quick_trigger_input = Some(trigger);
     }
 
     pub(crate) fn quick_dialog_group_for_profile(&self, profile_id: &str) -> String {
@@ -200,12 +190,9 @@ impl GuiApp {
                 .find(|g| g.id == group_id)
                 .and_then(|g| g.commands.into_iter().find(|c| c.id == id))
         });
-        let (edit_id, name, command, trigger) = match existing {
-            Some(c) => {
-                let t = crate::quick_commands::CommandTriggerEdit::from_extra(&c.extra);
-                (Some(c.id), c.name.unwrap_or_default(), c.command, t)
-            }
-            None => (None, String::new(), String::new(), Default::default()),
+        let (edit_id, name, command) = match existing {
+            Some(c) => (Some(c.id), c.name.unwrap_or_default(), c.command),
+            None => (None, String::new(), String::new()),
         };
         self.open_quick_dialog(
             window,
@@ -216,9 +203,6 @@ impl GuiApp {
                 edit_id,
                 name,
                 command,
-                trigger_pattern: trigger.pattern,
-                trigger_regex: trigger.regex,
-                raw: trigger.raw,
                 error: None,
                 busy: false,
             },
@@ -263,9 +247,6 @@ impl GuiApp {
                 edit_id: None,
                 name,
                 command: draft,
-                trigger_pattern: String::new(),
-                trigger_regex: true,
-                raw: false,
                 error: None,
                 busy: false,
             },
@@ -297,9 +278,6 @@ impl GuiApp {
                 edit_id,
                 name: chip.label,
                 command: chip.template,
-                trigger_pattern: String::new(),
-                trigger_regex: true,
-                raw: false,
                 error: None,
                 busy: false,
             },
@@ -317,9 +295,6 @@ impl GuiApp {
         }
         if let Some(input) = &self.quick_command_input {
             input.update(cx, |state, cx| state.set_value(dialog.command.clone(), window, cx));
-        }
-        if let Some(input) = &self.quick_trigger_input {
-            input.update(cx, |state, cx| state.set_value(dialog.trigger_pattern.clone(), window, cx));
         }
         self.quick_dialog = Some(dialog);
         self.bottom_menu_open = false;
@@ -382,15 +357,6 @@ impl GuiApp {
             cx.notify();
             return;
         };
-        let trigger_edit = if dialog.origin == QuickDialogOrigin::Settings {
-            crate::quick_commands::CommandTriggerEdit {
-                pattern: dialog.trigger_pattern.clone(),
-                regex: dialog.trigger_regex,
-                raw: dialog.raw,
-            }
-        } else {
-            crate::quick_commands::CommandTriggerEdit::default()
-        };
         let existing_ids: Vec<String> = group.commands.iter().map(|c| c.id.clone()).collect();
         let command_id = match &dialog.edit_id {
             Some(id) => {
@@ -406,26 +372,19 @@ impl GuiApp {
                 };
                 existing.name = Some(name);
                 existing.command = command;
-                if dialog.origin == QuickDialogOrigin::Settings {
-                    trigger_edit.apply_to_extra(&mut existing.extra);
-                }
                 id.clone()
             }
             None => {
                 let id = unique_id_from_name(&name, "cmd", |candidate| {
                     existing_ids.iter().any(|existing| existing == candidate)
                 });
-                let mut extra = BTreeMap::new();
-                if dialog.origin == QuickDialogOrigin::Settings {
-                    trigger_edit.apply_to_extra(&mut extra);
-                }
                 group.commands.push(crate::quick_commands::QuickCommandItem {
                     id: id.clone(),
                     name: Some(name),
                     command,
                     description: None,
                     enabled: true,
-                    extra,
+                    extra: BTreeMap::new(),
                 });
                 id
             }

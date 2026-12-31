@@ -1,6 +1,7 @@
 //! Focus origin capture, validation and restoration helpers.
 
 use super::*;
+use crate::gpu_app::config_panels::TriggerTab;
 use gpui::{App, Context, Focusable as _, Window};
 use std::hash::{Hash, Hasher};
 
@@ -254,10 +255,23 @@ impl GuiApp {
                 && page == SettingsPage::Logging
                 && self.settings_ui.config_panels.log_tab == LogTab::Record;
         }
+        if key == "trg-bind-search" {
+            return settings_surface_top(top)
+                && page == SettingsPage::Triggers
+                && self.settings_ui.config_panels.triggers.tab == TriggerTab::Binding;
+        }
+        if matches!(key, "trg-d-name" | "trg-d-delay") {
+            return top == Some(FocusLayer::ConfigPanelDialog)
+                && page == SettingsPage::Triggers
+                && self.settings_ui.config_panels.triggers.rule_dialog.is_some();
+        }
         settings_surface_top(top)
             && matches!(
                 page,
-                SettingsPage::Logging | SettingsPage::Highlights | SettingsPage::QuickCommands
+                SettingsPage::Logging
+                    | SettingsPage::Highlights
+                    | SettingsPage::QuickCommands
+                    | SettingsPage::Triggers
             )
     }
 

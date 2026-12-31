@@ -421,7 +421,7 @@ pub fn apply_profile_defaults(
     let Some(profile_obj) = value.as_object() else {
         return false;
     };
-    if kind == "global" || kind == "theme" || kind == "quick-commands" {
+    if kind == "global" || kind == "theme" || kind == "quick-commands" || kind == "triggers" {
         return false;
     }
     let mut base = Value::Object(Map::new());

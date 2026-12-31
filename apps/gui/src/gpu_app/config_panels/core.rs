@@ -99,7 +99,7 @@ impl GuiApp {
         )
     }
 
-    pub(super) fn clear_config_panel_inputs(&mut self, keys: &[&str]) {
+    pub(in crate::gpu_app) fn clear_config_panel_inputs(&mut self, keys: &[&str]) {
         for key in keys {
             self.settings_ui.config_panels.values.remove(*key);
             self.settings_ui.config_panels.inputs.remove(*key);

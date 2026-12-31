@@ -739,6 +739,7 @@ impl Render for GuiApp {
         } else {
             None
         };
+        let trigger_preset_overlay = self.render_trigger_preset_overlay(cx);
         let picker = if self.profile_picker_open {
             Some(self.render_picker_overlay(cx))
         } else {
@@ -832,6 +833,7 @@ impl Render for GuiApp {
             .children(config_panel_overlay)
             .children(tab_overflow_overlay)
             .children(config_dialog)
+            .children(trigger_preset_overlay)
             .children(quick_dialog)
             .children(tab_rename)
             .children(sftp_dialog)

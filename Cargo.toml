@@ -45,6 +45,7 @@ rabby-profile = { path = "crates/profile", default-features = false }
 rabby-profile-store = { path = "crates/profile-store" }
 rabby-profile-detect = { path = "crates/profile-detect" }
 rabby-logging = { path = "crates/logging" }
+rabby-trigger = { path = "crates/trigger" }
 rabby-session = { path = "crates/session" }
 rabby-secrets = { path = "crates/secrets" }
 rabby-terminal-model = { path = "crates/terminal-model" }

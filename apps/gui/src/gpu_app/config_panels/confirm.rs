@@ -270,6 +270,26 @@ pub(super) fn apply_quick_command_delete(
     group_cfg.commands.len() != before
 }
 
+pub(super) fn pending_trigger_rule_delete(
+    profile: &crate::triggers::TriggersProfile,
+    rule_id: &str,
+) -> Option<PendingPanelDelete> {
+    let rule = profile.rules.iter().find(|rule| rule.id == rule_id)?;
+    Some(PendingPanelDelete::TriggerRule {
+        rule_id: rule.id.clone(),
+        name: crate::triggers::rule_display_name(rule),
+    })
+}
+
+pub(super) fn apply_trigger_rule_delete(
+    profile: &mut crate::triggers::TriggersProfile,
+    rule_id: &str,
+) -> bool {
+    let before = profile.rules.len();
+    profile.rules.retain(|rule| rule.id != rule_id);
+    profile.rules.len() != before
+}
+
 pub(super) fn apply_command_group_delete(file: &mut QuickCommandsProfile, group: &str) -> bool {
     if is_default_command_group(file, group) {
         return false;
@@ -328,6 +348,18 @@ impl GuiApp {
         }
     }
 
+    pub(in crate::gpu_app) fn request_delete_trigger_rule(
+        &mut self,
+        rule_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let profile = self.triggers_store.profile();
+        if let Some(pending) = pending_trigger_rule_delete(&profile, rule_id) {
+            self.settings_ui.config_panels.pending_delete = Some(pending);
+            cx.notify();
+        }
+    }
+
     pub(super) fn cancel_pending_panel_delete(&mut self, cx: &mut Context<Self>) {
         if self.settings_ui.config_panels.pending_delete.take().is_some() {
             cx.notify();
@@ -354,6 +386,9 @@ impl GuiApp {
             }
             PendingPanelDelete::CommandGroup { group_id, .. } => {
                 self.delete_command_group(&group_id, cx);
+            }
+            PendingPanelDelete::TriggerRule { rule_id, .. } => {
+                self.delete_trigger_rule(&rule_id, cx);
             }
         }
         cx.notify();

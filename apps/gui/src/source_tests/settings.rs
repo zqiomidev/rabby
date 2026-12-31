@@ -228,6 +228,7 @@ fn settings_surface_uses_tabby_navigation_and_core_backed_global_saves() {
         "Logging",
         "Highlights",
         "QuickCommands",
+        "Triggers",
         "Mcp",
     ];
     let mut last = 0usize;
@@ -266,6 +267,7 @@ fn settings_surface_uses_tabby_navigation_and_core_backed_global_saves() {
         "settings.nav.logging",
         "settings.nav.highlights",
         "settings.nav.quick_commands",
+        "settings.nav.triggers",
         "settings.nav.about",
     ] {
         assert!(settings.contains(key), "missing nav title key {key}");

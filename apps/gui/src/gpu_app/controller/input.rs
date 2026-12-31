@@ -254,31 +254,6 @@ impl GuiApp {
         }
     }
 
-    pub(crate) fn on_quick_trigger_event(
-        &mut self,
-        input: &Entity<InputState>,
-        event: &BaseInputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            BaseInputEvent::Change => {
-                let value = input.read(cx).value().to_string();
-                if let Some(dialog) = &mut self.quick_dialog {
-                    dialog.trigger_pattern = value;
-                    dialog.error = None;
-                }
-                cx.notify();
-            }
-            BaseInputEvent::PressEnter { shift, .. } => {
-                if !*shift {
-                    self.submit_quick_dialog(window, cx);
-                }
-            }
-            _ => {}
-        }
-    }
-
     pub(crate) fn on_picker_input_event(
         &mut self,
         input: &Entity<InputState>,

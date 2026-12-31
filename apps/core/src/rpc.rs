@@ -1324,6 +1324,7 @@ impl CoreState {
                         id: result.id.clone(),
                         diagnostics: result.diagnostics.clone(),
                     });
+                    self.reload_triggers_on_profile(&result.id);
                     self.refresh_session_naming(&result.id);
                     self.schedule_auto_sync();
                     Response::ProfileImport(result)
@@ -1355,6 +1356,7 @@ impl CoreState {
                                 st.reload_session_logging().await;
                             });
                         }
+                        self.reload_triggers_on_profile(&pid);
                         self.refresh_session_naming(&pid);
                         self.schedule_auto_sync();
                         Response::Ok

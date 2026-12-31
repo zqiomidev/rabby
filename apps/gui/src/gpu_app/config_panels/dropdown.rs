@@ -252,6 +252,21 @@ impl GuiApp {
                 }
                 out
             }
+            PanelDropdown::TriggerPreset => {
+                let selected = self
+                    .settings_ui
+                    .config_panels
+                    .triggers
+                    .rule_dialog
+                    .as_ref()
+                    .and_then(|dialog| dialog.selected_preset.clone());
+                rabby_trigger::TRIGGER_PRESETS
+                    .iter()
+                    .map(|preset| {
+                        item(preset_label(preset.id), selected.as_deref() == Some(preset.id))
+                    })
+                    .collect()
+            }
         }
     }
 
@@ -364,6 +379,10 @@ impl GuiApp {
                 }
                 self.commit_command_groups(file, cx);
             }
+            PanelDropdown::TriggerPreset => {
+                // Rendered by `render_trigger_preset_overlay` above the rule
+                // editor dialog (this overlay sits below dialogs).
+            }
         }
         cx.notify();
     }
@@ -377,6 +396,9 @@ impl GuiApp {
             return None;
         }
         let kind = self.settings_ui.config_panels.dropdown.clone()?;
+        if kind == PanelDropdown::TriggerPreset {
+            return None;
+        }
         let p = self.palette();
         let (vw, vh) = self.viewport;
         let options = self.panel_dropdown_options(&kind);

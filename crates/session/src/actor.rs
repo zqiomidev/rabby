@@ -27,7 +27,7 @@ use crate::{
     io::TerminalIo,
     middleware::SessionMiddleware,
     reconnect::{IoConnectFuture, ReconnectFactory, ReconnectPolicy, ReconnectSetup, StateCallback},
-    triggers::{AutomationEngine, TriggerRuleSpec},
+    triggers::{SendStep, TriggerRuleSpec, TriggerScanner},
     SessionError, SessionState,
 };
 #[cfg(test)]
@@ -393,12 +393,81 @@ struct ActorState {
     last_emit: Option<tokio::time::Instant>,
     /// Optional Tabby-style stream/input/login-script middleware.
     middleware: SessionMiddleware,
-    /// Core-native continuous trigger engine (empty when no triggers apply).
-    automation: AutomationEngine,
+    /// Terminal-output trigger scanner (empty when no triggers apply).
+    triggers: TriggerScanner,
+    /// Delayed trigger sends waiting for their next text/delay step.
+    pending_triggers: VecDeque<PendingTriggerSend>,
+    /// Bumped whenever trigger rules are replaced so stale scheduled sends are
+    /// cancelled immediately.
+    trigger_generation: u64,
     /// Next highlight carry fallback deadline (16ms text / 50ms escape).
     highlight_flush_at: Option<tokio::time::Instant>,
     /// Latest OSC title published to Core for display-name resolution.
     title_tx: watch::Sender<Option<String>>,
+}
+
+/// One scheduled trigger send: pre-delay already applied to `due`, remaining
+/// text/delay steps processed in order.
+struct PendingTriggerSend {
+    rule_id: String,
+    generation: u64,
+    steps: VecDeque<SendStep>,
+    due: tokio::time::Instant,
+}
+
+impl ActorState {
+    /// Log hits (rule name + truncated match only, never send content) and
+    /// enqueue asynchronous sends. `delay_ms == 0` still goes through the
+    /// actor loop so output ingestion is never re-entered synchronously.
+    fn enqueue_trigger_hits(&mut self, hits: Vec<crate::triggers::TriggerHit>) {
+        let now = tokio::time::Instant::now();
+        for hit in hits {
+            tracing::info!(
+                session = %self.session_id,
+                rule = %hit.rule_name,
+                rule_id = %hit.rule_id,
+                matched = %trigger_match_preview(&hit.matched),
+                "trigger matched"
+            );
+            let steps = hit.send.expand(&hit.captures);
+            let has_text = steps
+                .iter()
+                .any(|step| matches!(step, SendStep::Text(bytes) if !bytes.is_empty()));
+            if !has_text {
+                continue;
+            }
+            self.pending_triggers.push_back(PendingTriggerSend {
+                rule_id: hit.rule_id,
+                generation: self.trigger_generation,
+                steps: steps.into(),
+                due: now + Duration::from_millis(hit.delay_ms),
+            });
+        }
+    }
+
+    fn next_trigger_due(&self) -> Option<tokio::time::Instant> {
+        self.pending_triggers.iter().map(|pending| pending.due).min()
+    }
+}
+
+/// Truncated single-line match preview for logs (never includes send text).
+fn trigger_match_preview(text: &str) -> String {
+    const MAX_CHARS: usize = 80;
+    let mut out = String::new();
+    for (index, ch) in text.chars().enumerate() {
+        if index >= MAX_CHARS {
+            out.push('…');
+            break;
+        }
+        match ch {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push('?'),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 impl ActorState {
@@ -536,21 +605,16 @@ impl ActorState {
             std::borrow::Cow::Owned(out.display)
         };
         self.refresh_highlight_deadline();
-        // Core-native continuous triggers: match the raw output bytes (before
-        // any middleware display transformation) on the synchronous ingest path
-        // so matches cannot be dropped by bounded async event queues.
-        if !self.automation.is_empty() {
-            let sends = self.automation.on_output(bytes, std::time::Instant::now());
-            if !sends.is_empty() {
-                match io.write_bytes(&sends).await {
-                    Ok(()) => {
-                        self.stats.input_bytes =
-                            self.stats.input_bytes.saturating_add(sends.len() as u64);
-                    }
-                    Err(e) => {
-                        tracing::warn!(session = %self.session_id, error = %e, "trigger action write failed");
-                    }
-                }
+        // Terminal-output triggers observe the raw output bytes (before any
+        // middleware display transformation). Matching only enqueues scheduled
+        // sends; writes happen asynchronously in the actor loop so the output
+        // callback is never re-entered.
+        if !self.triggers.is_empty() {
+            let hits = self.triggers.scan(bytes);
+            self.enqueue_trigger_hits(hits);
+            if self.triggers.alt_screen_active() {
+                // Full-screen apps (vim/less): cancel any pending delayed send.
+                self.pending_triggers.clear();
             }
         }
         let bytes: &[u8] = display.as_ref();
@@ -838,7 +902,9 @@ impl TerminalActor {
                 stats: SessionStats::default(),
                 last_emit: None,
                 middleware,
-                automation: AutomationEngine::default(),
+                triggers: TriggerScanner::default(),
+                pending_triggers: VecDeque::new(),
+                trigger_generation: 0,
                 highlight_flush_at: None,
                 title_tx: title_tx.clone(),
             },
@@ -902,6 +968,7 @@ impl TerminalActor {
             Tick,
             IdleFlush,
             HighlightFlush,
+            TriggerSend,
         }
 
         // Low-latency trailing flush after a burst of output ends (see
@@ -912,6 +979,7 @@ impl TerminalActor {
             if self.link == LinkStatus::Closed {
                 break;
             }
+            let trigger_at = self.state.next_trigger_due();
             let step = {
                 let io = &mut self.io;
                 let rs = &mut self.reconnect_state;
@@ -937,6 +1005,12 @@ impl TerminalActor {
                             None => std::future::pending::<()>().await,
                         }
                     } => Step::HighlightFlush,
+                    _ = async move {
+                        match trigger_at {
+                            Some(at) => tokio::time::sleep_until(at).await,
+                            None => std::future::pending::<()>().await,
+                        }
+                    } => Step::TriggerSend,
                 }
             };
             match step {
@@ -994,6 +1068,9 @@ impl TerminalActor {
                     if self.state.flush_highlight_due(std::time::Instant::now()) {
                         self.state.flush_delta();
                     }
+                }
+                Step::TriggerSend => {
+                    self.process_trigger_sends().await;
                 }
             }
         }
@@ -1087,10 +1164,81 @@ impl TerminalActor {
         }
     }
 
+    /// Deliver the next due step of one or more scheduled trigger sends.
+    /// Every step re-checks that the rule generation/set is still active and
+    /// the transport is connected; disabling triggers cancels remaining steps.
+    async fn process_trigger_sends(&mut self) {
+        loop {
+            let now = tokio::time::Instant::now();
+            let Some(index) = self
+                .state
+                .pending_triggers
+                .iter()
+                .position(|pending| pending.due <= now)
+            else {
+                break;
+            };
+            let still_active = {
+                let pending = &self.state.pending_triggers[index];
+                pending.generation == self.state.trigger_generation
+                    && self.state.triggers.has_rule(&pending.rule_id)
+                    && self.link == LinkStatus::Active
+                    && self.io.is_some()
+            };
+            if !still_active {
+                self.state.pending_triggers.remove(index);
+                continue;
+            }
+            let step = self
+                .state
+                .pending_triggers
+                .get_mut(index)
+                .and_then(|pending| pending.steps.pop_front());
+            match step {
+                None => {
+                    self.state.pending_triggers.remove(index);
+                }
+                Some(SendStep::Delay(ms)) => {
+                    if let Some(pending) = self.state.pending_triggers.get_mut(index) {
+                        pending.due = now + Duration::from_millis(ms);
+                    }
+                }
+                Some(SendStep::Text(bytes)) => {
+                    if bytes.is_empty() {
+                        continue;
+                    }
+                    let result = match self.io.as_mut() {
+                        Some(io) => io.write_bytes(&bytes).await,
+                        None => {
+                            self.state.pending_triggers.remove(index);
+                            continue;
+                        }
+                    };
+                    match result {
+                        Ok(()) => {
+                            self.state.stats.input_bytes =
+                                self.state.stats.input_bytes.saturating_add(bytes.len() as u64);
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                session = %self.state.session_id,
+                                error = %e,
+                                "trigger action write failed"
+                            );
+                            self.state.pending_triggers.remove(index);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Transport EOF/error: either enter the reconnect state machine (only for
     /// adapters with an independent transport layer) or finish the session.
     async fn on_transport_lost(&mut self) {
         self.state.force_flush_highlights(std::time::Instant::now());
+        self.state.pending_triggers.clear();
+        self.state.triggers.reset_stream();
         self.state.flush_delta();
         if let Some(mut io) = self.io.take() {
             let _ = io.close().await;
@@ -1148,6 +1296,8 @@ impl TerminalActor {
                 tracing::warn!(session = %self.state.session_id, error = %e, "applying terminal size after reconnect failed");
             }
         }
+        self.state.pending_triggers.clear();
+        self.state.triggers.reset_stream();
         self.io = Some(io);
         self.link = LinkStatus::Active;
         self.reconnect_state = None;
@@ -1324,7 +1474,9 @@ impl TerminalActor {
                 let _ = reply.send(());
             }
             Some(ActorCommand::UpdateTriggers { rules, reply }) => {
-                self.state.automation.replace_rules(rules);
+                self.state.trigger_generation = self.state.trigger_generation.wrapping_add(1);
+                self.state.pending_triggers.clear();
+                self.state.triggers.replace_rules(rules);
                 let _ = reply.send(());
             }
             Some(ActorCommand::UpdateHighlights { rules, reply }) => {

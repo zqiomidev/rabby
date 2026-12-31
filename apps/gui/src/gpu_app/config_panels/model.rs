@@ -98,6 +98,10 @@ pub(in crate::gpu_app) enum PendingPanelDelete {
         group_id: String,
         name: String,
     },
+    TriggerRule {
+        rule_id: String,
+        name: String,
+    },
 }
 
 /// Dropdown key for config-panel selects (binding tables / logging fields).
@@ -112,6 +116,7 @@ pub(in crate::gpu_app) enum PanelDropdown {
     HlSession(String),
     CmdGroup(String),
     CmdSession(String),
+    TriggerPreset,
 }
 
 /// Copy anchor key for panel dropdown triggers (the shared `anchored_select`
@@ -167,6 +172,8 @@ pub(in crate::gpu_app) struct ConfigPanelsUi {
     /// Collapsed profile-group cards in the shared session-binding lists,
     /// keyed by `"<panel>:<profile-group-id>"`.
     pub binding_collapsed: HashSet<String>,
+    /// Standalone triggers page state (tabs, editor dialog, filter, inputs).
+    pub triggers: super::triggers::TriggerPanelUi,
 }
 
 #[derive(Default, Clone)]
