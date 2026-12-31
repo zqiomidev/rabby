@@ -53,7 +53,7 @@ use rabby_ui_kit::{
 };
 
 use crate::frame_pipeline::{
-    FrameCoalescer, FrameTiming,
+    FpsMeter, FrameCoalescer, FrameTiming,
 };
 use crate::i18n::{t, t_args};
 use crate::ime_composition::TerminalImeState;
@@ -458,6 +458,8 @@ pub struct GuiApp {
     /// `app.exit_daemon_on_gui_close` (default `true`): gracefully stop the
     /// Core daemon when the GUI process actually exits.
     pub(super) exit_daemon_on_gui_close: bool,
+    pub(super) show_fps: bool,
+    pub(super) fps_meter: FpsMeter,
     /// Guard: `begin_gui_exit` already started the exit sequence.
     pub(super) gui_exit_started: bool,
     /// Guard: Core graceful shutdown was requested by this GUI exit (suppresses
@@ -672,6 +674,8 @@ impl GuiApp {
             ui_scale: crate::settings_config::DEFAULT_UI_SCALE,
             close_behavior: CloseBehavior::Exit,
             exit_daemon_on_gui_close: true,
+            show_fps: false,
+            fps_meter: FpsMeter::new(),
             gui_exit_started: false,
             core_exiting_for_gui: false,
             gui_exit_done: false,
@@ -984,11 +988,11 @@ impl GuiApp {
                         if !app.terminal_ui.cursor_blink {
                             if !app.cursor_blink_visible {
                                 app.cursor_blink_visible = true;
-                                cx.notify();
+                                app.notify_with_reason("cursor_blink", cx);
                             }
                         } else if app.cursor_blink_should_animate() {
                             app.cursor_blink_visible = !app.cursor_blink_visible;
-                            cx.notify();
+                            app.notify_with_reason("cursor_blink", cx);
                         }
                     })
                     .is_err()

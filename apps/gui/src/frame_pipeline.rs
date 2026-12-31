@@ -7,7 +7,7 @@
 //! refresh interval instead of per delta.
 
 use std::collections::{HashMap, VecDeque};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rabby_protocol::TerminalDelta;
 
@@ -23,6 +23,55 @@ pub fn flush_delay(elapsed_since_last_flush: Duration, interval: Duration) -> Op
         None
     } else {
         Some(interval - elapsed_since_last_flush)
+    }
+}
+
+/// Whether a coalesced delta flush must request a repaint: only deltas for
+/// the active session (or a pending-open -> ready state transition that tab
+/// chrome shows) affect the visible UI. Non-active session output must not
+/// trigger a full-window repaint (PERF-05).
+pub fn delta_flush_requires_repaint(active_changed: bool, non_active_state_changed: bool) -> bool {
+    active_changed || non_active_state_changed
+}
+
+/// Trailing window used by the status-bar FPS readout.
+pub const FPS_WINDOW: Duration = Duration::from_secs(1);
+
+/// Counts rendered frames in a trailing one-second window for the optional
+/// status-bar FPS readout (`app.show_fps`). Frames are recorded from the root
+/// `Render::render` pass, so the value tracks the real repaint cadence (idle
+/// cursor blink reads ~2 FPS; a continuous output stream reads the achieved
+/// frame rate). The meter never requests repaints on its own: refreshes
+/// piggyback on frames that already happen.
+#[derive(Debug, Default)]
+pub struct FpsMeter {
+    frames: VecDeque<Instant>,
+    current: u32,
+}
+
+impl FpsMeter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record one rendered frame at `now` and return the number of frames
+    /// rendered in the trailing [`FPS_WINDOW`] ending at `now`.
+    pub fn record_frame(&mut self, now: Instant) -> u32 {
+        self.frames.push_back(now);
+        while let Some(front) = self.frames.front() {
+            if now.saturating_duration_since(*front) >= FPS_WINDOW {
+                self.frames.pop_front();
+            } else {
+                break;
+            }
+        }
+        self.current = self.frames.len().min(u32::MAX as usize) as u32;
+        self.current
+    }
+
+    /// Most recent FPS reading (frames in the last second at the last render).
+    pub fn current(&self) -> u32 {
+        self.current
     }
 }
 
@@ -443,6 +492,33 @@ mod tests {
         assert_eq!(capped.sample_count(), MAX_TIMING_SAMPLES);
         assert_eq!(capped.total_frames() as usize, MAX_TIMING_SAMPLES + 25);
         assert!(capped.p95_ms() > 3800.0, "window holds the newest samples");
+    }
+
+    #[test]
+    fn fps_meter_counts_frames_in_trailing_second_window() {
+        let start = Instant::now();
+        let mut meter = FpsMeter::new();
+        assert_eq!(meter.current(), 0);
+        // 60 frames over the first second.
+        for i in 0..60 {
+            meter.record_frame(start + Duration::from_millis(i * 16));
+        }
+        assert_eq!(meter.current(), 60);
+        // After a >1s gap only the new frame is inside the window.
+        let later = start + Duration::from_secs(3);
+        assert_eq!(meter.record_frame(later), 1);
+        // Idle cursor blink: 2 frames/second.
+        assert_eq!(meter.record_frame(later + Duration::from_millis(500)), 2);
+        assert_eq!(meter.record_frame(later + Duration::from_millis(1000)), 2);
+        assert_eq!(meter.record_frame(later + Duration::from_millis(1500)), 2);
+    }
+
+    #[test]
+    fn delta_flush_only_repaints_when_visible_ui_changed() {
+        assert!(!delta_flush_requires_repaint(false, false), "non-active delta must not repaint");
+        assert!(delta_flush_requires_repaint(true, false), "active session delta repaints");
+        assert!(delta_flush_requires_repaint(false, true), "pending-open transition repaints");
+        assert!(delta_flush_requires_repaint(true, true));
     }
 
     #[test]

@@ -134,6 +134,18 @@ impl GuiApp {
             .control(density_select)
             .render(p);
 
+        let show_fps = self.show_fps;
+        let show_fps_row = FormRow::new(t("settings.appearance.show_fps"))
+            .description(t("settings.appearance.show_fps_desc"))
+            .control(toggle_switch(
+                "settings-appearance-show-fps",
+                p,
+                show_fps,
+                cx,
+                move |this, cx| this.set_show_fps(!show_fps, cx),
+            ))
+            .render(p);
+
         div()
             .flex()
             .flex_col()
@@ -141,7 +153,7 @@ impl GuiApp {
             .child(section_card(
                 p,
                 Some(&t("settings.appearance.section.interface")),
-                vec![ui_font_row, ui_size_row, ui_scale_row, density_row],
+                vec![ui_font_row, ui_size_row, ui_scale_row, density_row, show_fps_row],
             ))
             .into_any_element()
     }

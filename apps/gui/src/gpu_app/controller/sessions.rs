@@ -17,7 +17,7 @@ use rabby_ui_kit::TabItem;
 
 use crate::external_open;
 use crate::frame_pipeline::{
-    flush_delay, FRAME_FLUSH_INTERVAL,
+    flush_delay, delta_flush_requires_repaint, FRAME_FLUSH_INTERVAL,
 };
 use crate::i18n::{t, t_args};
 use crate::ipc_client::ConnectionStatus;
@@ -1076,7 +1076,8 @@ impl GuiApp {
         // Non-active session grid updates do not affect the visible UI (tabs
         // only show name/state, updated via SessionStateChanged events); avoid
         // a full-window repaint unless the active session or its state changed.
-        if active_changed || non_active_state_changed {
+        if delta_flush_requires_repaint(active_changed, non_active_state_changed) {
+            self.probe.notify("delta_flush");
             cx.notify();
         }
     }

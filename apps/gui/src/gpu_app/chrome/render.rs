@@ -40,6 +40,30 @@ impl GuiApp {
             .is_some_and(|session| !session.pending_open)
     }
 
+    /// Coarse view classification + detail label for the opt-in frame probe.
+    pub(crate) fn probe_view(&self) -> (&'static str, String) {
+        if self.settings_ui.is_open() {
+            ("settings", format!("{:?}", self.settings_ui.page))
+        } else if let Some(id) = self.active_session_id() {
+            match self.sessions.get(&id) {
+                Some(session) if session.pending_open => ("pending_session", id),
+                Some(_) => ("terminal", id),
+                None => ("empty", id),
+            }
+        } else if !self.startup_open_checked && self.failed_open.is_none() {
+            ("startup_loading", String::new())
+        } else {
+            ("empty", String::new())
+        }
+    }
+
+    /// Notify GPUI to repaint and record the reason in the opt-in probe
+    /// (`notify` JSONL event, zero cost when the probe is disabled).
+    pub(crate) fn notify_with_reason(&self, reason: &str, cx: &mut Context<Self>) {
+        self.probe.notify(reason);
+        cx.notify();
+    }
+
     pub(crate) fn active_appearance(&self) -> Option<Appearance> {
         let profile_id = self.active_profile_id()?;
         let meta = self.profile_meta.get(&profile_id)?;
