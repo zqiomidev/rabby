@@ -50,6 +50,8 @@ impl GuiApp {
                     this.settings_ui.config_panels.values.insert(k.clone(), v.clone());
                     if k.starts_with("cmd-g-name-") {
                         this.on_command_group_inline_input(&k, &v, cx);
+                    } else if k.starts_with("hl-g-name-") {
+                        this.on_highlight_group_inline_input(&k, &v, cx);
                     } else {
                         match k.as_str() {
                             "log-sess-size"
@@ -61,16 +63,6 @@ impl GuiApp {
                             | "log-sess-ts-template" => {
                                 this.on_logging_numeric_input(&k, cx);
                             }
-                            "hl-scheme-name" => {
-                                let value = this
-                                    .settings_ui
-                                    .config_panels
-                                    .values
-                                    .get("hl-scheme-name")
-                                    .cloned()
-                                    .unwrap_or_default();
-                                this.apply_highlight_scheme_name_input(&value, cx);
-                            }
                             _ => cx.notify(),
                         }
                     }
@@ -78,46 +70,10 @@ impl GuiApp {
                 BaseInputEvent::PressEnter { .. } if k.starts_with("cmd-g-name-") => {
                     this.finish_command_group_inline_rename(cx);
                 }
+                BaseInputEvent::PressEnter { .. } if k.starts_with("hl-g-name-") => {
+                    this.finish_highlight_group_inline_rename(cx);
+                }
                 _ => {}
-            }
-        });
-        self.subscriptions.push(subscription);
-        self.settings_ui
-            .config_panels
-            .inputs
-            .insert(key.to_string(), entity.clone());
-        entity
-    }
-
-    /// Persistent search input with a placeholder (config-panel filters).
-    pub(in crate::gpu_app) fn config_search_input(
-        &mut self,
-        key: &str,
-        placeholder: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Entity<InputState> {
-        if let Some(entity) = self.settings_ui.config_panels.inputs.get(key).cloned() {
-            return entity;
-        }
-        let value = self
-            .settings_ui
-            .config_panels
-            .values
-            .get(key)
-            .cloned()
-            .unwrap_or_default();
-        let entity = cx.new(|cx| {
-            let mut state = InputState::new(window, cx).placeholder(placeholder.to_string());
-            state.set_value(value, window, cx);
-            state
-        });
-        let k = key.to_string();
-        let subscription = cx.subscribe_in(&entity, window, move |this, input, event, _window, cx| {
-            if matches!(event, BaseInputEvent::Change) {
-                let v = input.read(cx).value().to_string();
-                this.settings_ui.config_panels.values.insert(k.clone(), v);
-                cx.notify();
             }
         });
         self.subscriptions.push(subscription);
@@ -214,6 +170,14 @@ impl GuiApp {
             && !self.settings.highlight_groups.contains_key(&panels.hl_group)
         {
             panels.hl_group.clear();
+        }
+        if let Some(group_id) = panels.hl_rename_group.clone() {
+            if !group_id.is_empty() && !self.settings.highlight_groups.contains_key(&group_id) {
+                panels.hl_rename_group = None;
+                let key = highlight_inline_rename_key(&group_id);
+                panels.values.remove(&key);
+                panels.inputs.remove(&key);
+            }
         }
         let file = self.quick_commands_store.profile();
         if !file.groups.iter().any(|g| g.id == panels.cmd_group) {
@@ -411,7 +375,7 @@ impl GuiApp {
     /// Restore only the built-in default scheme and its eight rules; user
     /// schemes/rules stay untouched (issue #32 feature 3).
     pub(super) fn restore_builtin_highlight_defaults(&mut self, cx: &mut Context<Self>) {
-        self.clear_config_panel_inputs(&["hl-scheme-name"]);
+        self.finish_highlight_group_inline_rename(cx);
         self.settings.restore_builtin_highlight_defaults();
         self.commit_highlights(cx);
     }

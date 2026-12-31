@@ -1,7 +1,6 @@
 //! Config panels — commands.
 
 use super::*;
-use super::super::icons::IconTier;
 use rabby_profile::model::QuickCommandNewline;
 
 fn newline_label(mode: QuickCommandNewline) -> String {
@@ -24,38 +23,6 @@ impl GuiApp {
             cx,
         );
         cx.notify();
-    }
-
-    /// Match a session row against the binding-search query (profile name,
-    /// id, connection type, badge or shell).
-    fn quick_binding_session_matches(&self, id: &str, name: &str, filter: &str) -> bool {
-        let needle = filter.trim().to_lowercase();
-        if needle.is_empty() {
-            return true;
-        }
-        if name.to_lowercase().contains(&needle) || id.to_lowercase().contains(&needle) {
-            return true;
-        }
-        let Some(meta) = self.profile_meta.get(id) else {
-            return false;
-        };
-        let mut haystack = String::new();
-        if let Some(connection_type) = &meta.connection_type {
-            haystack.push_str(connection_type);
-            haystack.push(' ');
-        }
-        if let Some(badge) = meta.badge() {
-            haystack.push_str(badge);
-            haystack.push(' ');
-        }
-        if let Some(shell) = &meta.shell {
-            haystack.push_str(shell);
-            haystack.push(' ');
-        }
-        if let Some(program) = &meta.shell_program {
-            haystack.push_str(program);
-        }
-        haystack.to_lowercase().contains(&needle)
     }
 
     pub(in crate::gpu_app) fn render_config_quick_commands(
@@ -332,7 +299,19 @@ impl GuiApp {
                     format!("{} · {group_name}", t("settings.quick_commands.commands")),
                     Some(add_cmd),
                 ));
-                let mut cmd_card = list_card(p);
+                let columns = [
+                    PanelTableColumn::Name,
+                    PanelTableColumn::Content,
+                    PanelTableColumn::Toggle,
+                    PanelTableColumn::Actions(3),
+                ];
+                let labels = [
+                    t("settings.common.column.name"),
+                    t("settings.common.column.command"),
+                    t("settings.common.column.enabled"),
+                    t("settings.common.column.actions"),
+                ];
+                let mut cmd_card = list_card(p).child(panel_table_header(p, &columns, &labels));
                 if group.commands.is_empty() {
                     cmd_card = cmd_card.child(
                         div()
@@ -364,8 +343,6 @@ impl GuiApp {
                         let sel = group.id.clone();
                         let sel_del = group.id.clone();
                         let sel_toggle = group.id.clone();
-                        let sel_up = group.id.clone();
-                        let sel_down = group.id.clone();
                         let cid_edit = cid.clone();
                         let cid_del = cid.clone();
                         let cid_toggle = cid.clone();
@@ -385,42 +362,6 @@ impl GuiApp {
                                     t("settings.quick_commands.copy_command_done"),
                                     cx,
                                 );
-                            },
-                        );
-                        let up = icon_button(
-                            p,
-                            format!("cmd-move-up-{idx}"),
-                            "chevron-up",
-                            IconButtonOptions {
-                                width: p.metric(MetricsKey::IconButtonSizeSmall),
-                                height: p.metric(MetricsKey::IconButtonSizeSmall),
-                                tooltip: Some(t("settings.quick_commands.move_up")),
-                                aria_label: Some(t("settings.quick_commands.move_up")),
-                                disabled: idx == 0,
-                                ..Default::default()
-                            }
-                            .tier(IconTier::Inline),
-                            cx,
-                            move |this, _window, cx| {
-                                this.move_quick_command(&sel_up, idx, -1, cx);
-                            },
-                        );
-                        let down = icon_button(
-                            p,
-                            format!("cmd-move-down-{idx}"),
-                            "chevron-down",
-                            IconButtonOptions {
-                                width: p.metric(MetricsKey::IconButtonSizeSmall),
-                                height: p.metric(MetricsKey::IconButtonSizeSmall),
-                                tooltip: Some(t("settings.quick_commands.move_down")),
-                                aria_label: Some(t("settings.quick_commands.move_down")),
-                                disabled: idx + 1 >= group.commands.len(),
-                                ..Default::default()
-                            }
-                            .tier(IconTier::Inline),
-                            cx,
-                            move |this, _window, cx| {
-                                this.move_quick_command(&sel_down, idx, 1, cx);
                             },
                         );
                         let edit = row_icon_button(
@@ -445,38 +386,47 @@ impl GuiApp {
                                 this.request_delete_quick_command(&sel_del, &cid_del, cx);
                             },
                         );
-                        let row = panel_item_row(
+                        let mut name_cell = div()
+                            .flex()
+                            .items_center()
+                            .gap(p.metric_rem(MetricsKey::SpaceXxs))
+                            .min_w(rp(0.0))
+                            .w_full()
+                            .child(panel_table_text(p, name, false, sleeping, true));
+                        if sleeping {
+                            name_cell = name_cell.child(badge(
+                                t("settings.quick_commands.sleeping"),
+                                p.bg_active,
+                                p.text_muted,
+                                p,
+                            ));
+                        }
+                        let toggle_id = SharedString::from(format!("cmd-toggle-{idx}"));
+                        let toggle = toggle_switch(
+                            toggle_id,
                             p,
-                            PanelItemRow {
-                                row_id: format!("cmd-row-{}", cmd.id),
-                                first: idx == 0,
-                                leading: Vec::new(),
-                                name,
-                                name_muted: sleeping,
-                                badge: sleeping.then(|| {
-                                    badge(
-                                        t("settings.quick_commands.sleeping"),
-                                        p.bg_active,
-                                        p.text_muted,
-                                        p,
-                                    )
-                                }),
-                                description,
-                                description_mono: true,
-                                toggle: Some(PanelItemToggle {
-                                    id: SharedString::from(format!("cmd-toggle-{idx}")),
-                                    checked: cmd.enabled,
-                                    on_toggle: Box::new(move |this, cx| {
-                                        this.toggle_quick_command_sleeping(
-                                            &sel_toggle,
-                                            &cid_toggle,
-                                            cx,
-                                        );
-                                    }),
-                                }),
-                                actions: vec![up, down, copy, edit, delete],
-                            },
+                            cmd.enabled,
                             cx,
+                            move |this, cx| {
+                                this.toggle_quick_command_sleeping(
+                                    &sel_toggle,
+                                    &cid_toggle,
+                                    cx,
+                                );
+                            },
+                        );
+                        let actions = panel_table_actions(p, vec![copy, edit, delete]);
+                        let row = panel_table_row(
+                            p,
+                            format!("cmd-row-{}", cmd.id),
+                            idx == 0,
+                            &columns,
+                            vec![
+                                name_cell.into_any_element(),
+                                panel_table_text(p, description, true, true, false),
+                                toggle,
+                                actions,
+                            ],
                         );
                         cmd_card = cmd_card.child(row);
                     }
@@ -484,58 +434,10 @@ impl GuiApp {
                 body.push(cmd_card.into_any_element());
             }
             CommandTab::Binding => {
-                let search_entity = self.config_search_input(
-                    "cmd-bind-filter",
-                    &t("settings.quick_commands.search_placeholder"),
-                    window,
-                    cx,
-                );
-                body.push(
-                    div()
-                        .mb(p.metric_rem(MetricsKey::SpaceSm))
-                        .w_full()
-                        .child(input_box_styled(
-                            p,
-                            Some(search_entity),
-                            InputBoxStyle {
-                                id: Some("cmd-bind-search".into()),
-                                ..Default::default()
-                            },
-                        ))
-                        .into_any_element(),
-                );
-                let filter = self
-                    .settings_ui
-                    .config_panels
-                    .values
-                    .get("cmd-bind-filter")
-                    .cloned()
-                    .unwrap_or_default();
-                let filter_active = !filter.trim().is_empty();
                 let groups = self.panel_profile_groups();
-                let mut group_rows: Vec<(PanelGroup, Vec<(String, String)>)> = groups
-                    .into_iter()
-                    .map(|group| {
-                        let sessions = self
-                            .panel_group_sessions(Some(&group.id))
-                            .into_iter()
-                            .filter(|(id, name)| {
-                                self.quick_binding_session_matches(id, name, &filter)
-                            })
-                            .collect();
-                        (group, sessions)
-                    })
-                    .collect();
-                if filter_active {
-                    group_rows.retain(|(_, sessions)| !sessions.is_empty());
-                }
-                let ungrouped: Vec<(String, String)> = self
-                    .panel_group_sessions(None)
-                    .into_iter()
-                    .filter(|(id, name)| self.quick_binding_session_matches(id, name, &filter))
-                    .collect();
                 let mut binding_groups: Vec<PanelBindingGroup> = Vec::new();
-                for (group, sessions) in group_rows {
+                for group in groups {
+                    let sessions = self.panel_group_sessions(Some(&group.id));
                     let label = group_binding
                         .get(group.id.as_str())
                         .map(|name| (*name).to_string())
@@ -578,7 +480,7 @@ impl GuiApp {
                     });
                 }
                 let mut ungrouped_children = Vec::new();
-                for (id, name) in ungrouped {
+                for (id, name) in self.panel_group_sessions(None) {
                     let label = session_binding
                         .get(id.as_str())
                         .map(|name| (*name).to_string())
@@ -606,30 +508,15 @@ impl GuiApp {
                         children: ungrouped_children,
                     });
                 }
-                if binding_groups.is_empty() {
-                    body.push(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w_full()
-                            .min_h(p.metric_rem(MetricsKey::RowMinHeight))
-                            .text_size(p.text_metric(MetricsKey::TextDesc))
-                            .text_color(p.text_muted)
-                            .child(SharedString::from(t("settings.quick_commands.no_binding_matches")))
-                            .into_any_element(),
-                    );
-                } else {
-                    body.push(panel_binding_list(
-                        p,
-                        "cmd",
-                        t("settings.quick_commands.column.group"),
-                        binding_groups,
-                        &binding_collapsed,
-                        None,
-                        cx,
-                    ));
-                }
+                body.push(panel_binding_list(
+                    p,
+                    "cmd",
+                    t("settings.quick_commands.column.group"),
+                    binding_groups,
+                    &binding_collapsed,
+                    None,
+                    cx,
+                ));
             }
         }
 

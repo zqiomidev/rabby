@@ -935,12 +935,6 @@ impl GuiApp {
             cx.notify();
             return true;
         }
-        if panels.hl_default_name_dialog.take().is_some() {
-            panels.values.remove("hl-def-g-name");
-            panels.inputs.remove("hl-def-g-name");
-            cx.notify();
-            return true;
-        }
         if panels.cmd_group_dialog.take().is_some() {
             panels.values.remove("cmd-g-name");
             panels.inputs.remove("cmd-g-name");

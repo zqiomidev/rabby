@@ -150,17 +150,18 @@ pub(in crate::gpu_app) struct ConfigPanelsUi {
     pub logging: LoggingForm,
     /// Highlight group being viewed (`""` = default group).
     pub hl_group: String,
+    /// Highlight group (or `""` for the built-in default scheme) currently
+    /// being renamed inline in its list row (`None` = not editing).
+    pub hl_rename_group: Option<String>,
     /// Dialog for adding/editing a highlight rule (None = closed).
     pub hl_rule_dialog: Option<HlRuleDialog>,
-    /// Dialog for adding/renaming a highlight group.
+    /// Dialog for adding a new highlight group.
     pub hl_group_dialog: Option<GroupDialog>,
-    /// Dialog for renaming the implicit default highlight group.
-    pub hl_default_name_dialog: Option<GroupDialog>,
     /// Command group being viewed.
     pub cmd_group: String,
     /// Command group currently being renamed inline (`None` = not editing).
     pub cmd_rename_group: Option<String>,
-    /// Dialog for adding/renaming a command group.
+    /// Dialog for adding a new command group.
     pub cmd_group_dialog: Option<GroupDialog>,
     /// Delete action waiting for explicit confirmation (None = no confirm).
     pub pending_delete: Option<PendingPanelDelete>,
@@ -207,6 +208,7 @@ impl ConfigPanelsUi {
         Self {
             logging: LoggingForm::default(),
             hl_group: String::new(),
+            hl_rename_group: None,
             cmd_group: DEFAULT_GROUP_ID.to_string(),
             cmd_rename_group: None,
             log_tab: LogTab::Record,
@@ -227,7 +229,6 @@ impl ConfigPanelsUi {
 #[derive(Clone, Copy)]
 pub(super) enum GroupDialogKind {
     Highlight,
-    HighlightDefault,
     Command,
 }
 
