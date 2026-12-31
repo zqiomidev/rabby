@@ -41,10 +41,10 @@
 #   --skip-build      reuse already-built binaries in the target directory
 #
 # Env:
-#   CARGO_TARGET_DIR            shared target root (default: .cargo/config.toml)
+#   CARGO_TARGET_DIR            target root override (default: <repo>/target)
 #   MAKENSIS                    explicit path to makensis(.exe)
 #   RABBY_USE_CARGO_PARALLEL  set to 1 to run cargo through
-#                               scripts/dev/cargo-parallel.sh (repo parallel slots)
+#                               scripts/dev/cargo-parallel.sh (local target wrapper)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -93,20 +93,13 @@ else
 fi
 ARCH="x64"
 
-# Respect CARGO_TARGET_DIR or a `.cargo/config.toml` `target-dir` (shared target).
-TARGET_ROOT="${CARGO_TARGET_DIR:-}"
-if [ -z "$TARGET_ROOT" ] && [ -f "$ROOT/.cargo/config.toml" ]; then
-  TARGET_ROOT="$(sed -n 's/^[[:space:]]*target-dir[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/.cargo/config.toml" | head -n 1)"
-fi
-if [ -n "$TARGET_ROOT" ]; then
-  case "$TARGET_ROOT" in
-    /*|[A-Za-z]:[\\/]*) ;;
-    *) TARGET_ROOT="$ROOT/$TARGET_ROOT" ;;
-  esac
-  TARGET_DIR="$TARGET_ROOT/$PROFILE"
-else
-  TARGET_DIR="$ROOT/target/$PROFILE"
-fi
+# Respect CARGO_TARGET_DIR; otherwise use this worktree's local target/.
+TARGET_ROOT="${CARGO_TARGET_DIR:-$ROOT/target}"
+case "$TARGET_ROOT" in
+  /*|[A-Za-z]:[\\/]*) ;;
+  *) TARGET_ROOT="$ROOT/$TARGET_ROOT" ;;
+esac
+TARGET_DIR="$TARGET_ROOT/$PROFILE"
 DIST_ROOT="$ROOT/dist"
 SETUP_NAME="Rabby-${VERSION}-windows-${ARCH}-setup.exe"
 ZIP_NAME="Rabby-${VERSION}-windows-${ARCH}-portable.zip"

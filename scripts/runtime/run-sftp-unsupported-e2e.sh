@@ -27,9 +27,6 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BIN_DIR="${BIN_DIR:-$ROOT/target/debug}"
-if [ ! -x "$BIN_DIR/rabby-daemon.exe" ] && [ -x "$ROOT/../.cargo-target/debug/rabby-daemon.exe" ]; then
-  BIN_DIR="$ROOT/../.cargo-target/debug"
-fi
 RUNTIME_DIR="$ROOT/scripts/runtime"
 source "$RUNTIME_DIR/wsl-test-env.sh"
 

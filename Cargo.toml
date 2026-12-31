@@ -125,12 +125,16 @@ embed-resource = "3"
 codegen-units = 1
 lto = "fat"
 
-# Dev builds are not incremental and keep only line tables, keeping
-# `target/debug/incremental` + `.pdb` volume under control (shared target dir
-# lives outside the repo; see `.cargo/config.toml`).
+# Dev builds are not incremental and omit debug info for external dependencies:
+# each worktree builds into its own `target/`, where incremental state and
+# dependency debug info/PDB volume dominate disk usage. Workspace crates keep
+# line tables so local debugging/backtraces remain usable.
 [profile.dev]
 incremental = false
 debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
 
 # Performance: keep the GPU text/render hot path (GPUI glyph painting) optimized
 # even in `cargo build` dev binaries, so interactive input latency is not

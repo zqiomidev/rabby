@@ -5,7 +5,7 @@ summary: "rabby-guard 仓库级守护：源码行数 ratchet、GUI 样式红线�
 type: guide
 status: current
 order: 16
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [guard, tooling, docs, process]
 ---
 
@@ -67,9 +67,9 @@ tags: [guard, tooling, docs, process]
   - 每次提交依次运行 `rabby-docs --check`、`rabby-i18n --check`、`rabby-guard --check`，失败阻断提交；
   - 启用：`bash scripts/dev/install-git-hooks.sh`。
 - **工具二进制缓存**（`scripts/dev/repo-tool.sh`）：
-  - 钩子不直接 `cargo run`，而是执行 `.deps/bin/{rabby-docs,rabby-i18n,rabby-guard}`（gitignore）中的预编译二进制；仅当 `tools/<工具>`、`crates/`、`Cargo.toml` 或 `Cargo.lock` 比缓存新（或缓存缺失）时才经 `cargo-parallel.sh build` 重建并刷新缓存，避免提交被并行 worktree 的共享 Cargo target 锁卡住；
+  - 钩子不直接 `cargo run`，而是执行 `.deps/bin/{rabby-docs,rabby-i18n,rabby-guard}`（gitignore）中的预编译二进制；仅当 `tools/<工具>`、`crates/`、`Cargo.toml` 或 `Cargo.lock` 比缓存新（或缓存缺失）时才经 `cargo-parallel.sh build` 在本地 `target/` 重建并刷新缓存，避免每次提交触发构建；
   - 手动预热/刷新：`sh scripts/dev/repo-tool.sh --build-only rabby-docs rabby-i18n rabby-guard`；也可用 `sh scripts/dev/repo-tool.sh rabby-guard --check` 走缓存校验；
   - CI 不使用该缓存，仍在干净环境运行 `cargo run`。
 - **PR 轻量工作流**（`.github/workflows/pr-checks.yml`）：仅编译三个工具 crate（不构建 Core/GUI），对每个 PR 运行 `rabby-docs --check`、`rabby-i18n --check`、`rabby-guard --check`；
 - **tag CI**（`.github/workflows/ci.yml`）：在 Windows 构建前运行上述三项检查；
-- 并行 Agent 共享 target 验证仍使用 `bash scripts/dev/cargo-parallel.sh <cargo 参数...>`。
+- 并行 Agent 验证可使用 `bash scripts/dev/cargo-parallel.sh <cargo 参数...>`：每个 worktree 使用各自本地 `target/`（默认 `$ROOT/target`，无共享锁/跨 worktree 刷新），依赖下载缓存仍共享默认 `CARGO_HOME`。

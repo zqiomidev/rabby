@@ -36,16 +36,16 @@
 - 进度/待办唯一入口：[docs/PROGRESS.md](docs/PROGRESS.md)。完成一项请把 `- [ ]` 改为 `- [x]`。
 - 历史变更唯一入口：[CHANGELOG.md](CHANGELOG.md)。每轮开发/合并结束后由主智能体补充；不要在功能分支里改 `docs/PROGRESS.md` 或 `CHANGELOG.md`。CHANGELOG 顶层按日期倒序使用 `### YYYY-MM-DD（中文摘要）`，自 2026-12-29 起顶层条目使用 `- **中文主题**：内容` 或 `- **中文主题**（补充）：内容`，摘要与正文统一中文；完整规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 - 变更需求先改文档再写代码；文档有矛盾时以用户最新拍板为准并同步修正所有文档。
-- 文档规范与自动索引见 [docs/00-index.md](docs/00-index.md)：现行文档与 ADR 均用 `NN-kebab-case.md`（2 位编号；ADR 编号只增不改/不重排）；每篇文档顶部必须有 YAML front matter，H1 必须等于 `title`、H1 后直接进入 `## 1.`、H2 连续编号，ADR 正文固定 `## 1. 背景` / `## 2. 决策` / `## 3. 后果` / `## 4. 验证`；索引表位于标记区块内只能由脚本生成。更新文档元信息后运行 `cargo run -p rabby-docs -- --write`，提交前运行 `cargo run -p rabby-docs -- --check`。可运行 `bash scripts/dev/install-git-hooks.sh` 启用仓库 Git 钩子（docs 改动自动 `--write`/`--check`；每次提交运行 `rabby-docs --check`、`rabby-i18n --check` 与 `rabby-guard --check` 校验文档/主题表、locale 与源码/目录守护；见 `docs/11-i18n.md` §6 与 `docs/16-repo-guard.md`）。钩子工具由 `scripts/dev/repo-tool.sh` 从 `.deps/bin` 预编译缓存执行（源变更自动重建），避免 `cargo run` 争用共享 target 锁；预热：`sh scripts/dev/repo-tool.sh --build-only rabby-docs rabby-i18n rabby-guard`。
+- 文档规范与自动索引见 [docs/00-index.md](docs/00-index.md)：现行文档与 ADR 均用 `NN-kebab-case.md`（2 位编号；ADR 编号只增不改/不重排）；每篇文档顶部必须有 YAML front matter，H1 必须等于 `title`、H1 后直接进入 `## 1.`、H2 连续编号，ADR 正文固定 `## 1. 背景` / `## 2. 决策` / `## 3. 后果` / `## 4. 验证`；索引表位于标记区块内只能由脚本生成。更新文档元信息后运行 `cargo run -p rabby-docs -- --write`，提交前运行 `cargo run -p rabby-docs -- --check`。可运行 `bash scripts/dev/install-git-hooks.sh` 启用仓库 Git 钩子（docs 改动自动 `--write`/`--check`；每次提交运行 `rabby-docs --check`、`rabby-i18n --check` 与 `rabby-guard --check` 校验文档/主题表、locale 与源码/目录守护；见 `docs/11-i18n.md` §6 与 `docs/16-repo-guard.md`）。钩子工具由 `scripts/dev/repo-tool.sh` 从 `.deps/bin` 预编译缓存执行（源变更自动重建），避免每次提交触发 cargo 构建（`.deps/bin` 按 worktree 缓存，工具构建使用本地 `target/`）；预热：`sh scripts/dev/repo-tool.sh --build-only rabby-docs rabby-i18n rabby-guard`。
 - 关键规范：以 `docs/00-index.md` 的自动索引为准；API/架构/配置/插件相关实现前先查对应现行文档与 `docs/adr/00-index.md`。
 - **项目 Skill**：源目录 `.agents/skills/`（已纳入 git 版本管理；`.qoder/skills`、`.workbuddy/skills` 为软链，修改 Skill 只改 `.agents` 源）；当前包含 `ui-design`（GUI 设计系统、控件核验与 UI 改动强制 Review）与 `self-improvement`（每次任务后的复盘、优化账本登记与流程/Skill 提炼）。开始对应任务前必须先读相应 Skill。
 - **优化账本与自我复盘**：见 [docs/13-optimization-ledger.md](docs/13-optimization-ledger.md)。每次任务（开发、重构、修复、审查、合并、编排、排障）结束后按 `.agents/skills/self-improvement/SKILL.md` 复盘：检查文档冲突/Skill 缺口/架构与共享组件优化/提示词与流程问题，新增或更新账本条目，并把重复 ≥2 次的可复用流程沉淀为项目 Skill。账本中的 `needs-decision` 项在报告中提交用户拍板。
-- 开发产物：共享 target `D:/Workplace/Codes/.cargo-target/{debug,release}/rabby.exe`、`rabby-daemon.exe`、`rabby-gui.exe`（Core 包 `rabby-core` 通过 `[[bin]]` 输出 `rabby-daemon`；各 worktree `.cargo/config.toml` 指向共享 target）；安装布局与打包见 `scripts/packaging/package-windows.sh`（生成 NSIS 安装包 `dist/Rabby-<ver>-windows-x64-setup.exe` 与便携 ZIP，安装器把 `<install>\bin` 注册到用户 PATH；默认数据目录 Windows 为 `%APPDATA%\rabby`，`.portable`/`RABBY_PORTABLE=1` 才用 `<install-root>/data`）与 `docs/09-naming-and-packaging.md`。**并行 Agent 验证**须使用 `bash scripts/dev/cargo-parallel.sh <cargo 参数...>`（共享构建锁 + 跨 worktree 源时间戳刷新），避免共享 target 误判 fresh 运行到其他 worktree 的产物；禁止长期占用 `rabby-daemon.exe`/`rabby-gui.exe`，结束前清理残留进程。
+- 开发产物：各 worktree 独立 `target/{debug,release}/rabby.exe`、`rabby-daemon.exe`、`rabby-gui.exe`（Core 包 `rabby-core` 通过 `[[bin]]` 输出 `rabby-daemon`；不提交 `.cargo/config.toml`，使用 Cargo 默认的 `<worktree>/target`；依赖下载缓存仍共享默认 `CARGO_HOME`）；安装布局与打包见 `scripts/packaging/package-windows.sh`（生成 NSIS 安装包 `dist/Rabby-<ver>-windows-x64-setup.exe` 与便携 ZIP，安装器把 `<install>\bin` 注册到用户 PATH；默认数据目录 Windows 为 `%APPDATA%\rabby`，`.portable`/`RABBY_PORTABLE=1` 才用 `<install-root>/data`）与 `docs/09-naming-and-packaging.md`。**并行 Agent 验证**建议使用 `bash scripts/dev/cargo-parallel.sh <cargo 参数...>`（默认固定到当前 worktree 的 `target/`，无共享锁/跨 worktree 刷新）；禁止长期占用 `rabby-daemon.exe`/`rabby-gui.exe`，结束前清理残留进程。
 
 ## 5. 开发流程（并行 Agent）
 
 - 在独立 git worktree/分支工作；开始前先核对自己的文件所有权，**不要修改其他并行任务正在改的目录**。
-- **常驻并行工作区（复用，禁止每次新建/删除）**：`../terminal-wt-1`、`../terminal-wt-2`、`../terminal-wt-3`、`../terminal-wt-4` 为固定槽位。新任务只需在槽位内切换分支（如 `git -C ../terminal-wt-1 switch -c <branch> master`）；各 worktree 的 `.cargo/config.toml` 指向共享 target `D:/Workplace/Codes/.cargo-target`，不要反复 `git worktree add/remove`。
+- **常驻并行工作区（复用，禁止每次新建/删除）**：`../terminal-wt-1`、`../terminal-wt-2`、`../terminal-wt-3`、`../terminal-wt-4` 为固定槽位。新任务只需在槽位内切换分支（如 `git -C ../terminal-wt-1 switch -c <branch> master`）；各 worktree 使用各自本地 `target/`（Cargo 默认，不提交 `.cargo/config.toml`，不要写回任何共享 target 目录），依赖下载缓存共用默认 `CARGO_HOME`，不要反复 `git worktree add/remove`。
 - **主分支保护与 PR 流程**：`master` 开启分支保护，只允许 Pull Request（Merge Request）合并；禁止直接 push、force push 与删除分支（管理员同样受限）。主智能体推送功能分支并创建 PR，PR 标题、源分支名、提交信息、描述模板（`.github/pull_request_template.md`）与 CHANGELOG 格式由 `pr-conventions` workflow 校验；合并统一采用**普通 Merge commit** 保留完整提交历史（允许 merge commit；不再要求线性历史，不使用 squash/rebase 作为合并方式）。
 - **分支命名固定格式（强制）**：`<type>/<kebab-case>`；`type` 仅允许 `feat` / `fix` / `docs` / `refactor` / `test` / `chore` / `perf`，描述为小写英文/数字/连字符。
 - 禁止：直接改主 worktree、并行功能分支执行 `git push`（统一由主智能体推送）、直接向 `master` push、删除/合并别人的 worktree 或分支、破坏性 git 操作（reset --hard 等）、在日志/输出中泄露秘密。
@@ -72,7 +72,7 @@ cargo test -p rabby-gui --no-default-features  # 仅非 GPU 逻辑/源码测试�
 cargo check -p rabby-gui
 cargo build -p rabby-gui
 
-# 并行槽位推荐（共享构建锁 + 刷新当前 worktree 源时间戳，避免共享 target 产物串用）
+# 并行槽位推荐（cargo-parallel.sh 固定当前 worktree 的本地 target/，无共享锁）
 bash scripts/dev/cargo-parallel.sh test -p rabby-gui --no-default-features
 
 # 开发钩子与仓库校验
@@ -106,7 +106,7 @@ bash scripts/perf/run-perf.sh
 - WSL `Ubuntu-24.04` 可用 `wsl.exe -d Ubuntu-24.04 -u root -- bash -lc '...'` 免密操作；已安装 `openssh-server`（测试 sshd 端口 2222 等）与 `inetutils-telnetd`（2323），测试用户 `pttest`。WSL 无 Rust 工具链；**不要求开发/发布 Linux 版终端**，WSL 用于测试 SSH/Telnet/WSL 连接。
 - 真实串口：COM3 CH340 接 ESP8266EX（ESP-12E，9600 8N1），可发送 `help` 验证。
 - 终端是 Windows 桌面环境，GUI 无头自动化验证不可靠；至少做 `cargo check/build/test`，必要时短时启动冒烟并结束进程。
-- 共享 target 并发注意：`--no-default-features` 测试会把共享 target 的 `rabby-gui.exe` 覆盖为非 GPU 桩，跑真机 GUI e2e 前必须重新 `cargo build -p rabby-gui`（默认 feature）；并行 Agent 运行 cargo 前用 `scripts/dev/cargo-parallel.sh` 或设置独立 `CARGO_TARGET_DIR`，提交前确认测试产物来自当前 worktree；真机 GUI e2e 必须持独占锁串行运行，结束后清理残留 `rabby-daemon.exe`/`rabby-gui.exe` 进程。
+- 构建产物隔离注意：每个 worktree 使用独立 `target/`（不再共享 target，依赖下载缓存仍共享 `CARGO_HOME`）；`--no-default-features` 测试仍会覆盖本 worktree 的 `target/debug/rabby-gui.exe` 为非 GPU 桩，跑真机 GUI e2e 前必须重新 `cargo build -p rabby-gui`（默认 feature）；并行槽位可用 `scripts/dev/cargo-parallel.sh` 包装（默认 `$ROOT/target`，尊重显式 `CARGO_TARGET_DIR`），提交前确认测试产物来自当前 worktree；真机 GUI e2e 仍须持独占锁串行运行（全局桌面/Core 资源），结束后清理残留 `rabby-daemon.exe`/`rabby-gui.exe` 进程。
 
 ## 7. 代码规范
 
