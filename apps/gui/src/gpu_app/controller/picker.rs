@@ -27,6 +27,11 @@ impl GuiApp {
         // picker; closing the picker returns to the same page.
         self.settings_ui.dropdown = None;
         self.settings_ui.hotkey_capture = None;
+        // Refresh from Core so deferred auto-detected Profiles (WSL) show up.
+        if matches!(self.connection, ConnectionStatus::Online { .. }) {
+            let rid = self.ipc.profile_list();
+            self.track(rid, Pending::Profiles);
+        }
         self.rebuild_picker_items();
         self.picker.set_query("");
         self.refresh_quick_picker_items();

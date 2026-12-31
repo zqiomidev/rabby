@@ -28,6 +28,10 @@ impl GuiApp {
         self.sync_settings_ui_from_doc();
         self.apply_pending_input_sync(window, cx);
         if matches!(self.connection, ConnectionStatus::Online { .. }) {
+            // Refresh the profile list on entry so deferred auto-detected
+            // Profiles (e.g. background WSL detection) appear in binding lists.
+            let rid = self.ipc.profile_list();
+            self.track(rid, Pending::Profiles);
             let rid = self.ipc.profile_validate("global");
             self.track(rid, Pending::SettingsValidate);
         }
