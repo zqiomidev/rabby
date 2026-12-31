@@ -45,17 +45,19 @@
 ## 5. 开发流程（并行 Agent）
 
 - 在独立 git worktree/分支工作；开始前先核对自己的文件所有权，**不要修改其他并行任务正在改的目录**。
-- **常驻并行工作区（复用，禁止每次新建/删除）**：`../terminal-wt-1`、`../terminal-wt-2`、`../terminal-wt-3`、`../terminal-wt-4` 为固定槽位。新任务只需在槽位内切换分支（如 `git -C ../terminal-wt-1 switch -c <branch> master`）；各 worktree 使用各自本地 `target/`（Cargo 默认，不提交 `.cargo/config.toml`，不要写回任何共享 target 目录），依赖下载缓存共用默认 `CARGO_HOME`，不要反复 `git worktree add/remove`。
-- **主分支保护与 PR 流程**：`master` 开启分支保护，只允许 Pull Request（Merge Request）合并；禁止直接 push、force push 与删除分支（管理员同样受限）。主智能体推送功能分支并创建 PR，PR 标题、源分支名、提交信息、描述模板（`.github/pull_request_template.md`）与 CHANGELOG 格式由 `pr-conventions` workflow 校验；合并统一采用**普通 Merge commit** 保留完整提交历史（允许 merge commit；不再要求线性历史，不使用 squash/rebase 作为合并方式）。
+- **常驻并行工作区（复用，禁止每次新建/删除）**：`../terminal-wt-1`、`../terminal-wt-2`、`../terminal-wt-3`、`../terminal-wt-4` 为固定槽位。新任务只需在槽位内切换分支（如 `git -C ../terminal-wt-1 switch -c <branch> master`）；各 worktree 使用各自本地 `target/`（Cargo 默认，不提交 `.cargo/config.toml`，不要写回任何共享 target 目录），依赖下载缓存共用默认 `CARGO_HOME`（当前通过联接共享 `D:\.cache\cargo`），不要反复 `git worktree add/remove`。
+- **主分支与直接合并（当前约定）**：仓库 PR 功能已关闭、`master` 仅仓库 owner 可推送（仅 owner 为协作者；禁止 force push/删除分支，允许普通 fast-forward 推送/直接更新）。功能分支完成后由主智能体直接合并/更新 `master`（保留完整提交历史；允许 merge commit），**不走 PR、不等待 PR 检查**；**分支完成后不要删除分支**，保留分支以便追溯；不要执行 force push 或删除 `master`。
 - **分支命名固定格式（强制）**：`<type>/<kebab-case>`；`type` 仅允许 `feat` / `fix` / `docs` / `refactor` / `test` / `chore` / `perf`，描述为小写英文/数字/连字符。
-- 禁止：直接改主 worktree、并行功能分支执行 `git push`（统一由主智能体推送）、直接向 `master` push、删除/合并别人的 worktree 或分支、破坏性 git 操作（reset --hard 等）、在日志/输出中泄露秘密。
+- 禁止：直接改主 worktree、并行功能分支执行 `git push`（统一由主智能体合并）、删除/合并别人的 worktree 或分支、破坏性 git 操作（reset --hard 等）、在日志/输出中泄露秘密。
 - 禁止在功能分支修改 `docs/PROGRESS.md` 或 `CHANGELOG.md`，统一由主智能体合并后更新。
-- **测试策略（强制，用户要求）**：功能分支开发期间**只做与改动直接相关的定向单元测试/最小编译检查**（如修改某个 crate 就跑该 crate 的定向单测或过滤测试，最多一次 `cargo check -p <受影响包>`）；**不要每次修改都反复运行全量 `cargo test --workspace`、全量 GUI 测试、全部 crate 测试或 e2e/真机 GUI e2e**。改动验证通过后即提交收尾。**所有分支合并后的统一集成阶段**再由主智能体统一运行全量构建/测试与必要的集成/e2e 验证（串行执行，禁止并行分支抢占 e2e 锁）。`rabby-docs`/`rabby-i18n`/`rabby-guard` 等轻量钩子检查仍按 pre-commit 自动执行，不属于“大量测试”。报告必须如实写明已跑与未跑项，不得伪造测试或 UI 验证。
-- 提交前必须自测并贴出真实结果；提交信息简洁说明 why（可用 `feat(scope): ...` / `fix(scope): ...`）。
+- **小步提交与进度监控（强制）**：禁止长时间憋一个超大改动不提交。每完成一个可编译/可独立审阅的小阶段（通常 ≤20–30 分钟）必须立即按中文规范提交一次并简短汇报进度（做到哪、下一步、是否有阻塞）；单个分支禁止出现 50+ 文件、90 分钟仍全部未提交的情况；范围膨胀时先提交已完成的阶段成果并收尾，不要无限扩展。
+- **冲突/变基与合并纪律（强制）**：变基或合并遇到冲突时只做冲突解决并提交（必要时 `git diff --check` 确认无冲突标记），**禁止在 rebase/合并后运行全量测试、多包 `cargo check`/`cargo test` 串联或 e2e**；编译/测试验证统一留到所有分支合并后的唯一一次集成验证阶段。无法确定冲突归属时先记录并汇报，不要盲目重写他人模块。
+- **测试策略（强制，用户要求）**：功能分支开发期间**只做与改动直接相关的必要定向验证**，能省则省：单个 crate 的定向单测/过滤测试或最多一次 `cargo check -p <受影响包>`；**禁止**反复运行 `cargo test --workspace`、全量 GUI 测试、全部 crate 测试、多个包/多个 bin 串联 `cargo test --lib/--bin`、或 e2e/真机 GUI e2e。不要在每次小改后立即重跑检查，攒到一个阶段完成后最多跑一次必要验证；改动提交后即可收尾。**所有分支合并后的统一集成阶段**再由主智能体统一运行一次全量构建/测试与必要集成/e2e 验证（串行执行，禁止并行分支抢占 e2e 锁）。`rabby-docs`/`rabby-i18n`/`rabby-guard` 轻量钩子按 pre-commit 自动执行，不属于“大量测试”。报告必须如实写明已跑与未跑项，不得伪造测试或 UI 验证。
+- **环境红线**：若发现 cargo/rustup 不可用或工具链异常，先检查 `C:\Users\admin\.cargo` / `.rustup` 联接与 `D:\.cache` 缓存并汇报；**严禁运行 `rustup-init`/`curl https://sh.rustup.rs` 重装/覆盖 Rust toolchain，严禁修改 `CARGO_HOME`/`RUSTUP_HOME` 或重建独立下载缓存**。
 - **提交信息固定格式（强制）**：`<type>(<scope>): <中文摘要>`；`type` 使用 `feat` / `fix` / `docs` / `refactor` / `test` / `chore` / `perf` / `merge`，`scope` 为小写英文模块名（可省略），摘要与正文统一使用中文；禁止整条英文与中英文混用（代码标识符与标准缩写如 GUI/MCP/IPC/SSH 可保留）。同一仓库/作者不得混用提交语言。
-- 合并由主智能体负责；**短命分支合并到主分支统一采用普通 Merge commit（保留完整提交历史，允许 merge commit，不做线性历史强制/squash）**；遇到 `Cargo.lock`/共享文件冲突手工保留双方有效改动并重新生成锁文件。
-- 本地规范自检：`node scripts/dev/check-conventions.mjs --local`；PR 描述必须填写 `.github/pull_request_template.md` 的全部章节与检查项。
-- 完成后报告：改动文件、验证命令与结果、已知限制/未完成项、提交哈希（与 PR 模板章节一致）。
+- 合并由主智能体负责；**分支直接合入主分支，保留完整提交历史（允许 merge commit，不做线性历史强制/squash）**；遇到 `Cargo.lock`/共享文件冲突由主智能体或指定 Agent 手工保留双方有效改动并重新生成锁文件；不要删除已完成分支。
+- 本地规范自检：`node scripts/dev/check-conventions.mjs --local`；不需要填写 PR 模板（仓库已关闭 PR 流程）。
+- 完成后报告：改动文件、真实跑过的验证命令与结果、未跑项、已知限制/未完成项、提交哈希；无需等待 PR 检查。
 
 ## 6. 构建与测试命令（Windows 11 + Git Bash）
 
