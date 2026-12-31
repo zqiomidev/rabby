@@ -1,8 +1,8 @@
 //! rabby Core daemon: single instance, IPC server, Profile Registry,
 //! Session Supervisor and unified Agent input routing.
 
-mod hooks;
-mod mcp_http;
+mod highlights;
+mod hooks; mod mcp_http;
 mod metrics;
 mod outbox;
 mod plugins;

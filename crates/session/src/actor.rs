@@ -113,6 +113,12 @@ pub enum ActorCommand {
         rules: Vec<TriggerRuleSpec>,
         reply: oneshot::Sender<()>,
     },
+    /// Hot-replace or unmount the terminal output highlight rules (issue #32
+    /// feature 3). `None` flushes the carry tail and removes the middleware.
+    UpdateHighlights {
+        rules: Option<Arc<rabby_logging::HighlightRuleSet>>,
+        reply: oneshot::Sender<()>,
+    },
     Close(oneshot::Sender<()>),
 }
 
@@ -232,6 +238,29 @@ impl ActorHandle {
     pub fn update_triggers_now(&self, rules: Vec<TriggerRuleSpec>) {
         let (tx, _rx) = oneshot::channel();
         let _ = self.cmd_tx.try_send(ActorCommand::UpdateTriggers { rules, reply: tx });
+    }
+
+    /// Hot-replace or unmount the terminal highlight rules for this session.
+    /// `None` flushes pending carry and removes the middleware (zero residue).
+    pub async fn update_highlights(
+        &self,
+        rules: Option<Arc<rabby_logging::HighlightRuleSet>>,
+    ) -> Result<(), SessionError> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd_tx
+            .send(ActorCommand::UpdateHighlights { rules, reply: tx })
+            .await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?;
+        rx.await.map_err(|_| SessionError::ActorStopped(self.session_id.clone()))
+    }
+
+    /// Synchronous enqueue of a highlight rule update on session open.
+    pub fn update_highlights_now(
+        &self,
+        rules: Option<Arc<rabby_logging::HighlightRuleSet>>,
+    ) {
+        let (tx, _rx) = oneshot::channel();
+        let _ = self.cmd_tx.try_send(ActorCommand::UpdateHighlights { rules, reply: tx });
     }
 
     /// Request an in-place reconnect of this session's transport. Keeps the
@@ -366,6 +395,8 @@ struct ActorState {
     middleware: SessionMiddleware,
     /// Core-native continuous trigger engine (empty when no triggers apply).
     automation: AutomationEngine,
+    /// Next highlight carry fallback deadline (16ms text / 50ms escape).
+    highlight_flush_at: Option<tokio::time::Instant>,
     /// Latest OSC title published to Core for display-name resolution.
     title_tx: watch::Sender<Option<String>>,
 }
@@ -504,6 +535,7 @@ impl ActorState {
             }
             std::borrow::Cow::Owned(out.display)
         };
+        self.refresh_highlight_deadline();
         // Core-native continuous triggers: match the raw output bytes (before
         // any middleware display transformation) on the synchronous ingest path
         // so matches cannot be dropped by bounded async event queues.
@@ -547,6 +579,34 @@ impl ActorState {
         self.snapshot_cache = None;
         self.terminal.feed(bytes);
         self.emit_terminal_notices();
+    }
+
+    fn refresh_highlight_deadline(&mut self) {
+        self.highlight_flush_at = self
+            .middleware
+            .next_highlight_deadline()
+            .map(tokio::time::Instant::from_std);
+    }
+
+    /// Flush highlight carry whose fallback deadline elapsed and feed it to
+    /// the terminal model. Returns true when bytes were fed.
+    fn flush_highlight_due(&mut self, now: std::time::Instant) -> bool {
+        let bytes = self.middleware.flush_highlights(now);
+        self.refresh_highlight_deadline();
+        if bytes.is_empty() {
+            return false;
+        }
+        self.feed_display(&bytes);
+        true
+    }
+
+    /// Force-flush any pending highlight carry (close/unmount/reconnect).
+    fn force_flush_highlights(&mut self, now: std::time::Instant) {
+        let bytes = self.middleware.force_flush_highlights(now);
+        self.refresh_highlight_deadline();
+        if !bytes.is_empty() {
+            self.feed_display(&bytes);
+        }
     }
 }
 
@@ -779,6 +839,7 @@ impl TerminalActor {
                 last_emit: None,
                 middleware,
                 automation: AutomationEngine::default(),
+                highlight_flush_at: None,
                 title_tx: title_tx.clone(),
             },
             io: Some(io),
@@ -840,6 +901,7 @@ impl TerminalActor {
             Reconnect(ReconnectEvent),
             Tick,
             IdleFlush,
+            HighlightFlush,
         }
 
         // Low-latency trailing flush after a burst of output ends (see
@@ -857,6 +919,7 @@ impl TerminalActor {
                 let cmd_rx = &mut self.cmd_rx;
                 let tick_ref = &mut tick;
                 let idle_at = idle_deadline;
+                let highlight_at = self.state.highlight_flush_at;
                 tokio::select! {
                     cmd = cmd_rx.recv() => Step::Cmd(cmd),
                     read = read_io(io) => Step::Read(read),
@@ -868,6 +931,12 @@ impl TerminalActor {
                             None => std::future::pending::<()>().await,
                         }
                     } => Step::IdleFlush,
+                    _ = async move {
+                        match highlight_at {
+                            Some(at) => tokio::time::sleep_until(at).await,
+                            None => std::future::pending::<()>().await,
+                        }
+                    } => Step::HighlightFlush,
                 }
             };
             match step {
@@ -921,8 +990,15 @@ impl TerminalActor {
                     self.state.flush_delta();
                     idle_deadline = None;
                 }
+                Step::HighlightFlush => {
+                    if self.state.flush_highlight_due(std::time::Instant::now()) {
+                        self.state.flush_delta();
+                    }
+                }
             }
         }
+        self.state.force_flush_highlights(std::time::Instant::now());
+        self.state.flush_delta();
         // Drain already-queued commands so callers awaiting replies do not hang.
         while let Ok(cmd) = self.cmd_rx.try_recv() {
             match cmd {
@@ -944,6 +1020,9 @@ impl TerminalActor {
                     )));
                 }
                 ActorCommand::UpdateTriggers { reply, .. } => {
+                    let _ = reply.send(());
+                }
+                ActorCommand::UpdateHighlights { reply, .. } => {
                     let _ = reply.send(());
                 }
                 ActorCommand::Close(reply) => {
@@ -1011,6 +1090,7 @@ impl TerminalActor {
     /// Transport EOF/error: either enter the reconnect state machine (only for
     /// adapters with an independent transport layer) or finish the session.
     async fn on_transport_lost(&mut self) {
+        self.state.force_flush_highlights(std::time::Instant::now());
         self.state.flush_delta();
         if let Some(mut io) = self.io.take() {
             let _ = io.close().await;
@@ -1058,6 +1138,11 @@ impl TerminalActor {
             return;
         }
         tracing::info!(session = %self.state.session_id, "transport reconnected");
+        // Reconnected session starts a fresh stream: flush the old carry tail,
+        // then reset the highlight stream state machine (rules stay mounted).
+        self.state.force_flush_highlights(std::time::Instant::now());
+        self.state.middleware.reset_highlight_stream();
+        self.state.refresh_highlight_deadline();
         if let Some((cols, rows, pixel_width, pixel_height)) = self.last_resize {
             if let Err(e) = io.resize(cols, rows, pixel_width, pixel_height).await {
                 tracing::warn!(session = %self.state.session_id, error = %e, "applying terminal size after reconnect failed");
@@ -1242,6 +1327,16 @@ impl TerminalActor {
                 self.state.automation.replace_rules(rules);
                 let _ = reply.send(());
             }
+            Some(ActorCommand::UpdateHighlights { rules, reply }) => {
+                let now = std::time::Instant::now();
+                let tail = self.state.middleware.update_highlights(rules, now);
+                if !tail.is_empty() {
+                    self.state.feed_display(&tail);
+                    self.state.flush_delta();
+                }
+                self.state.refresh_highlight_deadline();
+                let _ = reply.send(());
+            }
             Some(ActorCommand::DeltasSince { last_seq, reply }) => {
                 let drained = self.drain_if_active().await;
                 if !matches!(drained, Drained::Idle) {
@@ -1340,6 +1435,7 @@ impl TerminalActor {
                 if self.link == LinkStatus::Active {
                     let _ = self.drain_if_active().await;
                 }
+                self.state.force_flush_highlights(std::time::Instant::now());
                 self.state.flush_delta();
                 // Cancels any pending backoff timer or in-flight connect future.
                 self.reconnect_state = None;

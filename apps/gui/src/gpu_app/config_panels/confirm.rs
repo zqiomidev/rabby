@@ -16,7 +16,16 @@ fn non_empty_label(name: Option<&str>, fallback: &str) -> String {
 }
 
 fn highlight_rule_display_name(rule: &HighlightRule) -> String {
-    non_empty_label(rule.name.as_deref(), &rule.id)
+    if let Some(name) = rule.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        return name.to_string();
+    }
+    let pattern: String = rule.pattern.chars().take(30).collect();
+    let pattern = pattern.trim();
+    if pattern.is_empty() {
+        rule.id.clone()
+    } else {
+        pattern.to_string()
+    }
 }
 
 fn highlight_groups_label(name: &str, fallback: &str) -> String {
@@ -122,7 +131,130 @@ pub(super) fn apply_highlight_group_delete(settings: &mut GuiSettings, group_id:
     if is_default_highlight_group(settings, group_id) {
         return false;
     }
-    settings.highlight_groups.remove(group_id).is_some()
+    if settings.highlight_groups.remove(group_id).is_none() {
+        return false;
+    }
+    // Deleting a bound scheme disables and unbinds affected profiles so their
+    // session highlight middleware is flushed and removed (zero residue).
+    let affected: Vec<String> = settings
+        .highlight_bindings
+        .iter()
+        .filter(|(_, scheme)| scheme.as_str() == group_id)
+        .map(|(profile, _)| profile.clone())
+        .collect();
+    for profile in affected {
+        settings.highlight_bindings.remove(&profile);
+        settings
+            .highlight_enabled_profiles
+            .retain(|id| id != &profile);
+    }
+    true
+}
+
+/// Move a highlight rule up (`delta < 0`) or down (`delta > 0`) inside its
+/// scheme. List order is precedence order; moving also carries priorities so
+/// priority-sorted matching preserves the new order.
+pub(super) fn move_highlight_rule_in_group(
+    settings: &mut GuiSettings,
+    group: &str,
+    rule_id: &str,
+    delta: i32,
+) -> bool {
+    let rules: &mut Vec<HighlightRule> = if group.is_empty() {
+        &mut settings.highlights
+    } else if let Some(cfg) = settings.highlight_groups.get_mut(group) {
+        &mut cfg.rules
+    } else {
+        return false;
+    };
+    let Some(index) = rules.iter().position(|rule| rule.id == rule_id) else {
+        return false;
+    };
+    let target = index as i32 + delta;
+    if target < 0 || target >= rules.len() as i32 {
+        return false;
+    }
+    rules.swap(index, target as usize);
+    true
+}
+
+/// Duplicate a scheme (built-in default or named) with the copy suffix appended
+/// to its name. Returns the new named scheme id.
+pub(super) fn duplicate_highlight_group(
+    settings: &mut GuiSettings,
+    group_id: &str,
+    fallback_default_name: &str,
+    copy_suffix: &str,
+) -> Option<String> {
+    let (source_name, rules, enabled) = if group_id.is_empty()
+        || group_id == rabby_logging::DEFAULT_HIGHLIGHT_GROUP
+    {
+        let name = if settings.highlight_default_name.trim().is_empty() {
+            fallback_default_name.to_string()
+        } else {
+            settings.highlight_default_name.clone()
+        };
+        (name, settings.highlights.clone(), true)
+    } else {
+        let cfg = settings.highlight_groups.get(group_id)?;
+        let name = if cfg.name.trim().is_empty() {
+            group_id.to_string()
+        } else {
+            cfg.name.clone()
+        };
+        (name, cfg.rules.clone(), cfg.enabled)
+    };
+    let new_name = format!("{source_name}{copy_suffix}");
+    let new_id = unique_id_from_name(&new_name, "hl-group", |candidate| {
+        settings.highlight_groups.contains_key(candidate)
+    });
+    settings.highlight_groups.insert(
+        new_id.clone(),
+        rabby_logging::HighlightGroupConfig {
+            name: new_name,
+            enabled,
+            rules,
+            ..Default::default()
+        },
+    );
+    Some(new_id)
+}
+
+pub(super) fn highlight_profile_enabled(settings: &GuiSettings, profile_id: &str) -> bool {
+    settings
+        .highlight_enabled_profiles
+        .iter()
+        .any(|id| id == profile_id)
+}
+
+pub(super) fn set_highlight_profile_enabled(
+    settings: &mut GuiSettings,
+    profile_id: &str,
+    enabled: bool,
+) -> bool {
+    let before = settings.highlight_enabled_profiles.clone();
+    settings.highlight_enabled_profiles.retain(|id| id != profile_id);
+    if enabled {
+        settings.highlight_enabled_profiles.push(profile_id.to_string());
+    }
+    before != settings.highlight_enabled_profiles
+}
+
+pub(super) fn set_highlight_profile_binding(
+    settings: &mut GuiSettings,
+    profile_id: &str,
+    scheme_id: &str,
+) -> bool {
+    let before = settings.highlight_bindings.clone();
+    let scheme = scheme_id.trim();
+    if scheme.is_empty() || scheme == rabby_logging::DEFAULT_HIGHLIGHT_GROUP {
+        settings.highlight_bindings.remove(profile_id);
+    } else {
+        settings
+            .highlight_bindings
+            .insert(profile_id.to_string(), scheme.to_string());
+    }
+    before != settings.highlight_bindings
 }
 
 pub(super) fn apply_quick_command_delete(

@@ -407,6 +407,7 @@ fn validate_highlights(
             HighlightFindingKind::PatternTooLong => {
                 "profile.semantic.logging_highlight_pattern_too_long"
             }
+            HighlightFindingKind::UnsafeRegex => "profile.semantic.logging_highlight_unsafe",
             HighlightFindingKind::InvalidRegex => "profile.semantic.logging_highlight_regex",
             HighlightFindingKind::InvalidFg | HighlightFindingKind::InvalidBg => {
                 "profile.semantic.logging_highlight_color"
@@ -462,6 +463,9 @@ fn validate_highlights(
                 HighlightFindingKind::EmptyPattern => "profile.semantic.logging_highlight_pattern",
                 HighlightFindingKind::PatternTooLong => {
                     "profile.semantic.logging_highlight_pattern_too_long"
+                }
+                HighlightFindingKind::UnsafeRegex => {
+                    "profile.semantic.logging_highlight_unsafe"
                 }
                 HighlightFindingKind::InvalidRegex => "profile.semantic.logging_highlight_regex",
                 HighlightFindingKind::InvalidFg | HighlightFindingKind::InvalidBg => {

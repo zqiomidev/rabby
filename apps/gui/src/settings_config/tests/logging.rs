@@ -106,6 +106,8 @@ use serde_yaml::Value;
                     name: None,
                     enabled: true,
                     match_mode: rabby_logging::HighlightMatchMode::Literal,
+                    case_sensitive: false,
+                    whole_word: false,
                     pattern: "ERROR".into(),
                     scope: rabby_logging::HighlightScope::Both,
                     style: rabby_logging::HighlightStyle::default(),

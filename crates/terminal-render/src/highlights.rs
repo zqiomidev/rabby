@@ -429,6 +429,8 @@ mod tests {
             name: None,
             enabled: true,
             match_mode: Default::default(),
+            case_sensitive: true,
+            whole_word: false,
             pattern: pattern.into(),
             scope: HighlightScope::TerminalOutput,
             style,

@@ -8,11 +8,17 @@
 //! returns `true`, keeping the unconfigured session path byte-for-byte
 //! identical to the plain actor path.
 
+use std::time::Instant;
+
 use rabby_profile::model::{
     BackspaceMode, ConnectionConfig, LoginScriptConfig, NewlineMode, Profile, StreamInputMode,
     StreamOutputMode,
 };
 use regex::{Regex, RegexSet};
+
+use crate::highlight::TerminalHighlighter;
+
+mod highlight;
 
 /// Maximum bytes buffered for one readline input line (bounds long-session
 /// memory for `StreamInputMode::Readline` / `ReadlineHex`).
@@ -143,6 +149,9 @@ pub struct SessionMiddleware {
     readline_last_was_cr: bool,
     /// Rolling text window for login-script `expect` matching across chunks.
     script_window: crate::triggers::MatchWindow,
+    /// Terminal output keyword highlighter mounted at the end of the chain
+    /// (issue #32 feature 3). `None` means highlighting is disabled/unmounted.
+    highlights: Option<TerminalHighlighter>,
 }
 
 impl Default for SessionMiddleware {
@@ -167,6 +176,7 @@ impl SessionMiddleware {
             readline: Vec::new(),
             readline_last_was_cr: false,
             script_window: crate::triggers::MatchWindow::new(),
+            highlights: None,
         }
     }
 
@@ -184,6 +194,7 @@ impl SessionMiddleware {
             && self.config.backspace == BackspaceMode::Backspace
             && self.scripts.is_empty()
             && self.readline.is_empty()
+            && self.highlights.is_none()
     }
 
     /// Session start hook: send leading unconditional scripts (`expect == ""`)
@@ -212,7 +223,7 @@ impl SessionMiddleware {
         } else {
             replace_newlines(data, self.config.output_newlines)
         };
-        let display = if self.config.output_mode == StreamOutputMode::Hex {
+        let mut display = if self.config.output_mode == StreamOutputMode::Hex {
             let mut out = Vec::with_capacity(converted.len() * 4 + 16);
             out.extend_from_slice(b"\r\n");
             out.extend_from_slice(hex_dump(&converted).as_bytes());
@@ -221,6 +232,10 @@ impl SessionMiddleware {
         } else {
             converted
         };
+        // Terminal highlight middleware sits at the end of the display chain.
+        if let Some(highlighter) = self.highlights.as_mut() {
+            display = highlighter.feed(&display, Instant::now());
+        }
         SessionOutput { display, sends }
     }
 

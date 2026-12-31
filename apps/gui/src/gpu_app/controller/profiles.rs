@@ -267,6 +267,8 @@ impl GuiApp {
             self.settings.highlight_default_name = parsed.highlight_default_name.clone();
             self.settings.highlight_disabled_groups = parsed.highlight_disabled_groups.clone();
             self.settings.highlight_disabled_sessions = parsed.highlight_disabled_sessions.clone();
+            self.settings.highlight_enabled_profiles = parsed.highlight_enabled_profiles.clone();
+            self.settings.highlight_bindings = parsed.highlight_bindings.clone();
             self.settings.auto_update = parsed.auto_update;
             self.highlight_cache.invalidate();
             self.keymap_bindings = KeymapBindings::from_profile(
