@@ -51,7 +51,7 @@ description: Rabby GUI 设计规范执行与控件核验流程。用于任何设
    - **绕过共享基础控件**：是否全部使用共享 `FormRow`、`section_card`、`PageShell`、`TabStrip`、`SelectDropdown`、`Toggle`、`Input`、`button`/`icon_button`、统一 `Dialog` 等，有无原生 GPUI 私自拼装弹窗/表单、页面专属接口或同类重复实现；
    - **可提炼基础控件**：本次是否出现新的通用形态；同一形态在 ≥2 处出现时必须提炼/上提到 `apps/gui/src/gpu_app/widgets/`（或 `crates/ui-kit`）后复用，禁止复制粘贴；已废弃的旧包装、旧尺寸常量与死代码应删除；
    - **文件规模与职责目录**：新增/修改代码放入对应职责目录，单文件 ≤1200 行，未恢复旧单文件。
-9. **验证与报告**：运行 `cargo test -p rabby-gui --lib`（默认 feature，覆盖 `gpu_app` 模块单测/结构测试）、`cargo test -p rabby-gui --no-default-features`（仅非 GPU 逻辑/源码测试；注意共享 target 覆盖 exe 桩问题）、必要时 `cargo test -p rabby-gui --lib --features gpu-test connections_ui_tests -- --test-threads=1` 与相关真机 GUI e2e（持独占锁）；并行槽位建议用 `scripts/dev/cargo-parallel.sh`；报告中贴出真实结果、Review 结论与控件核验表。任务结束后按 `self-improvement` Skill 更新 `docs/13-optimization-ledger.md`。
+9. **验证与报告**：运行 `cargo test -p rabby-gui --lib`（默认 feature，覆盖 `gpu_app` 模块单测/结构测试）、`cargo test -p rabby-gui --no-default-features`（仅非 GPU 逻辑/源码测试；注意会覆盖本 worktree `target/debug/rabby-gui.exe` 为非 GPU 桩）、必要时 `cargo test -p rabby-gui --lib --features gpu-test connections_ui_tests -- --test-threads=1` 与相关真机 GUI e2e（持独占锁）；并行槽位建议用 `scripts/dev/cargo-parallel.sh`；报告中贴出真实结果、Review 结论与控件核验表。任务结束后按 `self-improvement` Skill 更新 `docs/13-optimization-ledger.md`。
 
 ## 本项目的既定清理决策
 
@@ -65,7 +65,7 @@ description: Rabby GUI 设计规范执行与控件核验流程。用于任何设
 ## 真机验证与协作约束
 
 - **多个 Agent/窗口禁止同时驱动真实 GUI**：运行任何 `run-gui-e2e.ps1` 前必须获得独占锁 `D:/Workplace/Codes/.rabby-gui-e2e.lock`（原子创建目录，等待重试，结束删除）；细节见 `references/ui-checklist.md`。
-- 共享 target 下先 `cargo test -p rabby-gui --no-default-features` 会覆盖 `rabby-gui.exe` 为非 GPU 桩；跑 GUI e2e 前必须重新 `cargo build -p rabby-gui`（默认 GPU）。并行槽位运行 cargo 用 `bash scripts/dev/cargo-parallel.sh <args>`（共享锁 + 刷新源时间戳）；结束前清理残留 `rabby-daemon.exe`/`rabby-gui.exe` 进程。
+- 本 worktree 先 `cargo test -p rabby-gui --no-default-features` 会覆盖 `target/debug/rabby-gui.exe` 为非 GPU 桩；跑 GUI e2e 前必须重新 `cargo build -p rabby-gui`（默认 GPU）。每个 worktree 使用各自本地 `target/`；并行槽位运行 cargo 用 `bash scripts/dev/cargo-parallel.sh <args>`（默认本地 `$ROOT/target`，无共享锁）；结束前清理残留 `rabby-daemon.exe`/`rabby-gui.exe` 进程。
 - 不修改 `.cargo/config.toml`、不 push；提交格式 `<type>(<scope>): <中文摘要>`。任务结束后按 `.agents/skills/self-improvement/SKILL.md` 复盘并更新 `docs/13-optimization-ledger.md`。
 - 文档/进度/CHANGELOG 由主 Agent 统一更新（除非任务明确要求）；新增/修改文档需遵守 `docs/00-index.md` 规范并运行 `cargo run -p rabby-docs -- --write/--check`。
 

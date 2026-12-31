@@ -68,11 +68,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 | `-ArtifactDir <dir>` | 产物根目录，默认 `<repo>/target/gui-e2e`；每个模块写到 `<ArtifactDir>/<module>/` |
 | `-Keep` | 保留临时 HOME/Profiles/Logs/DataDir/Core 日志目录（也可用 `GUI_E2E_KEEP=1`） |
 
-前置构建（共享 target）：
+前置构建（各 worktree 本地 `target/`）：
 
 ```bash
 cargo build -p rabby-core -p rabby-cli -p rabby-gui
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module smoke -BinDir D:/Workplace/Codes/.cargo-target/debug
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module smoke -BinDir target/debug
 ```
 
 `scripts/e2e/run-all-e2e.sh` 在 Windows 上会以 `-Module all` 运行全部 GUI 模块。
@@ -117,7 +117,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 - `Open-Settings` / `Open-SettingsPage` 会校验左侧区域或内容区域 hash 是否切换成功；关键点击（应用页开关、插件开关、默认终端按钮）使用 `Click-Until` 轮询可观察结果并在点击丢失时重试（重试前先复查条件，避免重复切换），所有重试计入 `FocusRetries` 并写诊断日志（不掩盖真实失败）。
 - 密码/波特率浮层与连接选择器均无全屏暗色遮罩，因此检测使用顶部区域/中心区域像素 hash 对比，而非依赖 backdrop hash。
 - 日志录制与底部命令栏为原生功能，不受 `plugins.entries` 控制；`com.rabby.builtin.*` 不再是插件（`entries` 中同名项不会匹配到插件）。
-- 配置和连接界面的逐控件覆盖由 gpui-kit 无头集成测试承担：`cargo test -p rabby-gui --lib --features gpu-test connections_ui_tests`（或 `scripts/e2e/run-gui-headless-connections.sh`，内部对共享 target 加锁串行编译）。测试用真实 `GuiApp` + 隔离 `rabby-daemon`，无需 GPU 窗口和系统焦点；`gpu-test` feature 仅用于测试构建，不要用它构建真机 `rabby-gui.exe`（应使用默认 `gpu` feature）。
+- 配置和连接界面的逐控件覆盖由 gpui-kit 无头集成测试承担：`cargo test -p rabby-gui --lib --features gpu-test connections_ui_tests`（或 `scripts/e2e/run-gui-headless-connections.sh`）。测试用真实 `GuiApp` + 隔离 `rabby-daemon`，无需 GPU 窗口和系统焦点；`gpu-test` feature 仅用于测试构建，不要用它构建真机 `rabby-gui.exe`（应使用默认 `gpu` feature）。
 
 ## SFTP 文件侧边栏实机验证
 

@@ -13,22 +13,12 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 if [ -z "${BIN_DIR:-}" ]; then
-  BIN_DIR="$ROOT/target/debug"
-  if [ -f "$ROOT/.cargo/config.toml" ]; then
-    TARGET_ROOT="$(sed -n 's/^[[:space:]]*target-dir[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/.cargo/config.toml" | head -n 1)"
-    if [ -n "$TARGET_ROOT" ]; then
-      case "$TARGET_ROOT" in
-        /*|[A-Za-z]:[\\/]*) ;;
-        *) TARGET_ROOT="$ROOT/$TARGET_ROOT" ;;
-      esac
-      BIN_DIR="$TARGET_ROOT/debug"
-    fi
-  fi
-  if [ ! -f "$BIN_DIR/rabby-daemon.exe" ] && [ ! -f "$BIN_DIR/rabby-daemon" ]; then
-    for cand in "$ROOT/../.cargo-target/debug" "$ROOT/.cargo-target/debug"; do
-      if [ -f "$cand/rabby-daemon.exe" ] || [ -f "$cand/rabby-daemon" ]; then BIN_DIR="$cand"; break; fi
-    done
-  fi
+  TARGET_ROOT="${CARGO_TARGET_DIR:-$ROOT/target}"
+  case "$TARGET_ROOT" in
+    /*|[A-Za-z]:[\\/]*) ;;
+    *) TARGET_ROOT="$ROOT/$TARGET_ROOT" ;;
+  esac
+  BIN_DIR="$TARGET_ROOT/debug"
 fi
 
 case "$(uname -s)" in

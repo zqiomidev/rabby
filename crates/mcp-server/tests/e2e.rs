@@ -112,10 +112,10 @@ fn configured_target_dir() -> Option<PathBuf> {
     None
 }
 
-/// Locate a binary built by this worktree. Cargo redirects the workspace to
-/// the shared target directory via `.cargo/config.toml`, so the configured
-/// target directory is the authoritative location; `BIN_DIR` / `PT_*_BIN`
-/// still override it, and a local `target/debug` copy is only a fallback.
+/// Locate a binary built by this worktree. Each worktree builds into its own
+/// `target/` (Cargo default); `CARGO_TARGET_DIR` or a local `.cargo/config.toml`
+/// `target-dir` is authoritative when set, while `BIN_DIR` / `PT_*_BIN`
+/// still override it.
 fn locate_binary(name: &str) -> Option<PathBuf> {
     let exe = exe_name(name);
     let mut candidates = Vec::new();

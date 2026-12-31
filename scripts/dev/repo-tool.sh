@@ -2,9 +2,9 @@
 # Run repository tool crates (rabby-docs / rabby-i18n / rabby-guard) from a
 # prebuilt local cache under .deps/bin, rebuilding only when sources changed.
 #
-# Why: pre-commit used `cargo run` directly, so every commit built/waited on the
-# shared Cargo target dir lock held by parallel worktrees and could hang until
-# the caller timed out. Cached binaries keep hooks fast and lock-free.
+# Why: pre-commit used `cargo run` directly, so every commit rebuilt the tool
+# crates (and waited on a busy local target dir). Cached binaries keep hooks
+# fast; each worktree builds into its own `<worktree>/target`.
 #
 # Usage:
 #   sh scripts/dev/repo-tool.sh <package> [tool args...]
@@ -12,7 +12,7 @@
 #
 # Env:
 #   RABBY_TOOL_CACHE    cache dir (default <root>/.deps/bin)
-#   CARGO_TARGET_DIR    Cargo target dir override (default: repo config)
+#   CARGO_TARGET_DIR    Cargo target dir override (default: <root>/target)
 set -eu
 
 root="$(git rev-parse --show-toplevel)"
@@ -23,21 +23,11 @@ case "$(uname -s)" in
 esac
 
 resolve_target_dir() {
-  if [ -n "${CARGO_TARGET_DIR:-}" ]; then
-    printf '%s\n' "$CARGO_TARGET_DIR"
-    return
-  fi
-  target=""
-  cfg="$root/.cargo/config.toml"
-  if [ -f "$cfg" ]; then
-    target="$(sed -n 's/^[[:space:]]*target-dir[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$cfg" | head -n 1)"
-  fi
-  if [ -z "$target" ] && [ -d "D:/Workplace/Codes/.cargo-target" ]; then
-    target="D:/Workplace/Codes/.cargo-target"
-  fi
-  if [ -z "$target" ]; then
-    target="$root/target"
-  fi
+  target="${CARGO_TARGET_DIR:-$root/target}"
+  case "$target" in
+    /*|[A-Za-z]:[\\/]*) ;;
+    *) target="$root/$target" ;;
+  esac
   printf '%s\n' "$target"
 }
 
