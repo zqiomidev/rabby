@@ -1592,8 +1592,8 @@ pub struct AppConfig {
     pub ui_scale: Option<f64>,
     #[serde(default)]
     pub reduce_motion: bool,
-    /// Main-window close button behaviour: `tray` (default; hide to the
-    /// system tray and keep sessions running) or `exit` (quit the GUI).
+    /// Main-window close button behaviour: `exit` (default; quit the GUI) or
+    /// `tray` (hide to the system tray and keep sessions running).
     #[serde(default)]
     pub close_behavior: Option<CloseBehaviorPreference>,
     /// When the GUI process exits (window close with `close_behavior: exit`
@@ -1601,6 +1601,10 @@ pub struct AppConfig {
     /// `true`). When `false`, only the GUI exits and Core/sessions keep running.
     #[serde(default = "default_true")]
     pub exit_daemon_on_gui_close: bool,
+    /// Show the rendered-frame FPS readout in the status bar (`app.show_fps`,
+    /// default false).
+    #[serde(default)]
+    pub show_fps: bool,
     /// Check GitHub Releases for updates automatically after GUI startup
     /// (`app.auto_update`, default false; throttled to once per 24 hours).
     #[serde(default)]

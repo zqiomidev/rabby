@@ -943,7 +943,6 @@ settings:
     copy_group: "Copy scheme"
     copy_suffix: " copy"
     copied: "Scheme copied"
-    default_scheme_option: "★ Default scheme (%{name})"
     clear_color: "Clear color"
     invalid_unsafe_regex: "Unsafe regex (nested quantifiers can cause catastrophic backtracking, e.g. (a+)+)"
     binding_column: "Scheme / Enabled"

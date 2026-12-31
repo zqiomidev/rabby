@@ -192,6 +192,28 @@ impl GuiApp {
                 .map(|(value, label)| item(label, value == current))
                 .collect()
             }
+            PanelDropdown::HlGroup(group_key) => {
+                let profile_ids: Vec<String> = self
+                    .panel_group_sessions(if group_key == "__ungrouped" {
+                        None
+                    } else {
+                        Some(group_key.as_str())
+                    })
+                    .into_iter()
+                    .map(|(id, _)| id)
+                    .collect();
+                let common = highlight_common_binding_scheme(&self.settings, &profile_ids);
+                let mut out = vec![item(self.highlight_default_group_name(), common.is_none())];
+                for (id, group) in &self.settings.highlight_groups {
+                    let name = if group.name.trim().is_empty() {
+                        id.clone()
+                    } else {
+                        group.name.clone()
+                    };
+                    out.push(item(name, common.as_deref() == Some(id.as_str())));
+                }
+                out
+            }
             PanelDropdown::HlSession(profile_id) => {
                 let bound = self
                     .settings
@@ -199,10 +221,7 @@ impl GuiApp {
                     .get(profile_id)
                     .map(|id| id.trim().to_string())
                     .filter(|id| !id.is_empty() && id != rabby_logging::DEFAULT_HIGHLIGHT_GROUP);
-                let default_label = t_args(
-                    "settings.highlights.default_scheme_option",
-                    &[("name", self.highlight_default_group_name())],
-                );
+                let default_label = self.highlight_default_group_name();
                 let mut out = vec![item(default_label, bound.is_none())];
                 for (id, group) in &self.settings.highlight_groups {
                     let name = if group.name.trim().is_empty() {
@@ -256,6 +275,46 @@ impl GuiApp {
                     ));
                 }
                 out
+            }
+            PanelDropdown::TriggerMatchType => {
+                let current = self
+                    .settings_ui
+                    .config_panels
+                    .triggers
+                    .rule_dialog
+                    .as_ref()
+                    .map(|d| d.match_type)
+                    .unwrap_or(rabby_profile::model::TriggerMatchType::Text);
+                vec![
+                    item(
+                        t("settings.triggers.match_type.text"),
+                        current == rabby_profile::model::TriggerMatchType::Text,
+                    ),
+                    item(
+                        t("settings.triggers.match_type.regex"),
+                        current == rabby_profile::model::TriggerMatchType::Regex,
+                    ),
+                ]
+            }
+            PanelDropdown::TriggerMatchStart => {
+                let current = self
+                    .settings_ui
+                    .config_panels
+                    .triggers
+                    .rule_dialog
+                    .as_ref()
+                    .map(|d| d.match_start)
+                    .unwrap_or(rabby_profile::model::TriggerMatchStart::LineStart);
+                vec![
+                    item(
+                        t("settings.triggers.match_start.line_start"),
+                        current == rabby_profile::model::TriggerMatchStart::LineStart,
+                    ),
+                    item(
+                        t("settings.triggers.match_start.anywhere"),
+                        current == rabby_profile::model::TriggerMatchStart::Anywhere,
+                    ),
+                ]
             }
             PanelDropdown::TriggerPreset => {
                 let selected = self
@@ -343,6 +402,32 @@ impl GuiApp {
                     );
                 }
             }
+            PanelDropdown::HlGroup(group_key) => {
+                let ids: Vec<String> = self.settings.highlight_groups.keys().cloned().collect();
+                let target = if index == 0 {
+                    rabby_logging::DEFAULT_HIGHLIGHT_GROUP.to_string()
+                } else {
+                    ids.get(index - 1).cloned().unwrap_or_default()
+                };
+                if !target.is_empty() {
+                    let profile_ids: Vec<String> = self
+                        .panel_group_sessions(if group_key == "__ungrouped" {
+                            None
+                        } else {
+                            Some(group_key.as_str())
+                        })
+                        .into_iter()
+                        .map(|(id, _)| id)
+                        .collect();
+                    let mut changed = false;
+                    for id in &profile_ids {
+                        changed |= set_highlight_profile_binding(&mut self.settings, id, &target);
+                    }
+                    if changed {
+                        self.commit_highlights(cx);
+                    }
+                }
+            }
             PanelDropdown::HlSession(profile_id) => {
                 let ids: Vec<String> = self.settings.highlight_groups.keys().cloned().collect();
                 let target = if index == 0 {
@@ -386,6 +471,38 @@ impl GuiApp {
                 }
                 self.commit_command_groups(file, cx);
             }
+            PanelDropdown::TriggerMatchType => {
+                if let Some(d) = self
+                    .settings_ui
+                    .config_panels
+                    .triggers
+                    .rule_dialog
+                    .as_mut()
+                {
+                    d.match_type = if index == 0 {
+                        rabby_profile::model::TriggerMatchType::Text
+                    } else {
+                        rabby_profile::model::TriggerMatchType::Regex
+                    };
+                    d.error = None;
+                }
+            }
+            PanelDropdown::TriggerMatchStart => {
+                if let Some(d) = self
+                    .settings_ui
+                    .config_panels
+                    .triggers
+                    .rule_dialog
+                    .as_mut()
+                {
+                    d.match_start = if index == 0 {
+                        rabby_profile::model::TriggerMatchStart::LineStart
+                    } else {
+                        rabby_profile::model::TriggerMatchStart::Anywhere
+                    };
+                    d.error = None;
+                }
+            }
             PanelDropdown::TriggerPreset => {
                 // Rendered by `render_trigger_preset_overlay` above the rule
                 // editor dialog (this overlay sits below dialogs).
@@ -403,7 +520,12 @@ impl GuiApp {
             return None;
         }
         let kind = self.settings_ui.config_panels.dropdown.clone()?;
-        if kind == PanelDropdown::TriggerPreset {
+        if matches!(
+            kind,
+            PanelDropdown::TriggerPreset
+                | PanelDropdown::TriggerMatchType
+                | PanelDropdown::TriggerMatchStart
+        ) {
             return None;
         }
         let p = self.palette();
@@ -577,7 +699,7 @@ pub(in crate::gpu_app) fn panel_row_container(p: &Palette, first: bool) -> gpui:
     if !first {
         row = row
             .border_t(p.metric_rem(MetricsKey::BorderWidth))
-            .border_color(p.border_subtle);
+            .border_color(p.border_default);
     }
     row
 }

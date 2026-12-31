@@ -294,6 +294,26 @@ impl GuiApp {
         }
     }
 
+    /// Display label for a scheme id (`None` = default scheme).
+    pub(super) fn highlight_scheme_label(&self, scheme_id: Option<&str>) -> String {
+        match scheme_id.and_then(|id| {
+            self.settings
+                .highlight_groups
+                .get(id)
+                .map(|cfg| (id, cfg))
+        }) {
+            Some((id, cfg)) => {
+                let name = cfg.name.trim();
+                if name.is_empty() {
+                    id.to_string()
+                } else {
+                    name.to_string()
+                }
+            }
+            None => self.highlight_default_group_name(),
+        }
+    }
+
     /// Persist the default highlight rules + named groups to `global.yaml`.
     pub(super) fn commit_highlights(&mut self, cx: &mut Context<Self>) {
         self.commit_highlights_inner(cx, true);

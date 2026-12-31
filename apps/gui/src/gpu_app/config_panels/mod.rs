@@ -41,7 +41,7 @@ use rabby_logging::{HighlightMatchMode, HighlightRule, HighlightStyle};
 use super::icons::ui_icon_inline;
 use super::widgets::*;
 use super::{QuickCommandsSaveAction, TriggersSaveAction};
-use super::util::{mono_font, rp, tip, to_gpui, Palette};
+use super::util::{mono_font, rp, tip, tip_wrap, to_gpui, Palette};
 use super::GuiApp;
 use crate::config_file_edit::{profile_origin, ConnectionOrigin};
 use crate::i18n::{t, t_args};

@@ -408,8 +408,13 @@ impl GuiApp {
         {
             return None;
         }
-        let kind = PanelDropdown::TriggerPreset;
-        if self.settings_ui.config_panels.dropdown.as_ref() != Some(&kind) {
+        let kind = self.settings_ui.config_panels.dropdown.clone()?;
+        if !matches!(
+            kind,
+            PanelDropdown::TriggerPreset
+                | PanelDropdown::TriggerMatchType
+                | PanelDropdown::TriggerMatchStart
+        ) {
             return None;
         }
         let p = self.palette();
@@ -426,6 +431,7 @@ impl GuiApp {
             .map(|bounds| f32::from(bounds.size.width))
             .unwrap_or(p.metric(MetricsKey::SelectWidth))
             .max(p.metric(MetricsKey::ControlWidthNumeric));
+        let click_kind = kind.clone();
         let panel = dropdown_panel(
             &p,
             "trigger-preset-dropdown",
@@ -436,7 +442,11 @@ impl GuiApp {
             None,
             cx,
             move |this, idx, _label, window, cx| {
-                this.apply_trigger_preset(idx, window, cx);
+                if matches!(click_kind, PanelDropdown::TriggerPreset) {
+                    this.apply_trigger_preset(idx, window, cx);
+                } else {
+                    this.apply_panel_dropdown_choice(&click_kind, idx, cx);
+                }
             },
         );
         let offset_y = p.metric(MetricsKey::DropdownOffsetY);
@@ -567,69 +577,34 @@ impl GuiApp {
             },
         );
 
-        let match_type = segmented_control(
+        let open_kind = self.settings_ui.config_panels.dropdown.clone();
+        let match_type_kind = PanelDropdown::TriggerMatchType;
+        let match_type_label = if d.match_type == TriggerMatchType::Text {
+            t("settings.triggers.match_type.text")
+        } else {
+            t("settings.triggers.match_type.regex")
+        };
+        let match_type = self.panel_select(
             p,
             "trg-d-match-type",
-            vec![
-                (
-                    t("settings.triggers.match_type.text"),
-                    d.match_type == TriggerMatchType::Text,
-                ),
-                (
-                    t("settings.triggers.match_type.regex"),
-                    d.match_type == TriggerMatchType::Regex,
-                ),
-            ],
+            match_type_label,
+            match_type_kind.clone(),
+            open_kind.as_ref() == Some(&match_type_kind),
             cx,
-            |this, idx, cx| {
-                if let Some(d) = this
-                    .settings_ui
-                    .config_panels
-                    .triggers
-                    .rule_dialog
-                    .as_mut()
-                {
-                    d.match_type = if idx == 0 {
-                        TriggerMatchType::Text
-                    } else {
-                        TriggerMatchType::Regex
-                    };
-                    d.error = None;
-                }
-                cx.notify();
-            },
         );
-        let match_start = segmented_control(
+        let match_start_kind = PanelDropdown::TriggerMatchStart;
+        let match_start_label = if d.match_start == TriggerMatchStart::LineStart {
+            t("settings.triggers.match_start.line_start")
+        } else {
+            t("settings.triggers.match_start.anywhere")
+        };
+        let match_start = self.panel_select(
             p,
             "trg-d-match-start",
-            vec![
-                (
-                    t("settings.triggers.match_start.line_start"),
-                    d.match_start == TriggerMatchStart::LineStart,
-                ),
-                (
-                    t("settings.triggers.match_start.anywhere"),
-                    d.match_start == TriggerMatchStart::Anywhere,
-                ),
-            ],
+            match_start_label,
+            match_start_kind.clone(),
+            open_kind.as_ref() == Some(&match_start_kind),
             cx,
-            |this, idx, cx| {
-                if let Some(d) = this
-                    .settings_ui
-                    .config_panels
-                    .triggers
-                    .rule_dialog
-                    .as_mut()
-                {
-                    d.match_start = if idx == 0 {
-                        TriggerMatchStart::LineStart
-                    } else {
-                        TriggerMatchStart::Anywhere
-                    };
-                    d.error = None;
-                }
-                cx.notify();
-            },
         );
         let case_sensitive = d.case_sensitive;
         let whole_line = d.whole_line;
@@ -699,7 +674,6 @@ impl GuiApp {
             ));
 
         let preset_kind = PanelDropdown::TriggerPreset;
-        let open_kind = self.settings_ui.config_panels.dropdown.clone();
         let preset_text = d
             .selected_preset
             .as_deref()
@@ -778,6 +752,9 @@ impl GuiApp {
             .flex_col()
             .gap(p.metric_rem(MetricsKey::SpaceXs))
             .w_full()
+            .pt(p.metric_rem(MetricsKey::SpaceSm))
+            .border_t(p.metric_rem(MetricsKey::BorderWidth))
+            .border_color(p.border_default)
             .child(
                 div()
                     .text_size(p.text_metric(MetricsKey::TextDesc))
@@ -897,14 +874,29 @@ impl GuiApp {
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .flex_wrap()
+                    .items_start()
                     .gap(p.metric_rem(MetricsKey::SpaceSm))
                     .w_full()
-                    .child(field_label(t("settings.triggers.field.match_type"), p))
-                    .child(div().w(p.metric_rem(MetricsKey::SelectWidth)).child(match_type))
-                    .child(field_label(t("settings.triggers.field.match_start"), p))
-                    .child(div().w(p.metric_rem(MetricsKey::SelectWidth)).child(match_start)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(rp(0.0))
+                            .child(modal_field(
+                                p,
+                                t("settings.triggers.field.match_type"),
+                                match_type,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(rp(0.0))
+                            .child(modal_field(
+                                p,
+                                t("settings.triggers.field.match_start"),
+                                match_start,
+                            )),
+                    ),
             )
             .child(
                 div()
@@ -919,9 +911,9 @@ impl GuiApp {
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap(p.metric_rem(MetricsKey::SpaceSm))
-                    .w_full()
+                    .flex_col()
+                    .gap(p.metric_rem(MetricsKey::SpaceXxs))
+                    .w(p.metric_rem(MetricsKey::SelectWidth))
                     .child(field_label(t("settings.triggers.field.preset"), p))
                     .child(preset_select),
             )
@@ -931,6 +923,9 @@ impl GuiApp {
                     .flex_col()
                     .gap(p.metric_rem(MetricsKey::SpaceXxs))
                     .w_full()
+                    .pt(p.metric_rem(MetricsKey::SpaceSm))
+                    .border_t(p.metric_rem(MetricsKey::BorderWidth))
+                    .border_color(p.border_default)
                     .child(field_label(t("settings.triggers.field.send"), p))
                     .child(send_box),
             )

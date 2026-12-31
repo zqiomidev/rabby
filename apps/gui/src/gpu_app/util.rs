@@ -282,12 +282,13 @@ impl Render for DragGhost {
 pub(super) struct TooltipView {
     text: SharedString,
     palette: Palette,
+    wrap: bool,
 }
 
 impl Render for TooltipView {
     fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let p = self.palette;
-        div()
+        let root = div()
             .px(p.metric_rem(MetricsKey::TooltipPaddingX))
             .py(p.metric_rem(MetricsKey::TooltipPaddingY))
             .rounded(p.metric_rem(MetricsKey::RadiusMd))
@@ -296,9 +297,14 @@ impl Render for TooltipView {
             .border_color(p.border_default)
             .text_color(p.text_primary)
             .text_size(p.text_metric(MetricsKey::TooltipFontSize))
-            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
-            .whitespace_nowrap()
-            .child(self.text.clone())
+            .line_height(p.text_metric(MetricsKey::LineHeightDesc));
+        let root = if self.wrap {
+            root.max_w(rp(p.metric(MetricsKey::SelectWidth) * 2.0))
+                .whitespace_normal()
+        } else {
+            root.whitespace_nowrap()
+        };
+        root.child(self.text.clone())
     }
 }
 
@@ -311,7 +317,22 @@ pub(super) fn tip<E: StatefulInteractiveElement>(
     let text = text.into();
     let palette = *p;
     el.tooltip(move |_window, cx| {
-        cx.new(|_| TooltipView { text: text.clone(), palette })
+        cx.new(|_| TooltipView { text: text.clone(), palette, wrap: false })
+            .into()
+    })
+}
+
+/// Attach a wrapping tooltip (used for truncated table cells so the full text
+/// is readable while keeping the tooltip within a bounded width).
+pub(super) fn tip_wrap<E: StatefulInteractiveElement>(
+    el: E,
+    text: impl Into<SharedString>,
+    p: &Palette,
+) -> E {
+    let text = text.into();
+    let palette = *p;
+    el.tooltip(move |_window, cx| {
+        cx.new(|_| TooltipView { text: text.clone(), palette, wrap: true })
             .into()
     })
 }
