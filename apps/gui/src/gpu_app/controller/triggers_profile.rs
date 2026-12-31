@@ -201,8 +201,8 @@ impl GuiApp {
                     self.notice_success(t("settings.triggers.saved"), cx);
                 }
                 TriggersSaveAction::Commit
-                | TriggersSaveAction::ToggleEnabled { .. }
-                | TriggersSaveAction::ToggleSession { .. } => {
+                | TriggersSaveAction::ToggleEnabled
+                | TriggersSaveAction::ToggleSession => {
                     self.notice_success(t("settings.triggers.saved"), cx);
                 }
             }

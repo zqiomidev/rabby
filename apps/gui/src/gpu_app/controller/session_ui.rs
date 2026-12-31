@@ -1,10 +1,9 @@
 //! Session UI state persistence and tab rename dialog helpers (split for guard).
 
 use super::super::*;
-use std::rc::Rc;
 
 use gpui::{
-    div, AnyElement, AppContext, Context, ParentElement, SharedString, Styled as _, Window,
+    div, AnyElement, Context, ParentElement, SharedString, Styled as _, Window,
 };
 use super::super::widgets::{
     field_label, input_box_styled, primary_button, secondary_button, Dialog, DialogWidth,

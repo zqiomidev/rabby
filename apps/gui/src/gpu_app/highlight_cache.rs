@@ -14,6 +14,7 @@ use rabby_logging::{HighlightRuleCache, HighlightRuleSet, HighlightScopeKind};
 use crate::workspace_config::GuiSettings;
 
 #[derive(Debug, Default)]
+#[allow(dead_code)]
 pub(crate) struct GuiHighlightCache {
     compiled: HighlightRuleCache,
     resolved: HashMap<(String, Option<String>), (u64, u64, Arc<HighlightRuleSet>)>,
@@ -23,6 +24,7 @@ pub(crate) struct GuiHighlightCache {
     misses: u64,
 }
 
+#[allow(dead_code)]
 impl GuiHighlightCache {
     const MAX_RESOLVED: usize = 64;
 

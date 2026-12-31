@@ -253,7 +253,7 @@ impl GuiApp {
         }
         self.commit_triggers_profile(
             profile,
-            TriggersSaveAction::ToggleEnabled { enabled: next },
+            TriggersSaveAction::ToggleEnabled,
             cx,
         );
         cx.notify();
@@ -282,10 +282,7 @@ impl GuiApp {
         profile.set_session_enabled(profile_id, next);
         self.commit_triggers_profile(
             profile,
-            TriggersSaveAction::ToggleSession {
-                profile_id: profile_id.to_string(),
-                enabled: next,
-            },
+            TriggersSaveAction::ToggleSession,
             cx,
         );
     }

@@ -229,7 +229,6 @@ pub(super) enum Pending {
 pub(super) struct SessionView {
     pub info: SessionInfo,
     pub name: String,
-    pub title: Option<String>,
     pub grid: TerminalGrid,
     pub has_snapshot: bool,
     pub subscribed: bool,
@@ -361,8 +360,8 @@ pub(super) enum QuickCommandsSaveAction {
 #[derive(Clone)]
 pub(super) enum TriggersSaveAction {
     Commit,
-    ToggleEnabled { enabled: bool },
-    ToggleSession { profile_id: String, enabled: bool },
+    ToggleEnabled,
+    ToggleSession,
     Dialog { rule_id: String },
 }
 
@@ -1164,8 +1163,7 @@ pub fn run() {
             }
         }
     }
-    let mut initial_open_dir = open_dir;
-    let mut handoff_rx = Some(handoff_rx);
+    let mut initial_open_dir = open_dir; let mut handoff_rx = Some(handoff_rx);
     application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
         // Command-bar key bindings override the textarea's cursor movement for
@@ -1176,21 +1174,13 @@ pub fn run() {
             gpui::KeyBinding::new("down", CommandBarHistoryNext, Some("CommandBar > Input")),
             gpui::KeyBinding::new("escape", CommandBarCloseBottom, Some("CommandBar > Input")),
         ]);
-        let bounds = Bounds::centered(
-            None,
-            gpui::size(
-                px(layout::DEFAULT_WINDOW_WIDTH as f32),
-                px(layout::DEFAULT_WINDOW_HEIGHT as f32),
-            ),
-            cx,
-        );
+        let bounds = Bounds::centered(None, gpui::size(px(layout::DEFAULT_WINDOW_WIDTH as f32), px(layout::DEFAULT_WINDOW_HEIGHT as f32)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {
                     title: Some(rabby_brand::DISPLAY_NAME.into()),
-                    // Windows: hide the native caption/border so the custom
-                    // Tabby-style top bar is the title bar.
+                    // Windows: hide native caption/border; custom Tabby top bar is the title bar.
                     appears_transparent: cfg!(target_os = "windows"),
                     ..Default::default()
                 }),
@@ -1198,12 +1188,10 @@ pub fn run() {
                 ..Default::default()
             },
             move |window, cx| {
-                let rx = handoff_rx.take();
-                let initial = initial_open_dir.take();
+                let rx = handoff_rx.take(); let initial = initial_open_dir.take();
                 cx.new(|cx| GuiApp::new_in(window, cx, rx, initial))
             },
-        )
-        .expect("open main window");
+        ).expect("open main window");
         cx.activate(true);
     });
 }
