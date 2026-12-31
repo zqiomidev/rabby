@@ -494,26 +494,6 @@ pub fn apply_preset(rule: &mut TriggerRule, preset_id: &str) -> bool {
     true
 }
 
-/// Move a rule one position up/down. Returns true when the order changed.
-pub fn move_rule(rules: &mut [TriggerRule], index: usize, up: bool) -> bool {
-    if index >= rules.len() {
-        return false;
-    }
-    let target = if up {
-        if index == 0 {
-            return false;
-        }
-        index - 1
-    } else {
-        if index + 1 >= rules.len() {
-            return false;
-        }
-        index + 1
-    };
-    rules.swap(index, target);
-    true
-}
-
 /// Check that pattern length is within the model limit (editor validation).
 pub fn pattern_length_ok(pattern: &str) -> bool {
     let len = pattern.chars().count();
@@ -705,33 +685,6 @@ mod tests {
             ]
         );
         assert_eq!(CONTROL_KEY_BUTTONS.len(), 9);
-    }
-
-    #[test]
-    fn move_rule_reorders_without_underflow() {
-        let mut items = vec![
-            sample_profile().rules[0].clone(),
-            TriggerRule {
-                id: "second".into(),
-                ..sample_profile().rules[0].clone()
-            },
-            TriggerRule {
-                id: "third".into(),
-                ..sample_profile().rules[0].clone()
-            },
-        ];
-        assert!(!move_rule(&mut items, 0, true));
-        assert!(!move_rule(&mut items, 2, false));
-        assert!(move_rule(&mut items, 2, true));
-        assert_eq!(
-            items.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-            vec!["password", "third", "second"]
-        );
-        assert!(move_rule(&mut items, 0, false));
-        assert_eq!(
-            items.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-            vec!["third", "password", "second"]
-        );
     }
 
     #[test]

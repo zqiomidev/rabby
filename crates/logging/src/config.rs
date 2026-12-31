@@ -116,7 +116,7 @@ pub enum SessionLogFormat {
 
 impl Default for SessionLogFormat {
     fn default() -> Self {
-        Self::Raw
+        Self::Text
     }
 }
 
@@ -378,7 +378,7 @@ impl Default for SessionLogConfig {
             feature_enabled: true,
             enabled: false,
             dir: None,
-            format: SessionLogFormat::Raw,
+            format: SessionLogFormat::Text,
             timestamps: true,
             timestamp_template: default_timestamp_template(),
             filename_template: default_filename_template(),

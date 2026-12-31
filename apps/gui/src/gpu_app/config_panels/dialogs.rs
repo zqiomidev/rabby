@@ -259,6 +259,9 @@ impl GuiApp {
             if self.settings_ui.config_panels.hl_group == group {
                 self.settings_ui.config_panels.hl_group.clear();
             }
+            if self.settings_ui.config_panels.hl_rename_group.as_deref() == Some(group) {
+                self.finish_highlight_group_inline_rename(cx);
+            }
             self.commit_highlights(cx);
         }
     }
@@ -284,37 +287,17 @@ impl GuiApp {
     pub(super) fn submit_group_dialog(&mut self, kind: GroupDialogKind, cx: &mut Context<Self>) {
         let d = match kind {
             GroupDialogKind::Highlight => self.settings_ui.config_panels.hl_group_dialog.clone(),
-            GroupDialogKind::HighlightDefault => {
-                self.settings_ui.config_panels.hl_default_name_dialog.clone()
-            }
             GroupDialogKind::Command => self.settings_ui.config_panels.cmd_group_dialog.clone(),
         };
         let Some(mut d) = d else { return };
         let panels = &mut self.settings_ui.config_panels;
         let name_key = match kind {
             GroupDialogKind::Highlight => "hl-g-name",
-            GroupDialogKind::HighlightDefault => "hl-def-g-name",
             GroupDialogKind::Command => "cmd-g-name",
         };
         if let Some(v) = panels.values.get(name_key) {
             d.name = v.clone();
         }
-        match kind {
-            GroupDialogKind::HighlightDefault => {
-                if let Err(msg) = rabby_logging::validate_highlight_default_name(&d.name) {
-                    d.error = Some(t_args(
-                        "settings.highlights.default_name_invalid",
-                        &[("message", msg)],
-                    ));
-                    self.set_group_dialog(kind, Some(d), cx);
-                    return;
-                }
-                self.settings.highlight_default_name = d.name.trim().to_string();
-                self.settings_ui.config_panels.hl_default_name_dialog = None;
-                self.clear_config_panel_inputs(&["hl-def-g-name"]);
-                self.commit_highlights(cx);
-            }
-            _ => {
         let name = d.name.trim().to_string();
         if name.is_empty() {
             d.error = Some(t("settings.highlights.group_name_required"));
@@ -379,9 +362,6 @@ impl GuiApp {
                 self.clear_config_panel_inputs(&["cmd-g-name"]);
                 self.commit_command_groups(file, cx);
             }
-            GroupDialogKind::HighlightDefault => unreachable!(),
-        }
-            }
         }
     }
 
@@ -393,7 +373,6 @@ impl GuiApp {
     ) {
         let name_key = match kind {
             GroupDialogKind::Highlight => "hl-g-name",
-            GroupDialogKind::HighlightDefault => "hl-def-g-name",
             GroupDialogKind::Command => "cmd-g-name",
         };
         {
@@ -403,9 +382,6 @@ impl GuiApp {
         }
         match kind {
             GroupDialogKind::Highlight => self.settings_ui.config_panels.hl_group_dialog = dialog,
-            GroupDialogKind::HighlightDefault => {
-                self.settings_ui.config_panels.hl_default_name_dialog = dialog
-            }
             GroupDialogKind::Command => self.settings_ui.config_panels.cmd_group_dialog = dialog,
         }
         cx.notify();
@@ -572,30 +548,6 @@ impl GuiApp {
         self.settings_ui.config_panels.cmd_group = new_id;
         self.commit_command_groups(file, cx);
     }
-
-    /// Move a command up or down inside its group (order = button order).
-    pub(super) fn move_quick_command(
-        &mut self,
-        group_id: &str,
-        idx: usize,
-        delta: i32,
-        cx: &mut Context<Self>,
-    ) {
-        let mut file = self.quick_commands_store.profile();
-        let Some(group) = file.groups.iter_mut().find(|group| group.id == group_id) else {
-            return;
-        };
-        let len = group.commands.len();
-        if idx >= len {
-            return;
-        }
-        let target = idx as isize + delta as isize;
-        if target < 0 || target >= len as isize {
-            return;
-        }
-        group.commands.swap(idx, target as usize);
-        self.commit_command_groups(file, cx);
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -607,7 +559,6 @@ impl GuiApp {
         let p = &self.settings_ui.config_panels;
         p.hl_rule_dialog.is_some()
             || p.hl_group_dialog.is_some()
-            || p.hl_default_name_dialog.is_some()
             || p.cmd_group_dialog.is_some()
             || p.triggers.rule_dialog.is_some()
             || p.pending_delete.is_some()
@@ -627,8 +578,12 @@ impl GuiApp {
         }
         let hl_rule = self.settings_ui.config_panels.hl_rule_dialog.clone();
         let hl_group = self.settings_ui.config_panels.hl_group_dialog.clone();
-        let hl_default = self.settings_ui.config_panels.hl_default_name_dialog.clone();
         let cmd_group = self.settings_ui.config_panels.cmd_group_dialog.clone();
+        let group_dialog_width = if hl_group.is_some() || cmd_group.is_some() {
+            DialogWidth::Small
+        } else {
+            DialogWidth::Medium
+        };
 
         let (title, content, cancel_action, ok_action): (
             String,
@@ -861,21 +816,6 @@ impl GuiApp {
                 cancel,
                 ok,
             )
-        } else if let Some(d) = hl_default {
-            let cancel = Rc::new(|this: &mut GuiApp, cx: &mut Context<GuiApp>| {
-                this.settings_ui.config_panels.hl_default_name_dialog = None;
-                this.clear_config_panel_inputs(&["hl-def-g-name"]);
-                cx.notify();
-            });
-            let ok = Box::new(|this: &mut GuiApp, _window: &mut Window, cx: &mut Context<GuiApp>| {
-                this.submit_group_dialog(GroupDialogKind::HighlightDefault, cx);
-            });
-            (
-                t("settings.highlights.rename_default_group"),
-                self.render_group_dialog_body(p, "hl-def", &d, window, cx),
-                cancel,
-                ok,
-            )
         } else if let Some(d) = cmd_group {
             let edit = d.edit_id.is_some();
             let title = if edit {
@@ -927,7 +867,7 @@ impl GuiApp {
         let (vw, vh) = self.viewport;
         Dialog::new("config-panel-dialog")
             .title(title)
-            .width(DialogWidth::Medium)
+            .width(group_dialog_width)
             .body(content)
             .footer_items([cancel_button, ok_button])
             .on_close(move |this, _window, cx| {
@@ -1021,6 +961,9 @@ impl GuiApp {
             .render(p, vw, vh, cx)
     }
 
+    /// Shared single-field group-name dialog body (add highlight scheme /
+    /// add command group) using the same vertical modal field style as the tab
+    /// rename and quick-command dialogs.
     pub(super) fn render_group_dialog_body(
         &mut self,
         p: &Palette,
@@ -1035,12 +978,11 @@ impl GuiApp {
         div()
             .flex()
             .flex_col()
-            .gap(p.metric_rem(MetricsKey::SpaceXs))
+            .gap(p.metric_rem(MetricsKey::SpaceSm))
             .w_full()
-            .child(panel_line(
+            .child(modal_field(
                 p,
                 t("settings.highlights.field.group_name"),
-                None,
                 name,
             ))
             .children(error.map(|msg| {
