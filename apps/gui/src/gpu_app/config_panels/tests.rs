@@ -286,7 +286,7 @@ fn quick_command_deletes_require_confirmation_and_default_group_never_confirms()
 }
 
 #[test]
-fn highlight_scheme_copy_move_and_profile_binding_helpers() {
+fn highlight_scheme_copy_and_profile_binding_helpers() {
     let mut settings = GuiSettings::default();
     settings.highlights = vec![hl_rule("a", Some("A")), hl_rule("b", Some("B"))];
     settings.highlight_groups.insert(
@@ -297,14 +297,6 @@ fn highlight_scheme_copy_move_and_profile_binding_helpers() {
             ..Default::default()
         },
     );
-    // Move up/down swaps list order and carries priorities.
-    assert!(move_highlight_rule_in_group(&mut settings, "", "b", -1));
-    assert_eq!(settings.highlights[0].id, "b");
-    assert_eq!(settings.highlights[1].id, "a");
-    assert!(!move_highlight_rule_in_group(&mut settings, "", "b", -1));
-    assert!(move_highlight_rule_in_group(&mut settings, "prod", "p1", 1));
-    assert_eq!(settings.highlight_groups["prod"].rules[1].id, "p1");
-
     // Duplicate appends the localized suffix and preserves user schemes.
     let new_id = duplicate_highlight_group(&mut settings, "prod", "默认组", " 副本")
         .expect("duplicate named scheme");

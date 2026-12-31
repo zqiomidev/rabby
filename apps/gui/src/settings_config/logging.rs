@@ -55,7 +55,7 @@ impl Default for LoggingForm {
             app_enabled: true,
             sessions_feature_enabled: true,
             sessions_enabled: false,
-            sessions_format: "raw".into(),
+            sessions_format: "text".into(),
             sessions_timestamps: true,
             sessions_timestamp_template: rabby_logging::DEFAULT_TIMESTAMP_TEMPLATE.into(),
             sessions_scope: "output".into(),
@@ -201,7 +201,7 @@ pub fn parse_logging_form(yaml: &str) -> LoggingForm {
         form.sessions_profile_defaults = yaml_bool_map(sessions.get("profile_defaults"));
     }
     if form.sessions_format.is_empty() {
-        form.sessions_format = "raw".into();
+        form.sessions_format = "text".into();
     }
     if form.sessions_timestamp_template.is_empty() {
         form.sessions_timestamp_template = rabby_logging::DEFAULT_TIMESTAMP_TEMPLATE.into();

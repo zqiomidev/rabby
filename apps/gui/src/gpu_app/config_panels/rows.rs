@@ -1,15 +1,16 @@
-//! Shared group/item rows for the highlight and quick-command config panels.
+//! Shared group/item rows and tables for the highlight, quick-command and
+//! trigger config panels.
 //!
-//! Both panels use the same row grammar: identifying information on the left
-//! (dot/name or swatch/name), a concise one-line description in the middle,
-//! and right-aligned actions (default star, enabled/sleep toggle, edit,
-//! delete, etc.). Keeping the builders here avoids duplicated layout code
-//! between `highlights.rs` and `commands.rs`.
+//! All three feature pages use the same row grammar: identifying information
+//! on the left, a one-line description/preview in the middle, right-aligned
+//! toggle and actions. The table primitives here keep column widths, headers,
+//! truncation and action alignment consistent across pages while reusing the
+//! tokenized metrics from `Palette`.
 
 use super::*;
 use gpui::Rgba;
 
-/// One group row (highlight group or command group): selectable row with a
+/// One group row (highlight scheme or command group): selectable row with a
 /// leading dot, name, middle description, default-group star and actions.
 pub(in crate::gpu_app) struct PanelGroupRow {
     pub row_id: String,
@@ -143,90 +144,166 @@ pub(in crate::gpu_app) fn panel_group_row(
     .into_any_element()
 }
 
-/// Toggle switch placed in the right-hand action area of an item row.
-pub(in crate::gpu_app) struct PanelItemToggle {
-    pub id: SharedString,
-    pub checked: bool,
-    pub on_toggle: Box<dyn Fn(&mut GuiApp, &mut Context<GuiApp>)>,
+/// Column definition shared by item tables (highlight rules, quick commands,
+/// trigger rules). Fixed columns use metric tokens and flexible content
+/// columns shrink with ellipsis so long patterns never squeeze toggles/actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::gpu_app) enum PanelTableColumn {
+    /// Leading preview / warning icon area.
+    Leading,
+    /// Fixed-width item name.
+    Name,
+    /// Flexible content column (one-line ellipsis).
+    Content,
+    /// Right-aligned enable/sleep switch.
+    Toggle,
+    /// Right-aligned action buttons (`n` buttons at `list.action_size`).
+    Actions(usize),
 }
 
-/// One item row (highlight rule or quick command): optional leading marker,
-/// name, optional badge, middle description, right-aligned toggle + actions.
-pub(in crate::gpu_app) struct PanelItemRow {
-    pub row_id: String,
-    pub first: bool,
-    pub leading: Vec<AnyElement>,
-    pub name: String,
-    pub name_muted: bool,
-    pub badge: Option<AnyElement>,
-    pub description: String,
-    pub description_mono: bool,
-    pub toggle: Option<PanelItemToggle>,
-    pub actions: Vec<AnyElement>,
+impl PanelTableColumn {
+    fn fixed_width(self, p: &Palette) -> Option<gpui::Rems> {
+        match self {
+            Self::Leading => Some(rp(
+                p.metric(MetricsKey::ListActionSize)
+                    + p.metric(MetricsKey::IconSizeInline)
+                    + p.metric(MetricsKey::SpaceSm),
+            )),
+            Self::Name => Some(p.metric_rem(MetricsKey::SelectWidth)),
+            Self::Content => None,
+            Self::Toggle => Some(p.metric_rem(MetricsKey::ToggleWidth)),
+            Self::Actions(count) => {
+                let count = count.max(1) as f32;
+                Some(rp(
+                    p.metric(MetricsKey::ListActionSize) * count
+                        + p.metric(MetricsKey::SpaceXxs) * (count - 1.0),
+                ))
+            }
+        }
+    }
+
+    fn justify_end(self) -> bool {
+        matches!(self, Self::Toggle | Self::Actions(_))
+    }
+
+    fn is_text(self) -> bool {
+        matches!(self, Self::Leading | Self::Name | Self::Content)
+    }
 }
 
-pub(in crate::gpu_app) fn panel_item_row(
+fn panel_table_cell(p: &Palette, column: PanelTableColumn, child: AnyElement) -> gpui::Div {
+    let mut cell = div().flex().items_center().min_w(rp(0.0));
+    match column.fixed_width(p) {
+        Some(width) => cell = cell.w(width).flex_shrink_0(),
+        None => cell = cell.flex_1(),
+    }
+    if column.justify_end() {
+        cell = cell.justify_end();
+    }
+    if column.is_text() {
+        cell = cell.overflow_hidden();
+    }
+    cell.child(child)
+}
+
+/// Shared table header row placed inside a [`list_card`]. Column widths match
+/// [`panel_table_row`] exactly for every module.
+pub(in crate::gpu_app) fn panel_table_header(
     p: &Palette,
-    props: PanelItemRow,
-    cx: &mut Context<GuiApp>,
+    columns: &[PanelTableColumn],
+    labels: &[String],
 ) -> AnyElement {
-    let PanelItemRow {
-        row_id,
-        first,
-        leading,
-        name,
-        name_muted,
-        badge,
-        description,
-        description_mono,
-        toggle,
-        actions,
-    } = props;
-    let mut description_el = div()
-        .flex_1()
-        .min_w(rp(0.0))
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(p.metric_rem(MetricsKey::SpaceSm))
+        .w_full()
+        .h(p.metric_rem(MetricsKey::ListGroupHeight))
+        .px(p.metric_rem(MetricsKey::ListRowPaddingX))
+        .border_b(p.metric_rem(MetricsKey::BorderWidth))
+        .border_color(p.border_subtle)
         .text_size(p.text_metric(MetricsKey::TextDesc))
         .line_height(p.text_metric(MetricsKey::LineHeightDesc))
-        .text_color(p.text_muted)
-        .whitespace_nowrap()
-        .overflow_hidden()
-        .text_ellipsis()
-        .child(SharedString::from(description));
-    if description_mono {
-        description_el = description_el.font_family(mono_font());
-    }
-    let mut row = panel_row_container(p, first)
-        .id(SharedString::from(row_id))
-        .hover(|style| style.bg(p.bg_hover))
-        .children(leading)
-        .child(
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(p.text_muted);
+    for (column, label) in columns.iter().zip(labels.iter()) {
+        row = row.child(panel_table_cell(
+            p,
+            *column,
             div()
-                .flex_shrink_0()
-                .max_w(p.metric_rem(MetricsKey::SelectWidth))
-                .text_size(p.text_metric(MetricsKey::TextBody))
-                .line_height(p.text_metric(MetricsKey::LineHeightBody))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if name_muted {
-                    p.text_muted
-                } else {
-                    p.text_primary
-                })
-                .whitespace_nowrap()
+                .min_w(rp(0.0))
                 .overflow_hidden()
+                .whitespace_nowrap()
                 .text_ellipsis()
-                .child(SharedString::from(name)),
-        )
-        .children(badge)
-        .child(description_el);
-    if let Some(toggle) = toggle {
-        let PanelItemToggle {
-            id,
-            checked,
-            on_toggle,
-        } = toggle;
-        row = row.child(toggle_switch(id, p, checked, cx, move |this, cx| {
-            on_toggle(this, cx);
-        }));
+                .child(SharedString::from(label.clone()))
+                .into_any_element(),
+        ));
     }
-    row.children(actions).into_any_element()
+    row.into_any_element()
+}
+
+/// Shared item table row: wraps caller-provided cells in the matching column
+/// layout, applies hover/row chrome and keeps long text truncated.
+pub(in crate::gpu_app) fn panel_table_row(
+    p: &Palette,
+    row_id: impl Into<SharedString>,
+    first: bool,
+    columns: &[PanelTableColumn],
+    cells: Vec<AnyElement>,
+) -> AnyElement {
+    let row_id: SharedString = row_id.into();
+    let mut row = panel_row_container(p, first)
+        .id(row_id)
+        .hover(|style| style.bg(p.bg_hover));
+    for (column, cell) in columns.iter().zip(cells.into_iter()) {
+        row = row.child(panel_table_cell(p, *column, cell));
+    }
+    row.into_any_element()
+}
+
+/// One-line table text cell with ellipsis. `primary` uses body size/medium
+/// weight/primary color (name column); otherwise description size/secondary or
+/// muted color (content columns).
+pub(in crate::gpu_app) fn panel_table_text(
+    p: &Palette,
+    text: impl Into<String>,
+    mono: bool,
+    muted: bool,
+    primary: bool,
+) -> AnyElement {
+    let mut el = div()
+        .flex_1()
+        .min_w(rp(0.0))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis();
+    if primary {
+        el = el
+            .text_size(p.text_metric(MetricsKey::TextBody))
+            .line_height(p.text_metric(MetricsKey::LineHeightBody))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if muted { p.text_muted } else { p.text_primary });
+    } else {
+        el = el
+            .text_size(p.text_metric(MetricsKey::TextDesc))
+            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+            .text_color(if muted { p.text_muted } else { p.text_secondary });
+    }
+    if mono {
+        el = el.font_family(mono_font());
+    }
+    el.child(SharedString::from(text.into())).into_any_element()
+}
+
+/// Right-aligned action button group used in the `Actions` column.
+pub(in crate::gpu_app) fn panel_table_actions(
+    p: &Palette,
+    actions: Vec<AnyElement>,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(p.metric_rem(MetricsKey::SpaceXxs))
+        .children(actions)
+        .into_any_element()
 }

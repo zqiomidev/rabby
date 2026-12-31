@@ -338,7 +338,8 @@ fn config_panels_use_dropdowns_switches_default_highlights_and_scope_bindings() 
     assert!(defaults.contains("pub fn default_highlight_rules"));
     assert!(defaults.contains("\"timestamp\""));
     assert!(defaults.contains("\"ipv4\""));
-    assert!(defaults.contains("\"mac\""));
+    assert!(defaults.contains("\"version\""));
+    assert!(defaults.contains("\"hex\""));
     assert!(defaults.contains("\"info\""));
     assert!(defaults.contains("\"error\""));
     assert!(workspace.contains("highlights: default_highlight_rules()"));
@@ -346,7 +347,16 @@ fn config_panels_use_dropdowns_switches_default_highlights_and_scope_bindings() 
     assert!(!panels.contains("builtin_templates"));
     assert!(!panels.contains("highlight_templates"));
     assert!(!panels.contains("add_highlight_template"));
-    assert!(panels.contains("settings.common.highlight_off"));
+    // Highlight, quick-command and trigger lists share one table/header
+    // component with fixed/ellipsis columns and no up/down reorder actions.
+    assert!(panels.contains("panel_table_header("));
+    assert!(panels.contains("panel_table_row("));
+    assert!(panels.contains("settings.common.column.name"));
+    assert!(!panels.contains("hl-scheme-name"));
+    assert!(!panels.contains("hl-bind-search"));
+    assert!(!panels.contains("move_highlight_rule"));
+    assert!(!panels.contains("move_quick_command"));
+    assert!(!panels.contains("move_trigger_rule"));
     assert!(config.contains("pub fn unique_id_from_name"));
     for removed in ["hl-d-id", "hl-g-id", "cmd-d-id", "cmd-g-id"] {
         assert!(

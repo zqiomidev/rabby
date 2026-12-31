@@ -88,7 +88,7 @@ mod tests {
         assert!(!cfg.sessions.enabled);
         assert!(cfg.sessions.feature_enabled);
         assert!(cfg.sessions.dir.is_none());
-        assert_eq!(cfg.sessions.format, SessionLogFormat::Raw);
+        assert_eq!(cfg.sessions.format, SessionLogFormat::Text);
         assert!(cfg.sessions.timestamps);
         let sess_rot = cfg.sessions.resolved_rotation();
         assert_eq!(sess_rot.schedule, RotationSchedule::Daily);
@@ -382,9 +382,9 @@ mod tests {
         let on: TerminalLoggingConfig =
             serde_json::from_str(r#"{"enabled":true,"output":true}"#).unwrap();
         assert!(!cfg.resolve_session_log_for(Some(&on), "prod-a", Some("prod")).enabled);
-        // Sub-configuration format/rotation is preserved while disabled.
+        // Sub-configuration format/rotation uses the default Text format.
         let resolved = cfg.resolve_session_log(None);
-        assert_eq!(resolved.format, SessionLogFormat::Raw);
+        assert_eq!(resolved.format, SessionLogFormat::Text);
         assert_eq!(resolved.rotation.max_size_mb, 50);
     }
 

@@ -151,33 +151,6 @@ pub(super) fn apply_highlight_group_delete(settings: &mut GuiSettings, group_id:
     true
 }
 
-/// Move a highlight rule up (`delta < 0`) or down (`delta > 0`) inside its
-/// scheme. List order is precedence order; moving also carries priorities so
-/// priority-sorted matching preserves the new order.
-pub(super) fn move_highlight_rule_in_group(
-    settings: &mut GuiSettings,
-    group: &str,
-    rule_id: &str,
-    delta: i32,
-) -> bool {
-    let rules: &mut Vec<HighlightRule> = if group.is_empty() {
-        &mut settings.highlights
-    } else if let Some(cfg) = settings.highlight_groups.get_mut(group) {
-        &mut cfg.rules
-    } else {
-        return false;
-    };
-    let Some(index) = rules.iter().position(|rule| rule.id == rule_id) else {
-        return false;
-    };
-    let target = index as i32 + delta;
-    if target < 0 || target >= rules.len() as i32 {
-        return false;
-    }
-    rules.swap(index, target as usize);
-    true
-}
-
 /// Duplicate a scheme (built-in default or named) with the copy suffix appended
 /// to its name. Returns the new named scheme id.
 pub(super) fn duplicate_highlight_group(

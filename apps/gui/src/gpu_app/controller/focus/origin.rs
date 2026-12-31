@@ -1,7 +1,6 @@
 //! Focus origin capture, validation and restoration helpers.
 
 use super::*;
-use crate::gpu_app::config_panels::TriggerTab;
 use gpui::{App, Context, Focusable as _, Window};
 use std::hash::{Hash, Hasher};
 
@@ -232,11 +231,6 @@ impl GuiApp {
                 && page == SettingsPage::Highlights
                 && self.settings_ui.config_panels.hl_group_dialog.is_some();
         }
-        if key == "hl-def-g-name" {
-            return top == Some(FocusLayer::ConfigPanelDialog)
-                && page == SettingsPage::Highlights
-                && self.settings_ui.config_panels.hl_default_name_dialog.is_some();
-        }
         if key == "cmd-g-name" {
             return top == Some(FocusLayer::ConfigPanelDialog)
                 && page == SettingsPage::QuickCommands
@@ -254,11 +248,6 @@ impl GuiApp {
             return settings_surface_top(top)
                 && page == SettingsPage::Logging
                 && self.settings_ui.config_panels.log_tab == LogTab::Record;
-        }
-        if key == "trg-bind-search" {
-            return settings_surface_top(top)
-                && page == SettingsPage::Triggers
-                && self.settings_ui.config_panels.triggers.tab == TriggerTab::Binding;
         }
         if matches!(key, "trg-d-name" | "trg-d-delay") {
             return top == Some(FocusLayer::ConfigPanelDialog)
@@ -461,11 +450,6 @@ impl GuiApp {
         self.settings_ui.config_panels.pending_delete.is_some().hash(&mut hasher);
         self.settings_ui.config_panels.hl_rule_dialog.is_some().hash(&mut hasher);
         self.settings_ui.config_panels.hl_group_dialog.is_some().hash(&mut hasher);
-        self.settings_ui
-            .config_panels
-            .hl_default_name_dialog
-            .is_some()
-            .hash(&mut hasher);
         self.settings_ui.config_panels.cmd_group_dialog.is_some().hash(&mut hasher);
         self.settings_ui.dropdown.is_some().hash(&mut hasher);
         self.settings_ui.hotkey_capture.is_some().hash(&mut hasher);
@@ -749,8 +733,6 @@ impl GuiApp {
             Some("hl-d-name")
         } else if self.settings_ui.config_panels.hl_group_dialog.is_some() {
             Some("hl-g-name")
-        } else if self.settings_ui.config_panels.hl_default_name_dialog.is_some() {
-            Some("hl-def-g-name")
         } else if self.settings_ui.config_panels.cmd_group_dialog.is_some() {
             Some("cmd-g-name")
         } else {
