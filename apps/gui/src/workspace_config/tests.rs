@@ -531,4 +531,49 @@ logging:
             .any(|rule| rule.id == "timestamp"));
     }
 
-
+    #[test]
+    fn terminal_highlight_bindings_default_off_and_parse_profile_switches() {
+        let yaml = r#"schema_version: 1
+id: global
+kind: global
+logging:
+  highlights:
+    - id: default-rule
+      pattern: DEFAULT
+  highlight_groups:
+    prod:
+      name: Prod
+      rules:
+        - id: prod
+          pattern: PROD
+  highlight_enabled_profiles: [web-app]
+  highlight_bindings:
+    web-app: prod
+"#;
+        let settings = parse_global_settings(yaml);
+        assert_eq!(settings.highlight_enabled_profiles, vec!["web-app"]);
+        assert_eq!(
+            settings.highlight_bindings.get("web-app").map(String::as_str),
+            Some("prod")
+        );
+        // Default all off: profiles not explicitly enabled get no rules.
+        assert!(settings
+            .resolve_terminal_highlight_rules_for("other", None)
+            .is_empty());
+        assert_eq!(
+            settings.resolve_terminal_highlight_rules_for("web-app", None)[0].id,
+            "prod"
+        );
+        // Enabled profile without explicit binding follows the global default scheme.
+        let mut settings = settings;
+        settings.highlight_enabled_profiles.push("plain".into());
+        assert_eq!(
+            settings.resolve_terminal_highlight_rules_for("plain", None)[0].id,
+            "default-rule"
+        );
+        // Master switch off disables all terminal highlighting.
+        settings.highlights_enabled = false;
+        assert!(settings
+            .resolve_terminal_highlight_rules_for("web-app", None)
+            .is_empty());
+    }

@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
 use rabby_theme::TokenKey;
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -22,6 +22,23 @@ pub const MAX_HIGHLIGHT_PATTERN_LEN: usize = 512;
 
 /// Rule count above which Profile validation emits a performance warning.
 pub const MAX_HIGHLIGHT_RULES: usize = 50;
+
+/// Text segments longer than this are not scanned with user regex rules (the
+/// terminal highlighter passes the bytes through unchanged), preventing
+/// pathological backtracking/scan cost on huge log lines. Pure literal rule
+/// sets still scan long segments with a sliding window.
+pub const MAX_HIGHLIGHT_SEGMENT_CHARS: usize = 2048;
+
+/// Overlap context (characters) kept between sliding windows for pure literal
+/// rules scanning long text segments (2048 core + 512 context).
+pub const HIGHLIGHT_LITERAL_CONTEXT_CHARS: usize = 512;
+
+mod defaults;
+mod unsafe_regex;
+
+pub use defaults::default_highlight_rules;
+pub use unsafe_regex::unsafe_regex_reason;
+use unsafe_regex::unsafe_regex_reason as detect_unsafe_regex;
 
 fn default_true() -> bool {
     true
@@ -372,6 +389,12 @@ pub struct HighlightRule {
     /// Pattern interpretation: `regex` (default) or `literal` (plain substring).
     #[serde(default)]
     pub match_mode: HighlightMatchMode,
+    /// Case-sensitive matching (default `false`, matching the GUI default).
+    #[serde(default)]
+    pub case_sensitive: bool,
+    /// Match whole words only (literal mode: `\b...\b`; ignored for regex).
+    #[serde(default)]
+    pub whole_word: bool,
     /// Rust `regex` pattern (linear-time engine, no backtracking) when
     /// `match_mode: regex`, or a literal substring when `match_mode: literal`.
     pub pattern: String,
@@ -404,6 +427,7 @@ pub enum HighlightFindingKind {
     DuplicateId,
     EmptyPattern,
     PatternTooLong,
+    UnsafeRegex,
     InvalidRegex,
     InvalidFg,
     InvalidBg,
@@ -497,14 +521,18 @@ pub fn validate_highlight_rules(rules: &[HighlightRule]) -> Vec<HighlightFinding
                      {MAX_HIGHLIGHT_PATTERN_LEN} characters"
                 ),
             });
-        } else if let Err(err) = compile_highlight_pattern_for(&rule.pattern, rule.match_mode) {
+        } else if let Err(err) = compile_highlight_rule_pattern(rule) {
+            let kind = match err {
+                HighlightPatternError::Unsafe(_) => HighlightFindingKind::UnsafeRegex,
+                _ => HighlightFindingKind::InvalidRegex,
+            };
             findings.push(HighlightFinding {
                 rule_index: index,
                 rule_id: id.to_string(),
                 severity: HighlightSeverity::Error,
-                kind: HighlightFindingKind::InvalidRegex,
+                kind,
                 field: Some(HighlightField::Pattern),
-                message: format!("highlight rule '{label}': invalid regex: {err}"),
+                message: format!("highlight rule '{label}': {err}"),
             });
         }
 
@@ -579,13 +607,34 @@ pub fn validate_highlight_rules(rules: &[HighlightRule]) -> Vec<HighlightFinding
 
 /// Compile a highlight pattern with the linear-time `regex` engine.
 pub fn compile_highlight_pattern(pattern: &str) -> Result<Regex, HighlightPatternError> {
-    compile_highlight_pattern_for(pattern, HighlightMatchMode::Regex)
+    compile_highlight_pattern_for_options(pattern, HighlightMatchMode::Regex, true, false)
 }
 
-/// Compile a rule pattern according to its [`HighlightMatchMode`].
+/// Compile a rule pattern according to its [`HighlightMatchMode`] (legacy
+/// case-sensitive helper; rule compilation uses [`compile_highlight_rule_pattern`]).
 pub fn compile_highlight_pattern_for(
     pattern: &str,
     mode: HighlightMatchMode,
+) -> Result<Regex, HighlightPatternError> {
+    compile_highlight_pattern_for_options(pattern, mode, true, false)
+}
+
+/// Compile a rule's pattern honoring all rule options (case sensitivity,
+/// literal escaping, whole-word literal boundaries and unsafe-regex rejection).
+pub fn compile_highlight_rule_pattern(rule: &HighlightRule) -> Result<Regex, HighlightPatternError> {
+    compile_highlight_pattern_for_options(
+        &rule.pattern,
+        rule.match_mode,
+        rule.case_sensitive,
+        rule.whole_word,
+    )
+}
+
+pub fn compile_highlight_pattern_for_options(
+    pattern: &str,
+    mode: HighlightMatchMode,
+    case_sensitive: bool,
+    whole_word: bool,
 ) -> Result<Regex, HighlightPatternError> {
     if pattern.is_empty() {
         return Err(HighlightPatternError::Empty);
@@ -598,8 +647,29 @@ pub fn compile_highlight_pattern_for(
         });
     }
     let source = match mode {
-        HighlightMatchMode::Regex => pattern.to_string(),
-        HighlightMatchMode::Literal => regex::escape(pattern),
+        HighlightMatchMode::Regex => {
+            if let Some(reason) = detect_unsafe_regex(pattern) {
+                return Err(HighlightPatternError::Unsafe(reason.to_string()));
+            }
+            if case_sensitive {
+                pattern.to_string()
+            } else {
+                format!("(?i:{pattern})")
+            }
+        }
+        HighlightMatchMode::Literal => {
+            let escaped = regex::escape(pattern);
+            let core = if case_sensitive {
+                escaped
+            } else {
+                format!("(?i:{escaped})")
+            };
+            if whole_word {
+                format!(r"\b(?:{core})\b")
+            } else {
+                core
+            }
+        }
     };
     Regex::new(&source).map_err(|err| HighlightPatternError::Invalid(err.to_string()))
 }
@@ -610,7 +680,9 @@ pub enum HighlightPatternError {
     Empty,
     #[error("pattern length {len} exceeds maximum {max} characters")]
     TooLong { len: usize, max: usize },
-    #[error("{0}")]
+    #[error("unsafe regex: {0}")]
+    Unsafe(String),
+    #[error("invalid regex: {0}")]
     Invalid(String),
 }
 
@@ -628,6 +700,9 @@ pub struct CompiledHighlightRule {
     pub scope: HighlightScope,
     pub pattern: Regex,
     pub style: HighlightStyle,
+    pub match_mode: HighlightMatchMode,
+    pub case_sensitive: bool,
+    pub whole_word: bool,
 }
 
 /// Byte-range highlight span within one line of text. `rule` indexes into
@@ -646,6 +721,10 @@ pub struct TextHighlightSpan {
 pub struct HighlightRuleSet {
     scope: HighlightScopeKind,
     rules: Vec<CompiledHighlightRule>,
+    /// Combined prefilter over every compiled pattern (single scan per text
+    /// segment; segments that cannot match any rule skip per-rule scans).
+    any_match: Option<RegexSet>,
+    has_regex: bool,
     fingerprint: u64,
     skipped: usize,
 }
@@ -653,23 +732,31 @@ pub struct HighlightRuleSet {
 impl HighlightRuleSet {
     /// Compile all enabled, valid `highlight` rules that apply to `scope`.
     /// Rules with error findings (invalid regex/color/scope/action, duplicate
-    /// id) or unimplemented actions are skipped without affecting the rest.
+    /// id, unsafe regex) or unimplemented actions are skipped without affecting
+    /// the rest. Each pattern is compiled at most once.
     pub fn compile(config: &[HighlightRule], scope: HighlightScopeKind) -> Self {
-        let findings = validate_highlight_rules(config);
-        let mut disabled: HashSet<usize> = HashSet::new();
-        for finding in &findings {
-            if finding.disables_rule() {
-                disabled.insert(finding.rule_index);
-            }
-        }
+        let mut seen_ids: HashSet<String> = HashSet::new();
         let mut compiled: Vec<CompiledHighlightRule> = Vec::new();
         let mut skipped = 0usize;
         for (order, rule) in config.iter().enumerate() {
-            if !rule.enabled || disabled.contains(&order) || !rule.scope.applies_to(scope) {
+            let id_ok = !rule.id.trim().is_empty() && seen_ids.insert(rule.id.clone());
+            if !id_ok
+                || !rule.enabled
+                || !rule.scope.is_valid()
+                || !rule.scope.applies_to(scope)
+                || !rule.action.is_valid()
+                || !rule.action.is_implemented()
+            {
                 skipped += 1;
                 continue;
             }
-            match compile_highlight_pattern_for(&rule.pattern, rule.match_mode) {
+            let colors_ok = rule.style.fg.as_ref().map(|c| c.resolve().is_ok()).unwrap_or(true)
+                && rule.style.bg.as_ref().map(|c| c.resolve().is_ok()).unwrap_or(true);
+            if !colors_ok {
+                skipped += 1;
+                continue;
+            }
+            match compile_highlight_rule_pattern(rule) {
                 Ok(pattern) => compiled.push(CompiledHighlightRule {
                     id: rule.id.clone(),
                     name: rule.name.clone(),
@@ -678,6 +765,9 @@ impl HighlightRuleSet {
                     scope: rule.scope.clone(),
                     pattern,
                     style: rule.style.clone(),
+                    match_mode: rule.match_mode,
+                    case_sensitive: rule.case_sensitive,
+                    whole_word: rule.whole_word,
                 }),
                 Err(_) => skipped += 1,
             }
@@ -688,10 +778,19 @@ impl HighlightRuleSet {
                 .cmp(&a.priority)
                 .then_with(|| a.order.cmp(&b.order))
         });
+        let any_match = if compiled.is_empty() {
+            None
+        } else {
+            let patterns: Vec<&str> = compiled.iter().map(|r| r.pattern.as_str()).collect();
+            RegexSet::new(patterns).ok()
+        };
+        let has_regex = compiled.iter().any(|r| r.match_mode == HighlightMatchMode::Regex);
         let fingerprint = config_fingerprint(config, scope);
         Self {
             scope,
             rules: compiled,
+            any_match,
+            has_regex,
             fingerprint,
             skipped,
         }
@@ -718,6 +817,17 @@ impl HighlightRuleSet {
         self.rules.len()
     }
 
+    /// Whether any compiled rule uses regex mode (long text segments are then
+    /// passed through untouched; only pure-literal sets scan long segments).
+    pub fn has_regex_rules(&self) -> bool {
+        self.has_regex
+    }
+
+    /// Whether every compiled rule is literal mode.
+    pub fn all_literal_rules(&self) -> bool {
+        !self.rules.is_empty() && !self.has_regex
+    }
+
     /// Rules skipped during compilation (disabled, out-of-scope or invalid).
     pub fn skipped(&self) -> usize {
         self.skipped
@@ -727,16 +837,29 @@ impl HighlightRuleSet {
         self.fingerprint
     }
 
-    /// Resolve a line of text to highlight spans.
+    /// Resolve a line/segment of text to highlight spans.
     ///
-    /// Semantics (docs/08 §5.1): candidates are tried in rule precedence order
-    /// (priority desc, then configuration order); earlier rules claim
-    /// characters first and later rules only fill still-unclaimed characters.
-    /// Zero-length matches are ignored. Adjacent characters claimed by the
-    /// same rule merge into one span.
+    /// Semantics: candidates are tried in rule precedence order (priority desc,
+    /// then configuration order); earlier rules claim characters first and
+    /// later rules only fill still-unclaimed characters. Zero-length matches
+    /// are ignored. Adjacent characters claimed by the same rule merge into one
+    /// span. Segments longer than [`MAX_HIGHLIGHT_SEGMENT_CHARS`] are skipped
+    /// for regex rule sets and scanned with a sliding window for pure-literal
+    /// rule sets.
     pub fn match_line(&self, text: &str) -> Vec<TextHighlightSpan> {
+        self.match_text(text)
+    }
+
+    /// Match a text segment with the anyMatch prefilter and long-segment
+    /// safety rules (issue #32 feature 3 §8).
+    pub fn match_text(&self, text: &str) -> Vec<TextHighlightSpan> {
         if self.rules.is_empty() || text.is_empty() {
             return Vec::new();
+        }
+        if let Some(prefilter) = &self.any_match {
+            if !prefilter.is_match(text) {
+                return Vec::new();
+            }
         }
         let mut char_starts: Vec<usize> = text.char_indices().map(|(idx, _)| idx).collect();
         char_starts.push(text.len());
@@ -744,48 +867,119 @@ impl HighlightRuleSet {
         if char_count == 0 {
             return Vec::new();
         }
-        let mut owner: Vec<Option<usize>> = vec![None; char_count];
+        let mut candidates: Vec<(usize, usize, usize)> = Vec::new();
+        if char_count > MAX_HIGHLIGHT_SEGMENT_CHARS {
+            if self.has_regex {
+                return Vec::new();
+            }
+            let mut core_start = 0usize;
+            while core_start < char_count {
+                let core_end = (core_start + MAX_HIGHLIGHT_SEGMENT_CHARS).min(char_count);
+                let window_end = (core_end + HIGHLIGHT_LITERAL_CONTEXT_CHARS).min(char_count);
+                self.collect_window_candidates(
+                    text,
+                    &char_starts,
+                    core_start,
+                    core_end,
+                    window_end,
+                    &mut candidates,
+                );
+                core_start = core_end;
+            }
+        } else {
+            self.collect_window_candidates(
+                text,
+                &char_starts,
+                0,
+                char_count,
+                char_count,
+                &mut candidates,
+            );
+        }
+        resolve_candidates(char_count, &char_starts, candidates)
+    }
+
+    fn collect_window_candidates(
+        &self,
+        text: &str,
+        char_starts: &[usize],
+        core_start: usize,
+        core_end: usize,
+        window_end: usize,
+        out: &mut Vec<(usize, usize, usize)>,
+    ) {
+        let slice_start = char_starts[core_start];
+        let slice_end = char_starts[window_end];
+        let slice = &text[slice_start..slice_end];
+        let mut local_chars: Vec<usize> = slice.char_indices().map(|(idx, _)| idx).collect();
+        local_chars.push(slice.len());
+        let char_count = char_starts.len() - 1;
         for (rule_index, rule) in self.rules.iter().enumerate() {
-            for m in rule.pattern.find_iter(text) {
+            for m in rule.pattern.find_iter(slice) {
                 if m.start() >= m.end() {
                     continue;
                 }
-                let Some(char_start) = byte_to_char(&char_starts, m.start()) else {
+                let Some(local_start) = local_chars.binary_search(&m.start()).ok() else {
                     continue;
                 };
-                let Some(char_end) = byte_to_char(&char_starts, m.end()) else {
+                let Some(local_end) = local_chars.binary_search(&m.end()).ok() else {
                     continue;
                 };
-                for slot in owner.iter_mut().take(char_end).skip(char_start) {
-                    if slot.is_none() {
-                        *slot = Some(rule_index);
-                    }
+                let start = core_start + local_start;
+                let end = core_start + local_end;
+                // Matches starting in the overlap context belong to the next
+                // window (where they are found as core matches).
+                if start >= core_end && core_end < char_count {
+                    continue;
+                }
+                if end > window_end {
+                    continue;
+                }
+                if start < end {
+                    out.push((rule_index, start, end));
                 }
             }
         }
-        let mut spans = Vec::new();
-        let mut c = 0usize;
-        while c < char_count {
-            let Some(rule_index) = owner[c] else {
-                c += 1;
-                continue;
-            };
-            let start_char = c;
-            while c < char_count && owner[c] == Some(rule_index) {
-                c += 1;
-            }
-            spans.push(TextHighlightSpan {
-                start: char_starts[start_char],
-                end: char_starts[c],
-                rule: rule_index,
-            });
-        }
-        spans
     }
 }
 
-fn byte_to_char(char_starts: &[usize], byte: usize) -> Option<usize> {
-    char_starts.binary_search(&byte).ok()
+fn resolve_candidates(
+    char_count: usize,
+    char_starts: &[usize],
+    mut candidates: Vec<(usize, usize, usize)>,
+) -> Vec<TextHighlightSpan> {
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    candidates.sort_by_key(|&(rule, start, end)| (rule, start, end));
+    let mut owner: Vec<Option<usize>> = vec![None; char_count];
+    for (rule, start, end) in candidates {
+        let start = start.min(char_count);
+        let end = end.min(char_count);
+        for slot in owner.iter_mut().take(end).skip(start) {
+            if slot.is_none() {
+                *slot = Some(rule);
+            }
+        }
+    }
+    let mut spans = Vec::new();
+    let mut c = 0usize;
+    while c < char_count {
+        let Some(rule_index) = owner[c] else {
+            c += 1;
+            continue;
+        };
+        let start_char = c;
+        while c < char_count && owner[c] == Some(rule_index) {
+            c += 1;
+        }
+        spans.push(TextHighlightSpan {
+            start: char_starts[start_char],
+            end: char_starts[c],
+            rule: rule_index,
+        });
+    }
+    spans
 }
 
 fn config_fingerprint(config: &[HighlightRule], scope: HighlightScopeKind) -> u64 {
@@ -860,245 +1054,4 @@ impl HighlightRuleCache {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rule(id: &str, pattern: &str, priority: i64) -> HighlightRule {
-        HighlightRule {
-            id: id.into(),
-            name: None,
-            enabled: true,
-            match_mode: HighlightMatchMode::Regex,
-            pattern: pattern.into(),
-            scope: HighlightScope::TerminalOutput,
-            style: HighlightStyle::default(),
-            priority,
-            action: HighlightAction::Highlight,
-        }
-    }
-
-    #[test]
-    fn color_parsing_accepts_hex_and_tokens() {
-        assert_eq!(
-            HighlightColor::parse("#FF6B6B").resolve(),
-            Ok(ResolvedHighlightColor::Rgb(255, 107, 107))
-        );
-        assert_eq!(
-            HighlightColor::parse("#f00").resolve(),
-            Ok(ResolvedHighlightColor::Rgb(255, 0, 0))
-        );
-        assert_eq!(
-            HighlightColor::parse("token:status.danger").resolve(),
-            Ok(ResolvedHighlightColor::Token(TokenKey::StatusDanger))
-        );
-        assert!(matches!(
-            HighlightColor::parse("token:error").resolve(),
-            Err(HighlightColorError::UnknownToken(_))
-        ));
-        assert!(matches!(
-            HighlightColor::parse("#GGGGGG").resolve(),
-            Err(HighlightColorError::InvalidHex(_))
-        ));
-        assert!(matches!(
-            HighlightColor::parse("red").resolve(),
-            Err(HighlightColorError::InvalidFormat(_))
-        ));
-        let color = HighlightColor::parse("token:accent.primary");
-        let json = serde_json::to_string(&color).unwrap();
-        assert_eq!(json, "\"token:accent.primary\"");
-        let back: HighlightColor = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, color);
-    }
-
-    #[test]
-    fn rule_serde_uses_defaults_and_rejects_unknown_fields() {
-        let cfg: HighlightRule = serde_json::from_str(
-            r##"{"id":"errors","pattern":"ERROR","style":{"fg":"#FF6B6B"}}"##,
-        )
-        .unwrap();
-        assert!(cfg.enabled);
-        assert_eq!(cfg.scope, HighlightScope::Both);
-        assert_eq!(cfg.action, HighlightAction::Highlight);
-        assert_eq!(cfg.priority, 0);
-        assert_eq!(cfg.style.fg, Some(HighlightColor::Hex("#FF6B6B".into())));
-        assert!(serde_json::from_str::<HighlightRule>(
-            r#"{"id":"x","pattern":"x","bogus":1}"#
-        )
-        .is_err());
-        assert!(serde_json::from_str::<HighlightStyle>(r##"{"fg":"#fff","bogus":true}"##).is_err());
-
-        // Unknown scope/action survive typed parsing for per-rule diagnostics.
-        let loose: HighlightRule = serde_json::from_str(
-            r#"{"id":"x","pattern":"x","scope":"mars","action":"flash"}"#,
-        )
-        .unwrap();
-        assert_eq!(loose.scope, HighlightScope::Unknown("mars".into()));
-        assert_eq!(loose.action, HighlightAction::Unknown("flash".into()));
-        let findings = validate_highlight_rules(&[loose]);
-        assert!(findings
-            .iter()
-            .any(|f| f.kind == HighlightFindingKind::UnknownScope && f.severity == HighlightSeverity::Error));
-        assert!(findings
-            .iter()
-            .any(|f| f.kind == HighlightFindingKind::UnknownAction && f.severity == HighlightSeverity::Error));
-    }
-
-    #[test]
-    fn validation_reports_each_invalid_rule_without_affecting_others() {
-        let mut too_long = rule("long", &"a".repeat(MAX_HIGHLIGHT_PATTERN_LEN + 1), 0);
-        too_long.style.bold = Some(true);
-        let mut bad_color = rule("color", "ERR", 0);
-        bad_color.style.fg = Some(HighlightColor::parse("bogus"));
-        let mut bad_bg = rule("bg", "ERR", 0);
-        bad_bg.style.bg = Some(HighlightColor::parse("token:nope"));
-        let mut alert = rule("alert", "ERR", 0);
-        alert.action = HighlightAction::Alert;
-        let rules = vec![
-            rule("ok", "ERR", 10),
-            rule("bad", "(", 0),
-            too_long,
-            bad_color,
-            bad_bg,
-            alert,
-            rule("", "x", 0),
-            rule("ok", "dup", 0),
-        ];
-        let findings = validate_highlight_rules(&rules);
-        let kinds: Vec<HighlightFindingKind> = findings.iter().map(|f| f.kind).collect();
-        assert!(kinds.contains(&HighlightFindingKind::InvalidRegex));
-        assert!(kinds.contains(&HighlightFindingKind::PatternTooLong));
-        assert!(kinds.contains(&HighlightFindingKind::InvalidFg));
-        assert!(kinds.contains(&HighlightFindingKind::InvalidBg));
-        assert!(kinds.contains(&HighlightFindingKind::EmptyId));
-        assert!(kinds.contains(&HighlightFindingKind::DuplicateId));
-        let alert_finding = findings
-            .iter()
-            .find(|f| f.kind == HighlightFindingKind::UnsupportedAction)
-            .unwrap();
-        assert_eq!(alert_finding.severity, HighlightSeverity::Warning);
-        assert!(alert_finding.disables_rule());
-        // Diagnostics carry the rule id (except empty id).
-        let regex_finding = findings
-            .iter()
-            .find(|f| f.kind == HighlightFindingKind::InvalidRegex)
-            .unwrap();
-        assert!(regex_finding.message.contains("'bad'"));
-        assert_eq!(regex_finding.field, Some(HighlightField::Pattern));
-
-        // Only the valid `ok` rule survives compilation.
-        let set = HighlightRuleSet::compile(&rules, HighlightScopeKind::TerminalOutput);
-        assert_eq!(set.len(), 1);
-        assert_eq!(set.rules()[0].id, "ok");
-    }
-
-    #[test]
-    fn empty_pattern_is_reported() {
-        let findings = validate_highlight_rules(&[rule("empty", "", 0)]);
-        assert!(findings
-            .iter()
-            .any(|f| f.kind == HighlightFindingKind::EmptyPattern));
-    }
-
-    #[test]
-    fn priority_order_and_first_match_wins_without_stacking() {
-        let high = HighlightRule {
-            style: HighlightStyle { bold: Some(true), ..Default::default() },
-            ..rule("high", "bc", 100)
-        };
-        let low = HighlightRule {
-            style: HighlightStyle { underline: Some(true), ..Default::default() },
-            ..rule("low", "abcd", 10)
-        };
-        let set = HighlightRuleSet::compile(&[low, high], HighlightScopeKind::TerminalOutput);
-        // sorted: high (bc) first then low (abcd)
-        assert_eq!(set.rules()[0].id, "high");
-        assert_eq!(set.rules()[1].id, "low");
-        let spans = set.match_line("xabcdx");
-        assert_eq!(
-            spans,
-            vec![
-                TextHighlightSpan { start: 1, end: 2, rule: 1 },
-                TextHighlightSpan { start: 2, end: 4, rule: 0 },
-                TextHighlightSpan { start: 4, end: 5, rule: 1 },
-            ]
-        );
-    }
-
-    #[test]
-    fn equal_priority_keeps_configuration_order() {
-        let first = rule("first", "ab", 5);
-        let second = rule("second", "bc", 5);
-        let set = HighlightRuleSet::compile(&[first, second], HighlightScopeKind::TerminalOutput);
-        assert_eq!(set.rules()[0].id, "first");
-        let spans = set.match_line("abc");
-        // first claims 'a','b'; second only fills 'c'.
-        assert_eq!(
-            spans,
-            vec![
-                TextHighlightSpan { start: 0, end: 2, rule: 0 },
-                TextHighlightSpan { start: 2, end: 3, rule: 1 },
-            ]
-        );
-    }
-
-    #[test]
-    fn scope_filtering_skips_out_of_scope_rules() {
-        let mut term = rule("term", "ERR", 0);
-        term.scope = HighlightScope::TerminalOutput;
-        let mut both = rule("both", "ERR", 0);
-        both.scope = HighlightScope::Both;
-        let mut app = rule("app", "ERR", 0);
-        app.scope = HighlightScope::AppLog;
-        let rules = [term, both, app];
-        let term_set = HighlightRuleSet::compile(&rules, HighlightScopeKind::TerminalOutput);
-        assert_eq!(term_set.len(), 2);
-        let app_set = HighlightRuleSet::compile(&rules, HighlightScopeKind::AppLog);
-        assert_eq!(app_set.len(), 2);
-        assert!(app_set.rules().iter().all(|r| r.scope.applies_to(HighlightScopeKind::AppLog)));
-    }
-
-    #[test]
-    fn disabled_rules_are_skipped_and_zero_length_matches_ignored() {
-        let mut off = rule("off", "ERR", 100);
-        off.enabled = false;
-        let zero = rule("zero", "^", 0);
-        let set = HighlightRuleSet::compile(&[off, zero], HighlightScopeKind::TerminalOutput);
-        assert_eq!(set.len(), 1);
-        assert_eq!(set.match_line("ERR").len(), 0);
-    }
-
-    #[test]
-    fn unicode_patterns_match_whole_characters() {
-        let set = HighlightRuleSet::compile(
-            &[rule("cjk", "错误|警告", 0)],
-            HighlightScopeKind::TerminalOutput,
-        );
-        let spans = set.match_line("前缀错误后缀");
-        assert_eq!(spans.len(), 1);
-        assert_eq!(&"前缀错误后缀"[spans[0].start..spans[0].end], "错误");
-    }
-
-    #[test]
-    fn cache_reuses_compiled_rules_and_invalidates_on_hot_update() {
-        let rules = vec![rule("errors", "ERR", 10)];
-        let mut cache = HighlightRuleCache::new();
-        let first = cache.get(&rules, HighlightScopeKind::TerminalOutput);
-        let second = cache.get(&rules, HighlightScopeKind::TerminalOutput);
-        assert!(std::sync::Arc::ptr_eq(&first, &second));
-        assert!(cache.is_cached());
-
-        // Different scope recompiles.
-        let app = cache.get(&rules, HighlightScopeKind::AppLog);
-        assert!(!std::sync::Arc::ptr_eq(&first, &app));
-        assert_eq!(app.scope(), HighlightScopeKind::AppLog);
-
-        // Hot update changes fingerprint -> recompiles new rules.
-        let updated = vec![rule("errors", "ERR|WARN", 10)];
-        let third = cache.get(&updated, HighlightScopeKind::TerminalOutput);
-        assert!(!std::sync::Arc::ptr_eq(&first, &third));
-        assert_eq!(third.len(), 1);
-
-        cache.invalidate();
-        assert!(!cache.is_cached());
-    }
-}
+mod tests;

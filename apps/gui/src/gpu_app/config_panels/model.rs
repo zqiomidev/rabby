@@ -175,6 +175,8 @@ pub(in crate::gpu_app) struct HlRuleDialog {
     pub name: String,
     pub pattern: String,
     pub match_mode: HighlightMatchMode,
+    pub case_sensitive: bool,
+    pub whole_word: bool,
     pub scope: String,
     pub priority: String,
     pub fg: String,

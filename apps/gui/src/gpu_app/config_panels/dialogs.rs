@@ -10,6 +10,44 @@ pub(super) const HL_RULE_INPUT_KEYS: &[&str] = &[
     "hl-d-bg",
 ];
 
+fn clear_rule_color_button(
+    p: &Palette,
+    key: &'static str,
+    dialog_clear: fn(&mut HlRuleDialog),
+    cx: &mut Context<GuiApp>,
+) -> AnyElement {
+    row_icon_button(
+        p,
+        key,
+        "clear",
+        t("settings.highlights.clear_color"),
+        false,
+        cx,
+        move |this, window, cx| {
+            if let Some(d) = this.settings_ui.config_panels.hl_rule_dialog.as_mut() {
+                dialog_clear(d);
+            }
+            let field = key.trim_end_matches("-clear");
+            this.settings_ui
+                .config_panels
+                .values
+                .insert(field.to_string(), String::new());
+            if let Some(input) = this
+                .settings_ui
+                .config_panels
+                .inputs
+                .get(field)
+                .cloned()
+            {
+                input.update(cx, |state, cx| {
+                    state.set_value(String::new(), window, cx);
+                });
+            }
+            cx.notify();
+        },
+    )
+}
+
 impl GuiApp {
     pub(super) fn update_highlight_rule(
         &mut self,
@@ -61,6 +99,8 @@ impl GuiApp {
                 name: r.name.clone().unwrap_or_default(),
                 pattern: r.pattern.clone(),
                 match_mode: r.match_mode,
+                case_sensitive: r.case_sensitive,
+                whole_word: r.whole_word,
                 scope: r.scope.raw_value().unwrap_or("both").to_string(),
                 priority: r.priority.to_string(),
                 fg: r.style.fg.as_ref().map(|c| c.as_raw().to_string()).unwrap_or_default(),
@@ -74,6 +114,8 @@ impl GuiApp {
             None => HlRuleDialog {
                 enabled: true,
                 match_mode: HighlightMatchMode::Regex,
+                case_sensitive: false,
+                whole_word: false,
                 scope: "both".into(),
                 priority: "0".into(),
                 ..Default::default()
@@ -122,12 +164,26 @@ impl GuiApp {
             cx.notify();
             return;
         }
-        if let Err(e) = rabby_logging::compile_highlight_pattern_for(
-            &pattern,
-            d.match_mode,
-        ) {
-            let _ = e;
-            d.error = Some(t("settings.highlights.invalid_regex"));
+        let probe = HighlightRule {
+            id: id.clone(),
+            name: None,
+            enabled: true,
+            match_mode: d.match_mode,
+            case_sensitive: d.case_sensitive,
+            whole_word: d.match_mode == HighlightMatchMode::Literal && d.whole_word,
+            pattern: pattern.clone(),
+            scope: rabby_logging::HighlightScope::Both,
+            style: HighlightStyle::default(),
+            priority: 0,
+            action: rabby_logging::HighlightAction::Highlight,
+        };
+        if let Err(e) = rabby_logging::compile_highlight_rule_pattern(&probe) {
+            d.error = Some(match e {
+                rabby_logging::HighlightPatternError::Unsafe(_) => {
+                    t("settings.highlights.invalid_unsafe_regex")
+                }
+                _ => t("settings.highlights.invalid_regex"),
+            });
             self.settings_ui.config_panels.hl_rule_dialog = Some(d);
             cx.notify();
             return;
@@ -160,11 +216,19 @@ impl GuiApp {
         let priority = d.priority.trim().parse::<i64>().unwrap_or(0);
         let mut style = HighlightStyle { fg, bg, ..Default::default() };
         apply_highlight_style_flags(&mut style, &d);
+        let auto_name: String = pattern.chars().take(30).collect();
+        let name = if d.name.trim().is_empty() {
+            Some(auto_name.trim().to_string()).filter(|n| !n.is_empty())
+        } else {
+            Some(d.name.trim().to_string())
+        };
         let rule = HighlightRule {
             id: id.clone(),
-            name: if d.name.trim().is_empty() { None } else { Some(d.name.trim().to_string()) },
+            name,
             enabled: d.enabled,
             match_mode: d.match_mode,
+            case_sensitive: d.case_sensitive,
+            whole_word: d.match_mode == HighlightMatchMode::Literal && d.whole_word,
             pattern,
             scope,
             style,
@@ -470,6 +534,56 @@ impl GuiApp {
             let bold = d.bold;
             let italic = d.italic;
             let underline = d.underline;
+            let case_sensitive = d.case_sensitive;
+            let whole_word = d.whole_word;
+            let case_toggle = toggle_switch("hl-d-case", p, case_sensitive, cx, move |this, cx| {
+                if let Some(d) = this.settings_ui.config_panels.hl_rule_dialog.as_mut() {
+                    d.case_sensitive = !d.case_sensitive;
+                }
+                cx.notify();
+            });
+            let whole_toggle = toggle_switch("hl-d-whole", p, whole_word, cx, move |this, cx| {
+                if let Some(d) = this.settings_ui.config_panels.hl_rule_dialog.as_mut() {
+                    d.whole_word = !d.whole_word;
+                }
+                cx.notify();
+            });
+            let preview_fg = d
+                .fg
+                .trim()
+                .parse::<rabby_theme::Color>()
+                .map(to_gpui)
+                .unwrap_or(p.text_primary);
+            let preview_bg = d
+                .bg
+                .trim()
+                .parse::<rabby_theme::Color>()
+                .map(to_gpui)
+                .unwrap_or(p.bg_active);
+            let mut preview_text = div()
+                .text_size(p.text_metric(MetricsKey::TextBody))
+                .line_height(p.text_metric(MetricsKey::LineHeightBody))
+                .text_color(preview_fg)
+                .child(SharedString::from("Aa 192.168.1.1"));
+            if bold {
+                preview_text = preview_text.font_weight(FontWeight::BOLD);
+            }
+            if underline {
+                preview_text = preview_text
+                    .border_b(p.metric_rem(MetricsKey::BorderWidth))
+                    .border_color(preview_fg);
+            }
+            let mut preview = div()
+                .px(p.metric_rem(MetricsKey::SpaceMd))
+                .py(p.metric_rem(MetricsKey::SpaceXs))
+                .rounded(p.metric_rem(MetricsKey::RadiusSm))
+                .border(p.metric_rem(MetricsKey::BorderWidth))
+                .border_color(p.border_default)
+                .bg(preview_bg)
+                .child(preview_text);
+            if italic {
+                preview = preview.text_color(preview_fg);
+            }
             let error = d.error.clone();
             let cancel = Rc::new(|this: &mut GuiApp, cx: &mut Context<GuiApp>| {
                 this.settings_ui.config_panels.hl_rule_dialog = None;
@@ -516,6 +630,20 @@ impl GuiApp {
                     Some(t("settings.highlights.field.regex_desc")),
                     regex_toggle,
                 ))
+                .child(panel_line(
+                    p,
+                    t("settings.highlights.field.case_sensitive"),
+                    None,
+                    case_toggle,
+                ))
+                .children((!mode_is_regex).then(|| {
+                    panel_line(
+                        p,
+                        t("settings.highlights.field.whole_word"),
+                        Some(t("settings.highlights.field.whole_word_desc")),
+                        whole_toggle,
+                    )
+                }))
                 .child(panel_line(p, t("settings.highlights.field.scope"), None, {
                     let opts = [
                         ("terminal_output", t("settings.highlights.scope.terminal_output")),
@@ -546,6 +674,7 @@ impl GuiApp {
                         .w_full()
                         .child(swatch_box(p, &d.fg))
                         .child(div().flex_1().min_w(rp(0.0)).child(fg))
+                        .child(clear_rule_color_button(p, "hl-d-fg-clear", |d| d.fg.clear(), cx))
                 }))
                 .child(panel_line(p, t("settings.highlights.field.bg"), None, {
                     div()
@@ -555,12 +684,19 @@ impl GuiApp {
                         .w_full()
                         .child(swatch_box(p, &d.bg))
                         .child(div().flex_1().min_w(rp(0.0)).child(bg))
+                        .child(clear_rule_color_button(p, "hl-d-bg-clear", |d| d.bg.clear(), cx))
                 }))
                 .child(panel_line(
                     p,
                     t("settings.highlights.field.style"),
                     None,
                     style_row,
+                ))
+                .child(panel_line(
+                    p,
+                    t("settings.highlights.field.preview"),
+                    None,
+                    preview.into_any_element(),
                 ))
                 .children(error.map(|msg| {
                     div()

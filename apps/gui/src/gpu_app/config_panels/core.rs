@@ -57,6 +57,16 @@ impl GuiApp {
                     | "log-sess-ts-template" => {
                         this.on_logging_numeric_input(&k, cx);
                     }
+                    "hl-scheme-name" => {
+                        let value = this
+                            .settings_ui
+                            .config_panels
+                            .values
+                            .get("hl-scheme-name")
+                            .cloned()
+                            .unwrap_or_default();
+                        this.apply_highlight_scheme_name_input(&value, cx);
+                    }
                     _ => cx.notify(),
                 }
             }
@@ -273,6 +283,16 @@ impl GuiApp {
 
     /// Persist the default highlight rules + named groups to `global.yaml`.
     pub(super) fn commit_highlights(&mut self, cx: &mut Context<Self>) {
+        self.commit_highlights_inner(cx, true);
+    }
+
+    /// Debounced variant used by inline scheme-name edits (~600ms via the
+    /// settings save queue).
+    pub(super) fn commit_highlights_debounced(&mut self, cx: &mut Context<Self>) {
+        self.commit_highlights_inner(cx, false);
+    }
+
+    fn commit_highlights_inner(&mut self, cx: &mut Context<Self>, immediate: bool) {
         let default_rules = self.settings.highlights.clone();
         let groups = self.settings.highlight_groups.clone();
         let enabled = self.settings.highlights_enabled;
@@ -280,9 +300,13 @@ impl GuiApp {
         let default_name = self.settings.highlight_default_name.trim().to_string();
         let disabled_groups = self.settings.highlight_disabled_groups.clone();
         let disabled_sessions = self.settings.highlight_disabled_sessions.clone();
+        let enabled_profiles = self.settings.highlight_enabled_profiles.clone();
+        let bindings = self.settings.highlight_bindings.clone();
         let default_yaml = render_highlight_rules_yaml(&default_rules);
         let groups_yaml = render_highlight_groups_yaml(&groups);
-        self.settings_apply_patch(cx, true, move |yaml| {
+        let enabled_yaml = render_string_list_yaml(&enabled_profiles);
+        let bindings_yaml = render_string_map_yaml(&bindings);
+        self.settings_apply_patch(cx, immediate, move |yaml| {
             let mut out = crate::settings_config::patch_yaml_path(
                 yaml,
                 &["logging", "highlights"],
@@ -318,9 +342,29 @@ impl GuiApp {
                 &["logging", "highlight_disabled_sessions"],
                 crate::settings_config::PatchValue::List(disabled_sessions.clone()),
             );
+            out = crate::settings_config::patch_yaml_path(
+                &out,
+                &["logging", "highlight_enabled_profiles"],
+                crate::settings_config::PatchValue::Yaml(enabled_yaml.clone()),
+            );
+            out = crate::settings_config::patch_yaml_path(
+                &out,
+                &["logging", "highlight_bindings"],
+                crate::settings_config::PatchValue::Yaml(bindings_yaml.clone()),
+            );
             out
         });
-        self.notice_success(t("settings.highlights.saved"), cx);
+        if immediate {
+            self.notice_success(t("settings.highlights.saved"), cx);
+        }
+    }
+
+    /// Restore only the built-in default scheme and its eight rules; user
+    /// schemes/rules stay untouched (issue #32 feature 3).
+    pub(super) fn restore_builtin_highlight_defaults(&mut self, cx: &mut Context<Self>) {
+        self.clear_config_panel_inputs(&["hl-scheme-name"]);
+        self.settings.restore_builtin_highlight_defaults();
+        self.commit_highlights(cx);
     }
 
     pub(super) fn commit_command_groups(

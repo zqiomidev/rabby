@@ -41,7 +41,7 @@ use rabby_logging::{HighlightMatchMode, HighlightRule, HighlightStyle};
 use super::icons::ui_icon_inline;
 use super::widgets::*;
 use super::QuickCommandsSaveAction;
-use super::util::{mono_font, rp, to_gpui, Palette};
+use super::util::{mono_font, rp, tip, to_gpui, Palette};
 use super::GuiApp;
 use crate::config_file_edit::{profile_origin, ConnectionOrigin};
 use crate::i18n::{t, t_args};
@@ -49,7 +49,8 @@ use crate::quick_commands::{QuickCommandGroup, QuickCommandsProfile, DEFAULT_GRO
 use crate::settings_config::{
     logging_binding_group_default, logging_binding_profile_default, logging_dir_target,
     parse_logging_form, patch_logging_form, render_highlight_groups_yaml,
-    render_highlight_rules_yaml, unique_id_from_name, validate_logging_form, LoggingForm,
+    render_highlight_rules_yaml, render_string_list_yaml, render_string_map_yaml,
+    unique_id_from_name, validate_logging_form, LoggingForm,
 };
 
 mod commands;

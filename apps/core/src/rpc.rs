@@ -842,6 +842,7 @@ impl CoreState {
         self.reload_plugins().await;
         self.reload_session_logging().await;
         self.reload_all_session_triggers().await;
+        self.reload_all_session_highlights().await;
     }
 
     /// Schedule a change-triggered configuration sync when enabled with
@@ -926,6 +927,7 @@ impl CoreState {
                         });
                     }
                     state.reload_triggers_on_profile(&change.id);
+                    state.reload_highlights_on_profile(&change.id);
                     // Profile renames refresh the default display name of open
                     // sessions (explicit aliases win).
                     state.refresh_session_naming(&change.id);
@@ -2242,10 +2244,11 @@ impl CoreState {
             })
         };
         let scrollback_lines = self.effective_scrollback_lines(profile);
+        let middleware = self.session_middleware_for(profile_id, profile);
         let create_options = Self::session_create_options_for(
             profile,
             options,
-            SessionMiddleware::default(),
+            middleware,
             scrollback_lines,
         );
         let info = match self.supervisor.create_session(
@@ -2331,10 +2334,11 @@ impl CoreState {
             })
         };
         let scrollback_lines = self.effective_scrollback_lines(profile);
+        let middleware = self.session_middleware_for(profile_id, profile);
         let create_options = Self::session_create_options_for(
             profile,
             options,
-            SessionMiddleware::default(),
+            middleware,
             scrollback_lines,
         );
         let info = match self.supervisor.create_session(
@@ -2407,7 +2411,7 @@ impl CoreState {
             })
         };
         let session_log = self.session_log_opener(Some(profile), false);
-        let middleware = SessionMiddleware::from_profile(profile);
+        let middleware = self.session_middleware_for(profile_id, profile);
         let scrollback_lines = self.effective_scrollback_lines(profile);
         let create_options = Self::session_create_options_for(
             profile,
@@ -2510,7 +2514,7 @@ impl CoreState {
             })
         };
         let session_log = self.session_log_opener(Some(profile), false);
-        let middleware = SessionMiddleware::from_profile(profile);
+        let middleware = self.session_middleware_for(profile_id, profile);
         let scrollback_lines = self.effective_scrollback_lines(profile);
         let create_options = Self::session_create_options_for(
             profile,
@@ -2575,7 +2579,7 @@ impl CoreState {
             })
         };
         let session_log = self.session_log_opener(Some(profile), false);
-        let middleware = SessionMiddleware::from_profile(profile);
+        let middleware = self.session_middleware_for(profile_id, profile);
         let scrollback_lines = self.effective_scrollback_lines(profile);
         let create_options = Self::session_create_options_for(
             profile,
@@ -2608,6 +2612,7 @@ impl CoreState {
     fn finish_session_open(self: &Arc<Self>, info: &rabby_protocol::SessionInfo, profile_id: &str) {
         self.forward_session_deltas(&info.id);
         self.inject_session_triggers(&info.id);
+        self.inject_session_highlights(&info.id);
         self.forward_session_titles(&info.id);
         let _ = self.events.send(Event::SessionCreated(info.clone()));
         self.persist_runtime_state();

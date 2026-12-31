@@ -12,7 +12,7 @@ impl GuiApp {
     pub(in crate::gpu_app) fn render_config_highlights(
         &mut self,
         p: &Palette,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active_tab = self.settings_ui.config_panels.hl_tab;
@@ -92,10 +92,25 @@ impl GuiApp {
                         );
                     },
                 );
+                let restore_builtin = secondary_button(
+                    p,
+                    "settings-highlights-restore-builtin",
+                    t("settings.highlights.restore_builtin"),
+                    Some("refresh"),
+                    cx,
+                    |this, _window, cx| this.restore_builtin_highlight_defaults(cx),
+                );
+                let group_actions = div()
+                    .flex()
+                    .items_center()
+                    .gap(p.metric_rem(MetricsKey::SpaceSm))
+                    .child(restore_builtin)
+                    .child(add_group)
+                    .into_any_element();
                 body.push(section_header_row(
                     p,
                     t("settings.highlights.groups"),
-                    Some(add_group),
+                    Some(group_actions),
                 ));
                 let default_desc = t_args(
                     "settings.highlights.rules_count",
@@ -122,6 +137,15 @@ impl GuiApp {
                         );
                     },
                 );
+                let default_copy = row_icon_button(
+                    p,
+                    "hl-group-copy-default",
+                    "copy",
+                    t("settings.highlights.copy_group"),
+                    false,
+                    cx,
+                    move |this, _window, cx| this.duplicate_highlight_scheme("", cx),
+                );
                 let default_row = panel_group_row(
                     p,
                     PanelGroupRow {
@@ -143,12 +167,13 @@ impl GuiApp {
                         active_color: p.warning,
                         on_select: Box::new(|this, cx| {
                             this.settings_ui.config_panels.hl_group.clear();
+                            this.clear_config_panel_inputs(&["hl-scheme-name"]);
                             cx.notify();
                         }),
                         on_set_default: Box::new(|this, cx| {
                             this.set_default_highlight_group("", cx);
                         }),
-                        actions: vec![default_edit],
+                        actions: vec![default_copy, default_edit],
                     },
                     cx,
                 );
@@ -224,6 +249,18 @@ impl GuiApp {
                             this.request_delete_highlight_group(&gid_delete, cx);
                         },
                     );
+                    let gid_copy = gid.clone();
+                    let copy = row_icon_button(
+                        p,
+                        SharedString::from(format!("hl-group-copy-{idx}")),
+                        "copy",
+                        t("settings.highlights.copy_group"),
+                        false,
+                        cx,
+                        move |this, _window, cx| {
+                            this.duplicate_highlight_scheme(&gid_copy, cx);
+                        },
+                    );
                     let row = panel_group_row(
                         p,
                         PanelGroupRow {
@@ -241,12 +278,13 @@ impl GuiApp {
                             active_color: p.warning,
                             on_select: Box::new(move |this, cx| {
                                 this.settings_ui.config_panels.hl_group = gid_click.clone();
+                                this.clear_config_panel_inputs(&["hl-scheme-name"]);
                                 cx.notify();
                             }),
                             on_set_default: Box::new(move |this, cx| {
                                 this.set_default_highlight_group(&gid_default, cx);
                             }),
-                            actions: vec![edit, delete],
+                            actions: vec![copy, edit, delete],
                         },
                         cx,
                     );
@@ -273,6 +311,21 @@ impl GuiApp {
                         })
                         .unwrap_or_else(|| t("settings.highlights.default_group"))
                 };
+                let scheme_name_input =
+                    self.config_field_box("hl-scheme-name", &group_label, false, p, window, cx);
+                let scheme_name_card = section_card(
+                    p,
+                    None,
+                    vec![FormRow::new(t("settings.highlights.field.scheme_name"))
+                        .control(scheme_name_input)
+                        .render(p)],
+                );
+                body.push(
+                    div()
+                        .mb(p.metric_rem(MetricsKey::CardGap))
+                        .child(scheme_name_card)
+                        .into_any_element(),
+                );
                 let add_rule = primary_button(
                     p,
                     "settings-highlights-add-rule",
@@ -291,6 +344,7 @@ impl GuiApp {
                     Some(add_rule),
                 ));
                 let rules = self.current_highlight_rules();
+                let rule_count = rules.len();
                 let mut rule_card = list_card(p);
                 if rules.is_empty() {
                     rule_card = rule_card.child(
@@ -308,33 +362,85 @@ impl GuiApp {
                     for (idx, rule) in rules.iter().enumerate() {
                         let rule_id = rule.id.clone();
                         let rule_enabled = rule.enabled;
-                        let name = rule.name.clone().unwrap_or_else(|| rule.id.clone());
-                        let fg = rule
+                        let pattern_preview = rule.pattern.replace(['\r', '\n'], " ");
+                        let name = if let Some(name) = rule
+                            .name
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|name| !name.is_empty())
+                        {
+                            name.to_string()
+                        } else {
+                            let auto: String = rule.pattern.chars().take(30).collect();
+                            auto.trim().to_string()
+                        };
+                        let name = if name.is_empty() { rule.id.clone() } else { name };
+                        let compile_error = rabby_logging::compile_highlight_rule_pattern(rule)
+                            .err()
+                            .map(|err| match err {
+                                rabby_logging::HighlightPatternError::Unsafe(_) => {
+                                    t("settings.highlights.invalid_unsafe_regex")
+                                }
+                                _ => t("settings.highlights.invalid_regex"),
+                            });
+                        let rule_fg = rule
                             .style
                             .fg
                             .as_ref()
-                            .map(|c| c.as_raw().to_string())
-                            .unwrap_or_default();
-                        let pattern_preview = rule.pattern.replace(['\r', '\n'], " ");
-                        let mode_label = match rule.match_mode {
-                            HighlightMatchMode::Regex => t("settings.highlights.match_regex"),
-                            HighlightMatchMode::Literal => t("settings.highlights.match_literal"),
-                        };
-                        let scope_label = match rule.scope.as_str() {
-                            "terminal_output" => t("settings.highlights.scope.terminal_output"),
-                            "app_log" => t("settings.highlights.scope.app_log"),
-                            "both" => t("settings.highlights.scope.both"),
-                            other => other.to_string(),
-                        };
-                        let description = format!(
-                            "{pattern_preview} · {mode_label} · {scope_label}"
-                        );
+                            .and_then(|c| c.as_raw().trim().parse::<rabby_theme::Color>().ok())
+                            .map(to_gpui)
+                            .unwrap_or(p.text_primary);
+                        let rule_bg = rule
+                            .style
+                            .bg
+                            .as_ref()
+                            .and_then(|c| c.as_raw().trim().parse::<rabby_theme::Color>().ok())
+                            .map(to_gpui)
+                            .unwrap_or(p.bg_active);
+                        let mut preview_text = div()
+                            .text_size(p.text_metric(MetricsKey::TextDesc))
+                            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                            .font_family(mono_font())
+                            .text_color(rule_fg)
+                            .child(SharedString::from("Aa"));
+                        if rule.style.bold == Some(true) {
+                            preview_text = preview_text.font_weight(FontWeight::BOLD);
+                        }
+                        if rule.style.underline == Some(true) {
+                            preview_text = preview_text
+                                .border_b(p.metric_rem(MetricsKey::BorderWidth))
+                                .border_color(rule_fg);
+                        }
+                        let preview = div()
+                            .px(p.metric_rem(MetricsKey::SpaceXs))
+                            .py(p.metric_rem(MetricsKey::SpaceXxs))
+                            .rounded(p.metric_rem(MetricsKey::RadiusSm))
+                            .border(p.metric_rem(MetricsKey::BorderWidth))
+                            .border_color(p.border_default)
+                            .bg(rule_bg)
+                            .flex_shrink_0()
+                            .child(preview_text)
+                            .into_any_element();
+                        let mut leading = vec![preview];
+                        if let Some(reason) = compile_error.clone() {
+                            let warning = div()
+                                .id(SharedString::from(format!("hl-rule-warn-{idx}")))
+                                .child(ui_icon_inline("alert", p, p.danger));
+                            leading.push(tip(warning, reason, p).into_any_element());
+                        }
+                        let badge_el = (rule.match_mode == HighlightMatchMode::Regex)
+                            .then(|| badge(".*", p.bg_active, p.text_secondary, p));
+                        let description = pattern_preview.clone();
                         let cur_group_toggle = group.clone();
                         let cur_group_edit = group.clone();
                         let cur_group_delete = group.clone();
+                        let cur_group_up = group.clone();
+                        let cur_group_down = group.clone();
                         let rid_toggle = rule_id.clone();
                         let rid_edit = rule_id.clone();
                         let rid_delete = rule_id.clone();
+                        let rid_up = rule_id.clone();
+                        let rid_down = rule_id.clone();
                         let edit = row_icon_button(
                             p,
                             SharedString::from(format!("hl-rule-edit-{idx}")),
@@ -365,17 +471,52 @@ impl GuiApp {
                                 );
                             },
                         );
+                        let move_up = (idx > 0).then(|| {
+                            row_icon_button(
+                                p,
+                                SharedString::from(format!("hl-rule-up-{idx}")),
+                                "chevron-up",
+                                t("settings.highlights.move_up"),
+                                false,
+                                cx,
+                                move |this, _window, cx| {
+                                    this.move_highlight_rule(&cur_group_up, &rid_up, -1, cx);
+                                },
+                            )
+                        });
+                        let move_down = (idx + 1 < rule_count).then(|| {
+                            row_icon_button(
+                                p,
+                                SharedString::from(format!("hl-rule-down-{idx}")),
+                                "chevron-down",
+                                t("settings.highlights.move_down"),
+                                false,
+                                cx,
+                                move |this, _window, cx| {
+                                    this.move_highlight_rule(&cur_group_down, &rid_down, 1, cx);
+                                },
+                            )
+                        });
+                        let mut actions = Vec::new();
+                        if let Some(up) = move_up {
+                            actions.push(up);
+                        }
+                        if let Some(down) = move_down {
+                            actions.push(down);
+                        }
+                        actions.push(edit);
+                        actions.push(delete);
                         let row = panel_item_row(
                             p,
                             PanelItemRow {
                                 row_id: format!("hl-rule-row-{idx}"),
                                 first: idx == 0,
-                                leading: vec![swatch_box(p, &fg)],
+                                leading,
                                 name,
                                 name_muted: !rule_enabled,
-                                badge: None,
+                                badge: badge_el,
                                 description,
-                                description_mono: false,
+                                description_mono: true,
                                 toggle: Some(PanelItemToggle {
                                     id: SharedString::from(format!("hl-rule-toggle-{idx}")),
                                     checked: rule_enabled,
@@ -390,7 +531,7 @@ impl GuiApp {
                                         );
                                     }),
                                 }),
-                                actions: vec![edit, delete],
+                                actions,
                             },
                             cx,
                         );
@@ -400,129 +541,76 @@ impl GuiApp {
                 body.push(rule_card.into_any_element());
             }
             HighlightTab::Binding => {
-                let default_name = self.highlight_default_group_name();
+                let search_field = self.config_field_box("hl-bind-search", "", false, p, window, cx);
+                let search_card = section_card(
+                    p,
+                    None,
+                    vec![FormRow::new(t("settings.highlights.search_profiles"))
+                        .control(search_field)
+                        .render(p)],
+                );
+                body.push(
+                    div()
+                        .mb(p.metric_rem(MetricsKey::CardGap))
+                        .child(search_card)
+                        .into_any_element(),
+                );
+                let search = self
+                    .settings_ui
+                    .config_panels
+                    .values
+                    .get("hl-bind-search")
+                    .cloned()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_lowercase();
+                let matches = |id: &str, name: &str| {
+                    search.is_empty()
+                        || name.to_lowercase().contains(&search)
+                        || id.to_lowercase().contains(&search)
+                };
                 let groups = self.panel_profile_groups();
                 let group_rows: Vec<(PanelGroup, Vec<(String, String)>)> = groups
                     .into_iter()
                     .map(|group| {
-                        let sessions = self.panel_group_sessions(Some(&group.id));
+                        let sessions = self
+                            .panel_group_sessions(Some(&group.id))
+                            .into_iter()
+                            .filter(|(id, name)| matches(id, name))
+                            .collect();
                         (group, sessions)
                     })
                     .collect();
-                let ungrouped = self.panel_group_sessions(None);
+                let ungrouped: Vec<(String, String)> = self
+                    .panel_group_sessions(None)
+                    .into_iter()
+                    .filter(|(id, name)| matches(id, name))
+                    .collect();
                 let mut binding_groups: Vec<PanelBindingGroup> = Vec::new();
                 for (group, sessions) in group_rows {
-                    let label = if let Some((id, cfg)) = self
-                        .settings
-                        .highlight_groups
-                        .iter()
-                        .find(|(_, cfg)| cfg.groups.iter().any(|id| id == &group.id))
-                    {
-                        if cfg.name.trim().is_empty() {
-                            id.clone()
-                        } else {
-                            cfg.name.clone()
-                        }
-                    } else if self
-                        .settings
-                        .highlight_disabled_groups
-                        .iter()
-                        .any(|id| id == &group.id)
-                    {
-                        t("settings.common.highlight_off")
-                    } else {
-                        default_name.clone()
-                    };
-                    let kind = PanelDropdown::HlGroup(group.id.clone());
-                    let select = self.panel_select(
-                        p,
-                        format!("hl-bind-group-{}", group.id),
-                        label,
-                        kind.clone(),
-                        open_kind.as_ref() == Some(&kind),
-                        cx,
-                    );
+                    if sessions.is_empty() && !search.is_empty() {
+                        continue;
+                    }
                     let mut children = Vec::new();
                     for (id, name) in sessions {
-                        let label = if let Some((gid, cfg)) = self
-                            .settings
-                            .highlight_groups
-                            .iter()
-                            .find(|(_, cfg)| cfg.sessions.iter().any(|sid| sid == &id))
-                        {
-                            if cfg.name.trim().is_empty() {
-                                gid.clone()
-                            } else {
-                                cfg.name.clone()
-                            }
-                        } else if self
-                            .settings
-                            .highlight_disabled_sessions
-                            .iter()
-                            .any(|sid| sid == &id)
-                        {
-                            t("settings.common.highlight_off")
-                        } else {
-                            t("settings.common.follow_group")
-                        };
-                        let kind = PanelDropdown::HlSession(id.clone());
-                        let select = self.panel_select(
-                            p,
-                            format!("hl-bind-session-{id}"),
-                            label,
-                            kind.clone(),
-                            open_kind.as_ref() == Some(&kind),
-                            cx,
-                        );
-                        children.push(PanelBindingChild {
-                            name,
-                            control: select,
-                        });
+                        let control = self.highlight_binding_control(p, &id, &open_kind, cx);
+                        children.push(PanelBindingChild { name, control });
+                    }
+                    if children.is_empty() {
+                        continue;
                     }
                     binding_groups.push(PanelBindingGroup {
                         key: group.id.clone(),
                         dot: Some(panel_group_dot(p, &group.color)),
                         name: group.name,
-                        control: Some(select),
+                        control: None,
                         children,
                     });
                 }
                 let mut ungrouped_children = Vec::new();
                 for (id, name) in ungrouped {
-                    let label = if let Some((gid, cfg)) = self
-                        .settings
-                        .highlight_groups
-                        .iter()
-                        .find(|(_, cfg)| cfg.sessions.iter().any(|sid| sid == &id))
-                    {
-                        if cfg.name.trim().is_empty() {
-                            gid.clone()
-                        } else {
-                            cfg.name.clone()
-                        }
-                    } else if self
-                        .settings
-                        .highlight_disabled_sessions
-                        .iter()
-                        .any(|sid| sid == &id)
-                    {
-                        t("settings.common.highlight_off")
-                    } else {
-                        default_name.clone()
-                    };
-                    let kind = PanelDropdown::HlSession(id.clone());
-                    let select = self.panel_select(
-                        p,
-                        format!("hl-bind-session-{id}"),
-                        label,
-                        kind.clone(),
-                        open_kind.as_ref() == Some(&kind),
-                        cx,
-                    );
-                    ungrouped_children.push(PanelBindingChild {
-                        name,
-                        control: select,
-                    });
+                    let control = self.highlight_binding_control(p, &id, &open_kind, cx);
+                    ungrouped_children.push(PanelBindingChild { name, control });
                 }
                 if !ungrouped_children.is_empty() {
                     binding_groups.push(PanelBindingGroup {
@@ -536,10 +624,10 @@ impl GuiApp {
                 body.push(panel_binding_list(
                     p,
                     "hl",
-                    t("settings.highlights.column.group"),
+                    t("settings.highlights.binding_column"),
                     binding_groups,
                     &binding_collapsed,
-                    None,
+                    Some(t("settings.highlights.no_bound_profiles")),
                     cx,
                 ));
             }
@@ -550,6 +638,115 @@ impl GuiApp {
             .child(div().mb(p.metric_rem(MetricsKey::SpaceMd)).child(tabs))
             .children(body)
             .render(p)
+    }
+}
+
+impl GuiApp {
+    pub(super) fn duplicate_highlight_scheme(&mut self, group: &str, cx: &mut Context<Self>) {
+        let fallback = self.highlight_default_group_name();
+        let suffix = t("settings.highlights.copy_suffix");
+        if let Some(new_id) = duplicate_highlight_group(&mut self.settings, group, &fallback, &suffix)
+        {
+            self.settings_ui.config_panels.hl_group = new_id;
+            self.clear_config_panel_inputs(&["hl-scheme-name"]);
+            self.commit_highlights(cx);
+            self.notice_success(t("settings.highlights.copied"), cx);
+        }
+    }
+
+    pub(super) fn move_highlight_rule(
+        &mut self,
+        group: &str,
+        rule_id: &str,
+        delta: i32,
+        cx: &mut Context<Self>,
+    ) {
+        if move_highlight_rule_in_group(&mut self.settings, group, rule_id, delta) {
+            self.commit_highlights(cx);
+        }
+    }
+
+    pub(super) fn apply_highlight_scheme_name_input(
+        &mut self,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let group = self.settings_ui.config_panels.hl_group.clone();
+        let trimmed = name.trim().to_string();
+        if group.is_empty() || group == rabby_logging::DEFAULT_HIGHLIGHT_GROUP {
+            if self.settings.highlight_default_name != trimmed {
+                self.settings.highlight_default_name = trimmed;
+                self.commit_highlights_debounced(cx);
+            }
+        } else if let Some(cfg) = self.settings.highlight_groups.get_mut(&group) {
+            if cfg.name != trimmed {
+                cfg.name = trimmed;
+                self.commit_highlights_debounced(cx);
+            }
+        }
+    }
+
+    pub(super) fn highlight_binding_control(
+        &self,
+        p: &Palette,
+        profile_id: &str,
+        open_kind: &Option<PanelDropdown>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let enabled = highlight_profile_enabled(&self.settings, profile_id);
+        let bound = self
+            .settings
+            .highlight_bindings
+            .get(profile_id)
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty() && id != rabby_logging::DEFAULT_HIGHLIGHT_GROUP);
+        let label = match bound.as_deref().and_then(|id| {
+            self.settings.highlight_groups.get(id).map(|cfg| {
+                if cfg.name.trim().is_empty() {
+                    id.to_string()
+                } else {
+                    cfg.name.clone()
+                }
+            })
+        }) {
+            Some(name) => name,
+            None => t_args(
+                "settings.highlights.default_scheme_option",
+                &[("name", self.highlight_default_group_name())],
+            ),
+        };
+        let kind = PanelDropdown::HlSession(profile_id.to_string());
+        let select = self.panel_select_state(
+            p,
+            format!("hl-bind-session-{profile_id}"),
+            label,
+            kind.clone(),
+            open_kind.as_ref() == Some(&kind),
+            !enabled,
+            Some(p.metric(MetricsKey::ControlWidthNumeric)),
+            cx,
+        );
+        let pid = profile_id.to_string();
+        let toggle = toggle_switch(
+            SharedString::from(format!("hl-bind-enable-{profile_id}")),
+            p,
+            enabled,
+            cx,
+            move |this, cx| {
+                let next = !highlight_profile_enabled(&this.settings, &pid);
+                if set_highlight_profile_enabled(&mut this.settings, &pid, next) {
+                    this.commit_highlights(cx);
+                }
+            },
+        );
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(p.metric_rem(MetricsKey::SpaceXs))
+            .child(select)
+            .child(toggle)
+            .into_any_element()
     }
 }
 
