@@ -5,7 +5,7 @@ summary: "YAML 配置结构、全局/终端/主题/同步/插件字段、继承�
 type: spec
 status: current
 order: 3
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 
 # Profile / 配置规范
@@ -14,13 +14,15 @@ updated: 2026-12-30
 
 Profile 仅支持 YAML 单格式（不支持 TOML，降低双格式维护成本）；§6.3（SSH）等连接字段均已支持。
 
-Profile 是应用唯一配置入口。它描述四类内容：
+Profile 是应用唯一配置入口。它描述五类内容：
 
 1. **全局应用配置**：主题、语言、字体、快捷键、底部栏/默认终端与打开会话等 GUI 布局设置。
 
 1. **终端模板**：连接、Shell、环境变量、终端行为。
 
 1. **快速命令**：可参数化命令与发送策略。
+
+1. **触发器**：终端输出自动响应的规则、预设与按终端 Profile 启用关系。
 
 1. **MCP Server 配置**：对外 MCP Server 的传输、认证 Token 引用与工具权限策略。
 
@@ -34,6 +36,7 @@ Profile 不描述运行状态。运行状态属于 Session。
   <data-root>/profiles/          # 用户 Profile 目录（GUI “打开 Profile 文件夹”打开这里）
     global.yaml
     quick-commands.yaml
+    triggers.yaml
     themes/
       graphite-dark.yaml
       paper-light.yaml
@@ -144,7 +147,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 | --- | --- | --- | --- |
 | `schema_version` | integer | 是 | 当前为 `1` |
 | `id` | string | 是 | 稳定不可变 ID：1–128 位 ASCII 字母/数字/`-`/`_`，以字母或数字开头（不允许 `.`）；保存/创建时文档 `id` 必须与目标 Profile 一致（`profile.semantic.id_invalid`；Core store 拒绝改 id） |
-| `kind` | enum | 是 | `global` / `terminal` / `theme` / `quick-commands` |
+| `kind` | enum | 是 | `global` / `terminal` / `theme` / `quick-commands` / `triggers` |
 | `name` | string | 否 | 显示名称，默认使用 `id` |
 | `description` | string | 否 | 说明 |
 | `extends` | list | 否 | 按顺序继承，后者覆盖前者 |
@@ -449,7 +452,49 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 字段：`enabled`（功能总开关，默认 `true`；关闭后隐藏底部命令 dock 与状态栏命令栏段并保留配置）、`default_group`（必填，必须引用 `groups[].id`）、`groups[].id`/`name`/`sessions`/`groups`/`commands`、`commands[].id`/`name`/`command`/`description`/`enabled`（`false` 为休眠：保留配置与设置页可见、不出现在底部 chip）以及兼容 `QuickCommand` 结构的可选 `parameters`/`confirm`/`target`/`shortcut`。限制：最多 64 个组、每组最多 100 条命令、组/命令 id 1–128 字符且各自唯一、命令文本非空且 ≤8192 字符、组名/命令名 ≤128 字符、说明 ≤512 字符。
 
-校验：非 `kind: quick-commands` Profile 出现 `enabled`/`default_group`/`groups` 报 `profile.semantic.quick_commands_kind`；缺失 `groups` 报 `profile.semantic.quick_commands_groups_required`；非法/重复 id、空命令、超限与 `default_group` 不匹配分别报 `profile.semantic.quick_command_*` / `duplicate_quick_command*` / `quick_commands_*`。按会话 Profile id / 分组绑定，内置与 `~/.ssh/config` 导入分组以虚拟组 `__builtin__`/`__sshconfig__` 保留显示但默认不绑定；未命中回退默认组。不保留旧本地 JSON 数据文件读写路径、旧版 JSON v1/v2 兼容/迁移逻辑，也不读取旧数据。
+校验：非 `kind: quick-commands` Profile 出现 `default_group`/`groups` 或非 `triggers` 出现 `enabled` 报 `profile.semantic.quick_commands_kind`（`enabled` 由 quick-commands 与 triggers 共用）；缺失 `groups` 报 `profile.semantic.quick_commands_groups_required`；非法/重复 id、空命令、超限与 `default_group` 不匹配分别报 `profile.semantic.quick_command_*` / `duplicate_quick_command*` / `quick_commands_*`。按会话 Profile id / 分组绑定，内置与 `~/.ssh/config` 导入分组以虚拟组 `__builtin__`/`__sshconfig__` 保留显示但默认不绑定；未命中回退默认组。不保留旧本地 JSON 数据文件读写路径、旧版 JSON v1/v2 兼容/迁移逻辑，也不读取旧数据。旧版挂在 `QuickCommand.triggers` 上的触发器字段与 GUI 触发编辑已按禁兼容总则删除。
+
+### 5.2 `kind: triggers`
+
+终端输出触发器由独立的 Core 管理单例 `kind: triggers` Profile 承载（内置只读 `id: triggers`，`profiles/triggers.yaml` 可作为用户覆盖；GUI 仅经 Core `profile.read`/`profile.save`/`profile.create` 与 Profile 事件读写，不直接读写文件），与快速命令模块完全分离。内置定义含两条默认禁用、可编辑的示例规则（`Password:` 与文件名发送 `cat`，不含真实密码）：
+
+  ```yaml
+  schema_version: 1
+  id: triggers
+  kind: triggers
+  name: 触发器
+  enabled: true
+  sessions: []              # 启用触发器的终端 Profile id（默认全关）
+  rules:
+    - id: password-prompt
+      name: Password 提示
+      enabled: false
+      match_type: text
+      pattern: "Password:"
+      match_start: line-start
+      case_sensitive: false
+      whole_line: false
+      once_per_session: false
+      delay_ms: 0
+      send: "example-password\\r"
+    - id: filename-cat
+      name: 文件名发送 cat
+      enabled: false
+      match_type: regex
+      pattern: "(?:文件名|filename)\\s*[:：]?\\s*(?P<file>\\S+)"
+      match_start: line-start
+      case_sensitive: false
+      whole_line: false
+      once_per_session: false
+      delay_ms: 0
+      send: "cat ${file}\\r"
+  ```
+
+字段：`enabled`（功能总开关，默认 `true`）、`sessions`（按终端 Profile id 单独开启的白名单，默认空=全部关闭）、`rules[]`（按列表顺序检查）：`id`（1–128 字符且唯一）、`name`（可选显示名，留空由 GUI 从匹配内容首行自动截取，≤128 字符）、`enabled`（单条规则开关，默认 `true`）、`match_type`（`text` 默认 / `regex`）、`pattern`（多行匹配内容，1–2000 字符）、`match_start`（`line-start` 默认，正则自动加 `^` / `anywhere`）、`case_sensitive`（默认 `false`）、`whole_line`（仅匹配完整行，默认 `false`）、`once_per_session`（每会话仅一次，默认 `false`）、`delay_ms`（发送前延时 0–60000 毫秒，默认 0）、`send`（发送模板，≤8192 字符，支持转义 `\r` `\n` `\t` `\xNN` `\sNNN` 延时毫秒 `\cX` 控制键与捕获变量 `${0}`/`${1}`/`${name}`；变量替换发生在转义解析之后，未知变量按空串处理）。限制：最多 128 条规则、最多 512 个会话绑定。
+
+三层启用：总开关 `enabled`、`sessions` 中是否包含会话的终端 Profile id、规则 `enabled`；任一层关闭立即停止匹配并取消尚未发出的延时发送。运行时每个启用会话持有独立 `rabby-trigger` 扫描器，只观察原始输出、不修改输出，维护最近 8 KiB 滚动文本缓冲，剥离 ANSI/控制序列、归一 CR/CRLF 为换行、处理跨块 UTF-8 与跨块转义；正则按全局+多行编译，行首命中二次确认位置，每条规则每数据块最多触发一次并记录已消费偏移；进入备用屏幕（`?1049h`/`?1047h`/`?47h`）暂停匹配、清空缓冲并取消待发送，退出后恢复。发送按转义拆分为文本段/延时段并合并相邻文本一次写入；0 延时也经 Actor 异步调度避免重入；非法/空/超长/无效正则规则仅跳过该规则，扫描器异常自动重建。日志只记录规则名与截断后的命中文本，不记录发送内容。
+
+校验：非 `kind: triggers` Profile 出现 `sessions`/`rules` 报 `profile.semantic.triggers_kind`；规则数/会话数超限、非法/重复 id、名称超长、空/超长 pattern、无效正则、延时超限、发送内容超长分别报 `profile.semantic.triggers_too_many_*` / `trigger_*` / `duplicate_trigger*`。`profiles/triggers.yaml` 作为用户覆盖，不保留旧版 `QuickCommand.triggers`/`raw` 或本地 JSON 兼容路径。
 
 ## 6. `kind: terminal`
 
@@ -1078,6 +1123,8 @@ CLI 临时覆盖不写回文件。
 - 主题引用存在。
 
 - 快速命令参数与模板匹配。
+
+- 触发器规则 id 唯一、pattern/send 长度与正则/delay 合法，`sessions` 仅引用合法 Profile id。
 
 - MCP Tool 权限不与 deny 冲突。
 

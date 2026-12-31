@@ -5,7 +5,7 @@ summary: "Core/GUI/CLI/MCP 进程边界、会话模型、IPC、性能与安全�
 type: spec
 status: current
 order: 2
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 
 # 架构与核心契约
@@ -92,6 +92,8 @@ GUI 直连会导致：
 - Terminal Model 与滚动缓冲区。
 
 - 快速命令参数展开与执行路由。
+
+- 终端输出触发器（`kind: triggers` Profile + `crates/trigger` 共享引擎）：按总开关、终端 Profile 绑定与单条规则三层启用编译规则，会话打开或 Profile 变化时注入 Terminal Actor 热重载；扫描器只观察输出、不修改输出，规则以明文保存在 Core 管理的 `triggers` Profile（与快速命令完全独立）。
 
 - `global.mcp_server` 配置的校验与读取下发（认证 Token 引用、工具权限配置）；MCP Tool 调用统一经 `session.input` / `command.run` 路由并记录来源 `mcp` 审计。
 
@@ -235,6 +237,7 @@ GUI **不持有**：
     wasm-plugin-sdk/   # WASM 插件 `no_std` ABI SDK（docs/10 §6.5）
     plugin/            # 插件 Manifest/发现/权限/外部进程 Host（docs/10）
     logging/           # 日志配置、会话日志 sink/轮转/保留、高亮规则模型/校验/编译/匹配
+    trigger/           # 触发器共享引擎：正则编译/8 KiB 扫描器/发送转义/捕获变量/16 预设
     paths/             # 统一数据根/插件数据目录解析
     profile/           # Profile 模型、Schema、解析、继承、校验
     profile-detect/    # 动态自动检测（本机 Shell / ssh config / WSL / 串口，只读 auto Profile）
@@ -265,13 +268,15 @@ GUI **不持有**：
 
 - `profile-detect` 只产生只读 `AutoProfile`（id/name/合成 YAML），不依赖适配器、GUI 或 Core；`profile-store` 依赖 `profile-detect` 并按 5 秒 TTL 缓存合并进 `profile.list`/`profile.read`/`resolve`（用户同 id Profile 优先，自动项对保存只读）。GUI 仍只消费 `profile.list`/`profile.read`，不直接执行检测。
 
-- `session` 依赖 `profile`、`protocol` 和适配器 trait，不依赖具体 SSH/PTY 实现。
+- `session` 依赖 `profile`、`protocol`、`trigger` 和适配器 trait，不依赖具体 SSH/PTY 实现。
+
+- `trigger`（`rabby-trigger`）仅依赖 `regex`/`tracing`，不依赖 Core/GUI/session；`profile` 校验、`session` 运行时、`core` 编译与 `gui` 测试匹配共用同一套正则编译、扫描器与发送转义实现（测试与运行时同一扫描器）。
 
 - `cli` 与 `mcp-server` 依赖 `core-client`、`protocol`、`ipc`（MCP Server 额外依赖 `rmcp`/`secrets` 用于传输认证），不依赖具体适配器或 Core 内部模块；`core` 作为组合根可依赖 `mcp-server` 库以启动嵌入式 Streamable HTTP（`source=mcp` 经自连 IPC，无反向依赖/环）。
 
 - `sdk`（`rabby-sdk`）依赖 `core-client`、`protocol`，不依赖 `apps/*`、GPUI 或具体适配器；不直接读写 PTY/终端模型/Profile 文件。
 - `plugin`、`wasm-plugin-sdk` 是 UI 无关的插件模型/ABI 层，不依赖 GPUI/适配器；WASM 运行时（`wasmtime`）仅由 `apps/core` 依赖，GUI/CLI 不嵌入。
-- `gui` 可以依赖 `ui-kit`、`theme`、`protocol`、`ipc`、`logging`，但不能依赖 `adapter-*` 或 `wasmtime`。
+- `gui` 可以依赖 `ui-kit`、`theme`、`protocol`、`ipc`、`logging`、`trigger`，但不能依赖 `adapter-*` 或 `wasmtime`。
 
 - `config-sync` 仅依赖 `profile`/`protocol`（及 HTTP 客户端/哈希库），由 `core` 调用；GUI/CLI/MCP/SDK 不直接依赖，不读写同步目录或 WebDAV。
 
@@ -334,6 +339,8 @@ GUI **不持有**：
 - 接收 GUI 输入并写入适配器。
 
 - 处理 resize、resync、关闭、取消。
+
+- 对启用触发器的会话持有独立 `rabby-trigger` 扫描器：异步处理原始输出并维护最近 8 KiB 清洗文本缓冲；匹配命中只入队发送模板（文本段/延时段），由 Actor 主循环按到期时间异步写入并每步重新检查启用状态，规则变更/关闭/断线/备用屏幕切换时取消未发送内容；扫描器 panic 时自动重建且不影响终端输出。
 
 - 输出有界滚动历史与事件序号。
 

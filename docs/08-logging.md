@@ -5,7 +5,7 @@ summary: "调试/会话日志格式、轮转保留、正则高亮与原生 loggi
 type: spec
 status: current
 order: 8
-updated: 2026-12-30
+updated: 2026-12-31
 related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
 ---
 
@@ -26,6 +26,7 @@ related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
 - 任何日志、错误、RPC/MCP 响应与界面都不得出现秘密明文：keychain 值、SSH 密码/passphrase、MCP Token、`secret://` 解析结果、完整环境变量。
 - 会话日志可能包含屏幕输出中的敏感信息，默认关闭；`terminal_input` 默认 false，手动开启录制时也强制 `input=false, output=true`。
 - 写入失败不得阻塞终端 Actor/UI（有界队列 + 后台 writer）；日志中的敏感开关与路径诊断遵循 Profile 校验。
+- 触发器命中的运维调试日志只记录会话 id、规则名与截断后的命中文本（单行、最多 80 个字符，控制字符转义），**绝不记录发送内容**（发送模板可能含口令/控制序列）；触发器规则本身以明文保存在 Core 管理的 `kind: triggers` Profile，需要自动填设备口令等敏感场景不应在触发器中写真实密码。
 - 不提供可信 SHM 日志数据面：现有 SHM 是有损/重同步的终端显示加速，不用于日志写盘。
 
 ## 2. 时间戳与格式
