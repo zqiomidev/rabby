@@ -115,6 +115,7 @@ impl GuiApp {
                 | SettingsPage::Logging
                 | SettingsPage::Highlights
                 | SettingsPage::QuickCommands
+                | SettingsPage::Triggers
         ) {
             let yaml = self.ui_global_yaml();
             self.sync_config_panels(&yaml, cx);
@@ -273,6 +274,7 @@ impl GuiApp {
                 | SettingsPage::Logging
                 | SettingsPage::Highlights
                 | SettingsPage::QuickCommands
+                | SettingsPage::Triggers
         ) {
             self.sync_config_panels(content, cx);
         }

@@ -30,6 +30,7 @@ rabby-ipc = { workspace = true }
 rabby-core-client = { workspace = true }
 interprocess = { workspace = true }
 rabby-logging = { workspace = true }
+rabby-trigger.workspace = true
 rabby-terminal-input = { workspace = true }
 rabby-terminal-render = { workspace = true }
 rabby-theme = { workspace = true }

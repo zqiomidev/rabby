@@ -614,28 +614,9 @@ fn semantic_checks(
                 }
             }
         }
-        trigger::validate_quick_command_triggers(qc, &ptr, &push, out);
     }
 
-    // `kind: quick-commands` Profile (docs/03 §5.1): the feature master switch,
-    // default group, command groups, bindings and sleeping commands live in a
-    // Core-managed Profile document.
-    let has_quick_commands_sections =
-        p.enabled.is_some() || p.default_group.is_some() || !p.groups.is_empty();
-    if p.kind != ProfileKind::QuickCommands && has_quick_commands_sections {
-        push(
-            "profile.semantic.quick_commands_kind",
-            "the 'enabled', 'default_group' and 'groups' sections are only valid in a kind: quick-commands Profile".into(),
-            if p.enabled.is_some() {
-                "/enabled"
-            } else if p.default_group.is_some() {
-                "/default_group"
-            } else {
-                "/groups"
-            },
-            out,
-        );
-    }
+    trigger::validate_kind_sections(p, &push, out);
     if p.kind == ProfileKind::QuickCommands {
         if p.groups.is_empty() {
             push(
@@ -757,7 +738,6 @@ fn semantic_checks(
                         );
                     }
                 }
-                trigger::validate_quick_command_triggers(cmd, &cptr, &push, out);
             }
         }
         match p.default_group.as_deref().map(str::trim) {

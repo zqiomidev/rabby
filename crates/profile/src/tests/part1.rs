@@ -988,3 +988,122 @@ mcp_server:
             .iter()
             .any(|d| d.code == "profile.semantic.mcp_permission_conflict"));
     }
+
+    #[test]
+    fn triggers_profile_validates_bindings_and_rules() {
+        let valid = r#"
+schema_version: 1
+id: triggers
+kind: triggers
+name: 触发器
+enabled: true
+sessions: [serial-board, local-bash]
+rules:
+  - id: password
+    name: Password 提示
+    enabled: true
+    match_type: text
+    pattern: "Password:"
+    match_start: line-start
+    send: "example-password\\r"
+  - id: filename
+    enabled: true
+    match_type: regex
+    pattern: "(?P<file>\\S+)"
+    match_start: anywhere
+    case_sensitive: true
+    whole_line: true
+    once_per_session: true
+    delay_ms: 500
+    send: "cat ${file}\\r"
+"#;
+        let report = validate_text(valid, Format::Yaml, "triggers.yaml", &ctx());
+        assert!(
+            !report.diagnostics.iter().any(|d| d.severity == "error"),
+            "{:?}",
+            report.diagnostics
+        );
+        let parsed: crate::Profile = serde_yaml::from_str(valid).unwrap();
+        assert_eq!(parsed.kind, ProfileKind::Triggers);
+        assert_eq!(parsed.enabled, Some(true));
+        assert_eq!(parsed.sessions, vec!["serial-board", "local-bash"]);
+        assert_eq!(parsed.rules.len(), 2);
+        assert_eq!(parsed.rules[1].delay_ms, 500);
+        assert!(parsed.rules[1].whole_line);
+
+        let bad = r#"
+schema_version: 1
+id: triggers
+kind: triggers
+sessions: [dup, dup]
+rules:
+  - id: dup
+    name: x
+    match_type: regex
+    pattern: "[unclosed"
+    delay_ms: 70000
+    send: x
+  - id: dup
+    pattern: ""
+    send: x
+"#;
+        let report = validate_text(bad, Format::Yaml, "triggers.yaml", &ctx());
+        for code in [
+            "profile.semantic.duplicate_trigger_session",
+            "profile.semantic.duplicate_trigger",
+            "profile.semantic.trigger_invalid_regex",
+            "profile.semantic.trigger_delay",
+            "profile.semantic.trigger_pattern",
+        ] {
+            assert!(
+                report.diagnostics.iter().any(|d| d.code == code),
+                "missing {code}: {:?}",
+                report.diagnostics
+            );
+        }
+
+        let terminal_with_rules = r#"
+schema_version: 1
+id: t
+kind: terminal
+sessions: [a]
+rules:
+  - id: r
+    pattern: x
+"#;
+        let report = validate_text(terminal_with_rules, Format::Yaml, "t.yaml", &ctx());
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "profile.semantic.triggers_kind"));
+
+        let triggers_with_groups = r#"
+schema_version: 1
+id: triggers
+kind: triggers
+default_group: default
+groups:
+  - id: default
+    commands: []
+"#;
+        let report = validate_text(triggers_with_groups, Format::Yaml, "triggers.yaml", &ctx());
+        assert!(report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "profile.semantic.quick_commands_kind"));
+
+        // Removed legacy quick-command trigger fields are rejected.
+        let legacy = r#"
+schema_version: 1
+id: t
+kind: terminal
+quick_commands:
+  - id: uboot
+    command: x
+    triggers:
+      - id: stop
+        pattern: stop
+"#;
+        let report = validate_text(legacy, Format::Yaml, "t.yaml", &ctx());
+        assert!(report.has_errors(), "{:?}", report.diagnostics);
+    }

@@ -7442,6 +7442,7 @@ dependencies = [
  "rabby-terminal-input",
  "rabby-terminal-render",
  "rabby-theme",
+ "rabby-trigger",
  "rabby-ui-kit",
  "rand 0.8.8",
  "raw-window-handle",
@@ -7557,6 +7558,7 @@ dependencies = [
  "jsonschema",
  "rabby-logging",
  "rabby-protocol",
+ "rabby-trigger",
  "regex",
  "schemars",
  "serde",
@@ -7645,6 +7647,7 @@ dependencies = [
  "rabby-profile",
  "rabby-protocol",
  "rabby-terminal-model",
+ "rabby-trigger",
  "regex",
  "serde",
  "serde_json",
@@ -7688,6 +7691,14 @@ dependencies = [
  "serde",
  "serde_yaml",
  "thiserror 2.0.23",
+]
+
+[[package]]
+name = "rabby-trigger"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "tracing",
 ]
 
 [[package]]

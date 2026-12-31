@@ -384,6 +384,9 @@ impl GuiApp {
             Pending::QuickCommandsRead => {
                 self.handle_quick_commands_document(doc, cx);
             }
+            Pending::TriggersRead => {
+                self.handle_triggers_document(doc, cx);
+            }
             Pending::ThemeDoc { id } => {
                 let _ = self.theme_registry.register_yaml(&doc.content);
                 let base = self.resolve_base_theme_id();
@@ -685,6 +688,10 @@ impl GuiApp {
             Pending::QuickCommandsSave { sent_seq, actions }
             | Pending::QuickCommandsCreate { sent_seq, actions } => {
                 self.handle_quick_commands_saved(sent_seq, actions, revision, cx);
+            }
+            Pending::TriggersSave { sent_seq, actions }
+            | Pending::TriggersCreate { sent_seq, actions } => {
+                self.handle_triggers_saved(sent_seq, actions, revision, cx);
             }
             Pending::ThemeImportSave { theme, .. } => {
                 let id = theme.id.clone();

@@ -147,8 +147,6 @@ fn qc() -> QuickCommand {
         confirm: false,
         target: None,
         shortcut: None,
-        raw: false,
-        triggers: vec![],
     }
 }
 

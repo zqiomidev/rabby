@@ -17,7 +17,7 @@ use rabby_ui_kit::layout;
 use super::icons::{ui_icon_inline, IconTier};
 use super::widgets::*;
 use super::util::{mono_font, rp, status_dot, tip, DragGhost};
-use super::{DragKind, GuiApp, NoticeKind, QuickDialogOrigin};
+use super::{DragKind, GuiApp, NoticeKind};
 use crate::i18n::{t, t_args};
 use crate::quickbar_logic::draft_args_hint;
 
@@ -306,81 +306,6 @@ impl GuiApp {
                         },
                     )),
             );
-        if dialog.origin == QuickDialogOrigin::Settings {
-            let trigger_input = self.quick_trigger_input.clone();
-            let section = div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .gap(p.metric_rem(MetricsKey::SpaceXs))
-                .child(field_label(t("settings.quick_commands.trigger_title"), &p))
-                .child(
-                    div()
-                        .text_size(p.text_metric(MetricsKey::TextDesc))
-                        .line_height(p.text_metric(MetricsKey::LineHeightDesc))
-                        .text_color(p.text_muted)
-                        .child(SharedString::from(t("settings.quick_commands.trigger_hint"))),
-                )
-                .child(input_box_styled(
-                    &p,
-                    trigger_input,
-                    InputBoxStyle {
-                        id: Some("quick-dialog-trigger-pattern".into()),
-                        ..Default::default()
-                    },
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(p.metric_rem(MetricsKey::SpaceSm))
-                        .child(field_label(t("settings.quick_commands.trigger_mode"), &p))
-                        .child(toggle_switch(
-                            "quick-dialog-trigger-regex",
-                            &p,
-                            dialog.trigger_regex,
-                            cx,
-                            |this, cx| {
-                                if let Some(d) = this.quick_dialog.as_mut() {
-                                    d.trigger_regex = !d.trigger_regex;
-                                }
-                                cx.notify();
-                            },
-                        ))
-                        .child(SharedString::from(if dialog.trigger_regex {
-                            t("settings.quick_commands.trigger_mode_regex")
-                        } else {
-                            t("settings.quick_commands.trigger_mode_literal")
-                        })),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(p.metric_rem(MetricsKey::SpaceSm))
-                        .child(toggle_switch(
-                            "quick-dialog-raw",
-                            &p,
-                            dialog.raw,
-                            cx,
-                            |this, cx| {
-                                if let Some(d) = this.quick_dialog.as_mut() {
-                                    d.raw = !d.raw;
-                                }
-                                cx.notify();
-                            },
-                        ))
-                        .child(field_label(t("settings.quick_commands.trigger_raw"), &p)),
-                )
-                .child(
-                    div()
-                        .text_size(p.text_metric(MetricsKey::TextDesc))
-                        .line_height(p.text_metric(MetricsKey::LineHeightDesc))
-                        .text_color(p.text_muted)
-                        .child(SharedString::from(t("settings.quick_commands.trigger_raw_hint"))),
-                );
-            body = body.child(section);
-        }
         if let Some(message) = error {
             body = body.child(
                 div()

@@ -74,6 +74,13 @@ impl GuiApp {
                             | Pending::QuickCommandsCreate { .. }
                     ) {
                         self.on_quick_commands_request_error(pending, message, cx);
+                    } else if matches!(
+                        &pending,
+                        Pending::TriggersRead
+                            | Pending::TriggersSave { .. }
+                            | Pending::TriggersCreate { .. }
+                    ) {
+                        self.on_triggers_request_error(pending, message, cx);
                     } else if !message.is_empty() {
                         self.notice_error(message, cx);
                     }
@@ -115,6 +122,8 @@ impl GuiApp {
                 self.settings_save_in_flight = false;
                 self.quick_commands_save_in_flight = false;
                 self.quick_commands_save_queue.clear();
+                self.triggers_save_in_flight = false;
+                self.triggers_save_queue.clear();
                 self.stats_in_flight = false;
                 self.stats_last_poll = None;
                 // Re-declare visibility after (re)connect.
@@ -149,6 +158,8 @@ impl GuiApp {
                 self.settings_save_in_flight = false;
                 self.quick_commands_save_in_flight = false;
                 self.quick_commands_save_queue.clear();
+                self.triggers_save_in_flight = false;
+                self.triggers_save_queue.clear();
                 self.stats_in_flight = false;
                 self.stats_last_poll = None;
                 #[cfg(not(all(test, feature = "gpu-test")))]
@@ -180,6 +191,8 @@ impl GuiApp {
                 self.settings_save_in_flight = false;
                 self.quick_commands_save_in_flight = false;
                 self.quick_commands_save_queue.clear();
+                self.triggers_save_in_flight = false;
+                self.triggers_save_queue.clear();
                 self.stats_in_flight = false;
                 self.stats_last_poll = None;
             }
@@ -217,6 +230,7 @@ impl GuiApp {
             self.track(rid, Pending::GlobalRead);
         }
         self.request_quick_commands_profile();
+        self.request_triggers_profile();
         let subscriptions: Vec<(String, u64)> = self
             .sessions
             .iter_mut()
@@ -828,6 +842,47 @@ impl GuiApp {
             }
             Pending::SessionStats { .. } => {
                 self.stats_in_flight = false;
+            }
+            Pending::TriggersRead => {
+                self.notice_error(
+                    t_args(
+                        "notices.read_profile_for_triggers_failed",
+                        &[
+                            (
+                                "config",
+                                crate::triggers::TRIGGERS_PROFILE_ID.to_string(),
+                            ),
+                            ("message", message.to_string()),
+                        ],
+                    ),
+                    cx,
+                );
+            }
+            Pending::TriggersSave { actions, .. } => {
+                if code == "builtin_read_only" || code == "not_found" {
+                    self.triggers_save_in_flight = false;
+                    let mut all = actions;
+                    all.extend(self.triggers_save_queue.drain(..));
+                    self.triggers_save_queue = all;
+                    self.start_triggers_create(cx);
+                    return;
+                }
+                self.triggers_save_in_flight = false;
+                let mut all = actions;
+                all.extend(self.triggers_save_queue.drain(..));
+                let _ = self.triggers_store.revert_to_persisted();
+                self.on_triggers_profile_changed(cx);
+                self.fail_triggers_actions(all, message, cx);
+                self.request_triggers_profile();
+            }
+            Pending::TriggersCreate { actions, .. } => {
+                self.triggers_save_in_flight = false;
+                let mut all = actions;
+                all.extend(self.triggers_save_queue.drain(..));
+                let _ = self.triggers_store.revert_to_persisted();
+                self.on_triggers_profile_changed(cx);
+                self.fail_triggers_actions(all, message, cx);
+                self.request_triggers_profile();
             }
             Pending::QuickCommandsRead => {
                 self.notice_error(

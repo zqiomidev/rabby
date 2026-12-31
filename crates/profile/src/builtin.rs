@@ -113,6 +113,39 @@ groups:
         name: 帮助
         command: help
         enabled: true
+        "##,
+    ),
+    (
+        "triggers.yaml",
+        r##"schema_version: 1
+id: triggers
+kind: triggers
+name: 触发器
+enabled: true
+sessions: []
+rules:
+  - id: password-prompt
+    name: Password 提示
+    enabled: false
+    match_type: text
+    pattern: "Password:"
+    match_start: line-start
+    case_sensitive: false
+    whole_line: false
+    once_per_session: false
+    delay_ms: 0
+    send: "example-password\\r"
+  - id: filename-cat
+    name: 文件名发送 cat
+    enabled: false
+    match_type: regex
+    pattern: "(?:文件名|filename)\\s*[:：]?\\s*(?P<file>\\S+)"
+    match_start: line-start
+    case_sensitive: false
+    whole_line: false
+    once_per_session: false
+    delay_ms: 0
+    send: "cat ${file}\\r"
 "##,
     ),
 ];

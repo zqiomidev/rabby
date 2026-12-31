@@ -558,75 +558,6 @@ fn session_id_key(session_id: &str) -> &str {
     }
 }
 
-/// Trigger settings edited by the Settings -> Quick commands dialog.
-///
-/// Stored inside `QuickCommandItem.extra` as `raw` and `triggers[0]` so the GUI
-/// preserves any additional hand-authored triggers and never drops unknown
-/// `QuickCommand` fields.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CommandTriggerEdit {
-    pub pattern: String,
-    pub regex: bool,
-    pub raw: bool,
-}
-
-impl CommandTriggerEdit {
-    /// Read the first trigger's pattern/mode plus `raw` from `extra`.
-    pub fn from_extra(extra: &BTreeMap<String, serde_yaml::Value>) -> Self {
-        let raw = extra.get("raw").and_then(|v| v.as_bool()).unwrap_or(false);
-        let (mut pattern, mut regex) = (String::new(), true);
-        if let Some(triggers) = extra.get("triggers").and_then(|v| v.as_sequence()) {
-            if let Some(first) = triggers.first().and_then(|v| v.as_mapping()) {
-                pattern = first
-                    .get(serde_yaml::Value::String("pattern".into()))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_string();
-                let mode = first
-                    .get(serde_yaml::Value::String("match_mode".into()))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("regex");
-                regex = mode != "literal";
-            }
-        }
-        Self {
-            pattern,
-            regex,
-            raw,
-        }
-    }
-
-    /// Write `raw` and `triggers` back into `extra`, removing them when empty.
-    pub fn apply_to_extra(&self, extra: &mut BTreeMap<String, serde_yaml::Value>) {
-        if self.raw {
-            extra.insert("raw".into(), serde_yaml::Value::Bool(true));
-        } else {
-            extra.remove("raw");
-        }
-        if self.pattern.trim().is_empty() {
-            extra.remove("triggers");
-            return;
-        }
-        let mut trigger = serde_yaml::Mapping::new();
-        trigger.insert(
-            serde_yaml::Value::String("id".into()),
-            serde_yaml::Value::String("auto".into()),
-        );
-        trigger.insert(
-            serde_yaml::Value::String("pattern".into()),
-            serde_yaml::Value::String(self.pattern.clone()),
-        );
-        trigger.insert(
-            serde_yaml::Value::String("match_mode".into()),
-            serde_yaml::Value::String(if self.regex { "regex" } else { "literal" }.into()),
-        );
-        extra.insert(
-            "triggers".into(),
-            serde_yaml::Value::Sequence(vec![serde_yaml::Value::Mapping(trigger)]),
-        );
-    }
-}
-
 pub fn sanitize_quick_commands(
     items: &[QuickCommandItem],
 ) -> Result<Vec<QuickCommandItem>, String> {
@@ -1014,35 +945,5 @@ groups:
         .unwrap();
         assert!(!sanitized[0].enabled);
         assert_eq!(sanitized[0].description.as_deref(), Some("desc"));
-    }
-
-    #[test]
-    fn command_trigger_edit_roundtrip_in_extra() {
-        let mut extra = BTreeMap::new();
-        CommandTriggerEdit {
-            pattern: "panic:".into(),
-            regex: true,
-            raw: false,
-        }
-        .apply_to_extra(&mut extra);
-        let read = CommandTriggerEdit::from_extra(&extra);
-        assert_eq!(read.pattern, "panic:");
-        assert!(read.regex);
-        assert!(!read.raw);
-
-        CommandTriggerEdit {
-            pattern: "Hit any key to stop autoboot".into(),
-            regex: false,
-            raw: true,
-        }
-        .apply_to_extra(&mut extra);
-        let read = CommandTriggerEdit::from_extra(&extra);
-        assert_eq!(read.pattern, "Hit any key to stop autoboot");
-        assert!(!read.regex);
-        assert!(read.raw);
-
-        CommandTriggerEdit::default().apply_to_extra(&mut extra);
-        assert!(!extra.contains_key("triggers"));
-        assert!(!extra.contains_key("raw"));
     }
 }

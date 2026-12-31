@@ -99,6 +99,7 @@ pub enum ProfileKind {
     Terminal,
     Theme,
     QuickCommands,
+    Triggers,
 }
 
 impl ProfileKind {
@@ -109,6 +110,7 @@ impl ProfileKind {
             ProfileKind::Terminal => "terminal",
             ProfileKind::Theme => "theme",
             ProfileKind::QuickCommands => "quick-commands",
+            ProfileKind::Triggers => "triggers",
         }
     }
 }
@@ -676,93 +678,80 @@ pub const MAX_QUICK_COMMAND_GROUPS: usize = 64;
 pub const MAX_QUICK_COMMANDS_PER_GROUP: usize = 100;
 pub const MAX_QUICK_COMMAND_GROUP_NAME_CHARS: usize = 128;
 pub const MAX_QUICK_COMMAND_DESCRIPTION_CHARS: usize = 512;
-pub const MAX_TRIGGERS_PER_COMMAND: usize = 16;
-pub const MAX_TRIGGER_PATTERN_CHARS: usize = 512;
-pub const MAX_TRIGGER_COOLDOWN_MS: u64 = 3_600_000;
-pub const MAX_TRIGGER_WINDOW_MS: u64 = 86_400_000;
 
-/// Event source that a command's automatic trigger listens to.
+/// Limits shared with the triggers editor (`kind: triggers`).
+pub const MAX_TRIGGER_RULES: usize = 128;
+pub const MAX_TRIGGER_ID_CHARS: usize = 128;
+pub const MAX_TRIGGER_NAME_CHARS: usize = 128;
+pub const MAX_TRIGGER_PATTERN_CHARS: usize = 2000;
+pub const MAX_TRIGGER_SEND_CHARS: usize = 8192;
+pub const MAX_TRIGGER_DELAY_MS: u64 = 60_000;
+pub const MAX_TRIGGER_SESSIONS: usize = 512;
+
+/// Pattern matching mode for a trigger rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
-pub enum TriggerEvent {
-    /// Session output (raw byte stream matched by the Core automation engine).
-    Output,
-}
-
-impl Default for TriggerEvent {
-    fn default() -> Self {
-        Self::Output
-    }
-}
-
-/// Pattern matching mode for an automatic trigger.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum TriggerMatchMode {
+pub enum TriggerMatchType {
+    Text,
     Regex,
-    Literal,
 }
 
-impl Default for TriggerMatchMode {
+impl Default for TriggerMatchType {
     fn default() -> Self {
-        Self::Regex
+        Self::Text
     }
 }
 
-/// Firing cadence of an automatic trigger.
+/// Where a trigger pattern is allowed to start matching.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
-pub enum TriggerScope {
-    /// Fire on every match subject to cooldown.
-    Always,
-    /// Fire at most once per session.
-    OncePerSession,
-    /// Fire at most once per `window_ms` interval.
-    OncePerWindow,
+pub enum TriggerMatchStart {
+    /// Match only at the beginning of a line (regex rules automatically get `^`).
+    LineStart,
+    /// Match at any position in the output.
+    Anywhere,
 }
 
-impl Default for TriggerScope {
+impl Default for TriggerMatchStart {
     fn default() -> Self {
-        Self::Always
+        Self::LineStart
     }
 }
 
-/// One automatic trigger attached to a quick command.
+/// One terminal-output trigger rule inside a `kind: triggers` Profile.
 ///
-/// When session output matches `pattern`, the Core automation engine executes
-/// the owning quick command (its `command` text or raw bytes) against that
-/// session. Triggers are declarative only — no scripting / expressions.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+/// When session output matches `pattern`, the session scanner expands `send`
+/// (escapes first, then `${...}` capture variables) and writes it back after
+/// `delay_ms`. Rules are declarative only — no scripting / expressions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct QuickCommandTrigger {
+pub struct TriggerRule {
     pub id: String,
+    /// Display name; the editor derives one from `pattern` when left blank.
+    #[serde(default)]
+    pub name: String,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub enabled: bool,
     #[serde(default)]
-    pub event: TriggerEvent,
-    #[serde(default)]
-    pub match_mode: TriggerMatchMode,
+    pub match_type: TriggerMatchType,
     pub pattern: String,
-    #[serde(default = "default_true", skip_serializing_if = "is_true")]
-    pub strip_ansi: bool,
-    #[serde(default = "default_true", skip_serializing_if = "is_true")]
-    pub line_buffered: bool,
+    #[serde(default)]
+    pub match_start: TriggerMatchStart,
     #[serde(default)]
     pub case_sensitive: bool,
+    /// Only match a line after its terminating newline has arrived.
     #[serde(default)]
-    pub scope: TriggerScope,
+    pub whole_line: bool,
+    /// Fire at most once per terminal session.
+    #[serde(default)]
+    pub once_per_session: bool,
     #[serde(default, skip_serializing_if = "is_zero_u64")]
-    pub cooldown_ms: u64,
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
-    pub max_fires: u32,
-    #[serde(default, skip_serializing_if = "is_zero_u64")]
-    pub window_ms: u64,
+    pub delay_ms: u64,
+    #[serde(default)]
+    pub send: String,
 }
 
 fn is_zero_u64(v: &u64) -> bool {
-    *v == 0
-}
-fn is_zero_u32(v: &u32) -> bool {
     *v == 0
 }
 
@@ -787,13 +776,6 @@ pub struct QuickCommand {
     pub target: Option<QuickCommandTarget>,
     #[serde(default)]
     pub shortcut: Option<String>,
-    /// Send `command` as escaped raw bytes without `${}` expansion or trailing
-    /// CR (e.g. `"\x15"` for Ctrl+U to interrupt uboot autoboot).
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub raw: bool,
-    /// Automatic triggers that execute this command on session output.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub triggers: Vec<QuickCommandTrigger>,
 }
 
 /// One named command group in a `kind: quick-commands` Profile.
@@ -1965,6 +1947,16 @@ pub struct Profile {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<QuickCommandGroupConfig>,
 
+    // kind: triggers
+    /// Terminal Profile ids where triggers are enabled (default all off).
+    /// Only valid on `kind: triggers` Profiles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<String>,
+    /// Ordered trigger rules (first match wins per rule; list order is stable).
+    /// Only valid on `kind: triggers` Profiles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<TriggerRule>,
+
     // kind: theme
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<ThemeSchemeMode>,
@@ -2049,6 +2041,10 @@ struct ProfileDe {
     #[serde(default)]
     groups: Vec<QuickCommandGroupConfig>,
     #[serde(default)]
+    sessions: Vec<String>,
+    #[serde(default)]
+    rules: Vec<TriggerRule>,
+    #[serde(default)]
     runtime: Option<RuntimeConfig>,
     #[serde(default)]
     secrets: BTreeMap<String, String>,
@@ -2102,6 +2098,8 @@ impl<'de> Deserialize<'de> for Profile {
             enabled: de.enabled,
             default_group: de.default_group,
             groups: de.groups,
+            sessions: de.sessions,
+            rules: de.rules,
             runtime: de.runtime,
             secrets: de.secrets,
             mode: de.mode,

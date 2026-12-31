@@ -63,6 +63,7 @@ use crate::keymap::KeymapBindings;
 use crate::profile_parse::{ProfileMeta, SerialTransportConfig};
 use crate::quickbar_logic::CommandHistory;
 use crate::quick_commands::QuickCommandsStore;
+use crate::triggers::TriggersStore;
 use crate::terminal_element::TerminalMetrics;
 use crate::workspace_config::GuiSettings;
 use crate::settings_config::{
@@ -144,6 +145,10 @@ pub(super) enum Pending {
         sent_seq: u64,
         actions: Vec<QuickCommandsSaveAction>,
     },
+    /// Core `profile.read` for the `triggers` Profile.
+    TriggersRead,
+    TriggersSave { sent_seq: u64, actions: Vec<TriggersSaveAction> },
+    TriggersCreate { sent_seq: u64, actions: Vec<TriggersSaveAction> },
     DataPlaneAttach { session_id: String },
     PluginList,
     PluginAction { plugin_id: String, action_id: String },
@@ -349,6 +354,15 @@ pub(super) enum QuickCommandsSaveAction {
     ResetDefaults,
 }
 
+/// Post-save UI effect for a persisted triggers Profile mutation.
+#[derive(Clone)]
+pub(super) enum TriggersSaveAction {
+    Commit,
+    ToggleEnabled { enabled: bool },
+    ToggleSession { profile_id: String, enabled: bool },
+    Dialog { rule_id: String },
+}
+
 /// Shared add/edit dialog state for quick commands (name + command content),
 /// reused by the bottom command dock and the Settings -> Quick commands page.
 #[derive(Clone)]
@@ -360,11 +374,6 @@ pub(super) struct QuickCommandDialog {
     pub edit_id: Option<String>,
     pub name: String,
     pub command: String,
-    /// Automatic trigger pattern (empty = manual only). Only editable from the
-    /// Settings -> Quick commands dialog; serialized into `triggers[0].pattern`.
-    pub trigger_pattern: String,
-    pub trigger_regex: bool,
-    pub raw: bool,
     pub error: Option<String>,
     pub busy: bool,
 }
@@ -553,6 +562,12 @@ pub struct GuiApp {
     pub(super) quick_commands_save_in_flight: bool,
     /// Later quick-commands mutations queued behind the in-flight save.
     pub(super) quick_commands_save_queue: Vec<QuickCommandsSaveAction>,
+    /// Trigger settings state (standalone `triggers` Profile).
+    pub(super) triggers_store: TriggersStore,
+    /// A triggers Profile save/create is in flight.
+    pub(super) triggers_save_in_flight: bool,
+    /// Later triggers mutations queued behind the in-flight save.
+    pub(super) triggers_save_queue: Vec<TriggersSaveAction>,
 
     // Command bar and notices
     pub(super) quick_bar: QuickBarState,
@@ -563,7 +578,6 @@ pub struct GuiApp {
     pub(super) quick_dialog: Option<QuickCommandDialog>,
     pub(super) quick_name_input: Option<Entity<InputState>>,
     pub(super) quick_command_input: Option<Entity<TextareaState>>,
-    pub(super) quick_trigger_input: Option<Entity<InputState>>,
     /// Multiline clipboard paste confirmation dialog (shared `Dialog`).
     pub(super) paste_confirm: Option<PasteConfirm>,
     /// Tab rename dialog state + single-line input entity (shared `Dialog`).
@@ -711,6 +725,9 @@ impl GuiApp {
             quick_commands_store: QuickCommandsStore::new(),
             quick_commands_save_in_flight: false,
             quick_commands_save_queue: Vec::new(),
+            triggers_store: TriggersStore::new(),
+            triggers_save_in_flight: false,
+            triggers_save_queue: Vec::new(),
             quick_bar,
             applied_chip: None,
             command_history: CommandHistory::with_capacity(100),
@@ -719,7 +736,6 @@ impl GuiApp {
             quick_dialog: None,
             quick_name_input: None,
             quick_command_input: None,
-            quick_trigger_input: None,
             paste_confirm: None,
             tab_rename: None,
             tab_rename_input: None,

@@ -599,7 +599,10 @@ impl GuiApp {
             }
         } else if !matches!(
             self.settings_ui.page,
-            SettingsPage::Logging | SettingsPage::Highlights | SettingsPage::QuickCommands
+            SettingsPage::Logging
+                | SettingsPage::Highlights
+                | SettingsPage::QuickCommands
+                | SettingsPage::Triggers
         ) && self.settings_ui.config_panels.dropdown.is_some()
         {
             self.settings_ui.config_panels.dropdown = None;

@@ -91,6 +91,7 @@ fn bytes(name: &str) -> &'static [u8] {
         "upload" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 10.6V2.9M4.85 5.95L8 2.8l3.15 3.15M2.9 12.1v.7a1.45 1.45 0 001.45 1.45h7.3a1.45 1.45 0 001.45-1.45v-.7" fill="none" stroke="black" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
         "download" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 2.8v7.7M4.85 7.35L8 10.5l3.15-3.15M2.9 12.1v.7a1.45 1.45 0 001.45 1.45h7.3a1.45 1.45 0 001.45-1.45v-.7" fill="none" stroke="black" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
         "panel-right" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2" fill="none" stroke="black" stroke-width="1.4"/><path d="M9.75 2.25v11.5" fill="none" stroke="black" stroke-width="1.4"/></svg>"#,
+        "zap" => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8.8 1.9L3.4 8.9h3.9L7.2 14.1l5.4-7H8.7l.1-5.2z" fill="none" stroke="black" stroke-width="1.35" stroke-linejoin="round"/></svg>"#,
         _ => br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 4.4l3.4 3.6L3 11.6M7.6 11.6h5.2" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
     }
 }

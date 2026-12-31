@@ -39,7 +39,8 @@ pub use reconnect::{
     IoConnectFuture, ReconnectFactory, ReconnectPolicy, ReconnectSetup, StateCallback,
 };
 pub use state::{SessionState, StateMachine, StateTransitionError};
-pub use triggers::{AutomationEngine, LineAssembler, TriggerRuleSpec, strip_ansi};
+pub use rabby_trigger::{TriggerCaptures, TriggerHit, TriggerRuleSpec, TriggerScanner};
+pub use triggers::{LineAssembler, strip_ansi};
 pub use supervisor::{
     resolve_session_display_name, sanitize_session_display, InputAudit, SessionCreateOptions,
     SessionError, SessionLogOpener, SessionRecord, SessionSupervisor, SupervisorEvent,

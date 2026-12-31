@@ -14,5 +14,6 @@ mod session_ui;
 mod sessions;
 mod terminal;
 mod theme;
+mod triggers_profile;
 
 pub(super) use focus::FocusOrchestrator;

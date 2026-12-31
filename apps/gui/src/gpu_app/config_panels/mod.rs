@@ -40,7 +40,7 @@ use rabby_logging::{HighlightMatchMode, HighlightRule, HighlightStyle};
 
 use super::icons::ui_icon_inline;
 use super::widgets::*;
-use super::QuickCommandsSaveAction;
+use super::{QuickCommandsSaveAction, TriggersSaveAction};
 use super::util::{mono_font, rp, tip, to_gpui, Palette};
 use super::GuiApp;
 use crate::config_file_edit::{profile_origin, ConnectionOrigin};
@@ -62,6 +62,8 @@ mod highlights;
 mod logging;
 mod model;
 mod rows;
+mod trigger_dialog;
+mod triggers;
 #[cfg(test)]
 mod tests;
 
@@ -74,3 +76,5 @@ pub(super) use highlights::*;
 pub(super) use logging::*;
 pub(super) use model::*;
 pub(super) use rows::*;
+pub(super) use trigger_dialog::*;
+pub(super) use triggers::*;

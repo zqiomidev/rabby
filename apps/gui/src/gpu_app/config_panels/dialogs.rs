@@ -486,6 +486,7 @@ impl GuiApp {
             || p.hl_group_dialog.is_some()
             || p.hl_default_name_dialog.is_some()
             || p.cmd_group_dialog.is_some()
+            || p.triggers.rule_dialog.is_some()
             || p.pending_delete.is_some()
     }
 
@@ -497,6 +498,9 @@ impl GuiApp {
     ) -> AnyElement {
         if let Some(pending) = self.settings_ui.config_panels.pending_delete.clone() {
             return self.render_config_panel_delete_dialog(pending, p, cx);
+        }
+        if self.settings_ui.config_panels.triggers.rule_dialog.is_some() {
+            return self.render_trigger_rule_dialog(p, window, cx);
         }
         let hl_rule = self.settings_ui.config_panels.hl_rule_dialog.clone();
         let hl_group = self.settings_ui.config_panels.hl_group_dialog.clone();
@@ -847,6 +851,13 @@ impl GuiApp {
                     &[("name", name.clone())],
                 ),
                 t("settings.quick_commands.delete_group_hint"),
+            ),
+            PendingPanelDelete::TriggerRule { name, .. } => (
+                t_args(
+                    "settings.triggers.delete_rule_title",
+                    &[("name", name.clone())],
+                ),
+                t("settings.triggers.delete_rule_hint"),
             ),
         };
         let body = div()
