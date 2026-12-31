@@ -5,14 +5,20 @@ summary: "当前开发快照、已完成模块、待办与验证命令（唯一�
 type: progress
 status: current
 order: 90
-updated: 2026-12-29
+updated: 2026-12-31
 ---
 
 # 开发进度
 
-## 1. 当前快照（2026-12-29）
+## 1. 当前快照（2026-12-31）
 
 唯一进度与待办记录。每轮开发/合并结束后更新本页；历史变更见 [CHANGELOG.md](../CHANGELOG.md)，文档入口见 [00-index.md](00-index.md)。
+
+- **最新（2026-12-31，PR #26~#31 合并后统一集成复跑与文档收尾）**：
+  - 已合入 PR #26~#31：性能优化（IPC/会话/渲染/日志/SFTP/WebDAV/观测）、顶底栏与本地默认 cwd、启动关闭与客户端连接复用、日志目录配置丢失/协议与 SDK 断言/profile 测试导入/GUI E2E 回归修复；合并策略改为保留完整历史的普通 Merge commit。
+  - 本地 `master` 基线 `4521887` 与远端 `07b6cc5` 树内容等价（本任务未执行 fetch/push）；本轮在独立 worktree `terminal-wt-2` 基于 `4521887`、使用本地独立 `target/` 完成集成复跑，并修复 `EventEmitter` 溢出后队列空闲不补发 `TerminalResync` 的回归（`6ed04e1`）。
+  - 集成验证（真实结果）：`cargo test --workspace --exclude rabby-gui` 938 passed / 11 ignored；`cargo test -p rabby-gui --lib` 318 passed / 1 ignored（修复前 1 failed）；`cargo test -p rabby-gui --bin rabby-gui` 35 passed；真机 GUI E2E 模块 `terminal`/`status-bar`/`settings`/`mcp`/`reconnect` 5 模块 / 236 checks 全通过；core e2e 261 断言、mcp-server e2e 25 tests、sdk e2e 39 checks 全通过；`rabby-docs --check`、`rabby-i18n --check`、`rabby-guard --check`、`check-conventions.mjs --local` 通过。
+  - 未验证/未完成：其余 GUI E2E 模块（smoke/command-bar/workspace/connections/quick-connect/plugins）未在本轮重跑；真机性能基线（`scripts/perf/run-perf.sh`）与自动更新真机安装升级（OPT-016）未重跑；`FrameCoalescer` 丢弃计数未接入 `system.metrics`、`session.history` 分页/协议字段仍未实施；`OPT-022`（`disable_dynamic_title` 字段/开关）保留 `needs-decision` 待用户拍板。
 
 - **最新（2026-12-29，合并 9 个功能/修复分支并发布 `v0.1.0-beta.2`）**：
   - 集成 PR #22 线性合并 #13–#21 全部 9 个分支：设置主内容区视图（`feat/settings-main-view`）、会话日志模板/轮转/分组（`feat/session-logging`）、快速命令迁移为 `kind: quick-commands` Profile（`feat/quick-commands-profile`）、串口修复与终端滚动条（`fix/serial-terminal-issues`）、文件夹/WebDAV 配置同步（`feat/config-sync-folder-webdav`，docs/14）、关闭 GUI 优雅退出 Core（`feat/exit-daemon-on-gui-close`）、自动更新（`feat/auto-update`）、SFTP 文件侧边栏与 CLI/MCP SFTP/SCP（`feat/sftp-file-panel`，docs/15，MCP 28 工具）、每用户唯一 daemon 与人类友好 CLI（`feat/daemon-unique-cli`）。
@@ -43,7 +49,7 @@ updated: 2026-12-29
   - 整合修复：顶栏胶囊控件抽取到共享 `widgets/pill.rs`（保持单文件 ≤1200 行）、无头测试与下拉 `test_support` 适配、源码断言更新、e2e 夹具移除 `app.editor` 并适配 12 导航/About Tab/选择器无文件夹：`34eec08`、`8db41ed`。
 - **分支/状态**：`master`（已线性合入 WASM 插件原生化 `fd44fa7`/`f387463`、wt-1 设置页合并/外观/放大模式分支、MCP Token 与配置页改造 `960e294`/`c2515a2`、wt-3 配置和连接 UI 与真实逻辑 `604a767`/`dd60f2f`、选择器分组与连接反馈 `7fe063e`、新会话标签先打开再连接 `95ea5f6`、弹窗下拉层叠与共享基础控件 `250b503`→`42b0207`、多高亮组与快速命令组配置页 `fcf2b27`；未推送）。已完成：WASM 插件原生化；插件页清理 + `plugins.wasm` 默认资源限制；设置导航扩展为 12 项（新增日志/高亮/快速命令配置页）、顶部帮助浮层、字体/字号/间隔下拉、UI 缩放与放大模式、持久设置标签；Shell 集成（资源管理器右键从目录打开终端、GUI 单实例转发、Core 本地 Shell 回退与 cwd 覆盖）；终端字体粗细、光标形状与光标闪烁配置；MCP 默认生成 64 位明文 Token（输入框内刷新/显隐）/安装提示词、监听地址直接输入与工具分组开关；配置和连接页/弹窗接入真实 Profile 持久化、分组、默认值、模板、密钥串密码与会话行为。
 - **进行中**：最新 UI 与 Rabby 改名后的真机 GUI e2e 已全量重跑通过（11 模块 / 351 checks）；无头测试套件由子 Agent 复跑全通过（非 GUI 749 passed / 11 ignored、GUI 默认 lib 223 passed / 1 ignored、gpu-test 272 passed / 1 ignored、源码守护 27 passed）；旧 target 成果物清理后后台重建 debug/release 已完成（debug 1m20s，release CLI/Core 6m12s + GUI 4m27s）。
-- **最新合并（2026-12-27，兼容清理收尾）**：线性整合任务 1/2 + 收尾验证（`chore/compat-cleanup-verify`：`b6b3266`、`d2ad695`、`f7d6029` 及后续整合修复）：删除 `local-default`/`hidden_compat_profile` 兼容链路并统一解析到检测到的具体本地 Shell（保留 `git-bash`/`local-bash` 平台展示去重）；所有内置/生成 Profile 与 `global.yaml` 模板改为无注释最小 YAML（保存/写回与行级 patch 仍保留用户已有注释）；移除主题旧序列化回退；同步当前版本契约文档（无兼容矩阵）；整合更新 GUI 源码断言、plugin e2e（校验用户注释保留与 YAML 合法）及 mcp-server e2e 共享 target 二进制定位；验证非 GUI 全量测试、GUI lib/源码断言/`yaml_comments`/`connections_ui_tests`、docs 校验、core e2e 236 断言、plugin e2e 48 checks 通过；未推送。
+- **最新合并（2026-12-27，兼容清理收尾）**：线性整合任务 1/2 + 收尾验证（`chore/compat-cleanup-verify`：`b6b3266`、`d2ad695`、`f7d6029` 及后续整合修复）：删除 `local-default`/`hidden_compat_profile` 兼容链路并统一解析到检测到的具体本地 Shell（保留 `git-bash`/`local-bash` 平台展示去重）；所有内置/生成 Profile 与 `global.yaml` 模板改为无注释最小 YAML（保存/写回与行级 patch 仍保留用户已有注释）；移除主题旧序列化回退；同步当前版本契约文档（无兼容矩阵）；整合更新 GUI 源码断言、plugin e2e（校验用户注释保留与 YAML 合法）及 mcp-server e2e 的 target 二进制定位（现按 PR #33 使用各 worktree 本地 `target/`）；验证非 GUI 全量测试、GUI lib/源码断言/`yaml_comments`/`connections_ui_tests`、docs 校验、core e2e 236 断言、plugin e2e 48 checks 通过；未推送。
 - **最新合并（2026-12-27）**：CLI/GUI 对齐阶段 1（`8ac43a3`/`8a629d9`：`core mcp`、`profile create/delete`、`session stats/history/read/open-dir`、`session snapshot --format`、`attach` 可见性/seq/重同步）、关于与帮助页精简（`b9c2850`：移除复制路径按钮与轮转说明）、兼容清理阶段 1（`8146423`/`39b382c`：删除旧数据目录迁移层、CLI `profile migrate`/`--source`/旧 `data.id` 输出、低风险别名与 SDK 死错误码，`runtime-state.json` 严格反序列化）；文档同步并验证非 GUI 全量测试、core e2e 236 断言、plugin e2e 42 checks 通过；未推送。
 - **配置和连接 GUI 测试体系（2026-12-27）**：线性合入 `ac886e1`→`c5da024`（未推送）：新增 `gpu-test` feature 与 gpui-kit 无头集成测试（真实 `GuiApp` + 隔离真实 Core，`connections_ui_tests` 共 46 项通过、0 失败），覆盖配置和连接页、弹窗、分组、选择器、高级设置、弹窗点击阻断、新增代理/分页/流处理/脚本/色彩/输入控件及 SSH/Local/WSL/Serial/Telnet 全部可见控件；共享控件/配置连接页补充 `accessibility_id`（UIA AutomationId）与输入框 TextInput 角色；替换过期 `connections` 真机 e2e 为基于 UIA 的真实 GPU 端到端（配置页编辑/新建/克隆 + Local/WSL/SSH 密钥/Serial COM3/Telnet 真实会话与新分页控件，33 项通过）；`scripts/e2e/run-gui-headless-connections.sh` 统一运行无头测试。
 - **配置和连接缺陷修复（2026-12-27，`45e5bc4`）**：修复默认配置下拉内置项索引错位、分组图标/颜色校验、非空分组删除缺少保留按钮及后代分组残留；Serial 数据位/停止位校验与归一化并移除 Mark/Space；Local argv 切换按当前命令行拆分并保留 Windows 路径反斜杠、扩展 PATH 改为普通文本；WSL 参数引号往返并新增 WSL 默认值行；`show_recent` 非法输入内联报错；选择器遵循 `show_builtin` 开关。补充/更新对应无头测试后共 43 项通过。
@@ -62,12 +68,12 @@ updated: 2026-12-29
 | GUI 基础界面 | ✅ | Tabby 风格设置页（方案 B 圆角侧栏 + 12 项导航 + 20 档线性图标、常规 Basic/About Tab、关于帮助并入常规、恢复布局/恢复会话/自启动/重置默认、持久设置标签、字体/字号/间隔下拉、放大模式）、顶栏胶囊按钮与统一打开文件夹控件、终端缓存行数配置、高亮/快速命令统一行布局+默认星标+休眠、内置/SSH 虚拟会话绑定组（默认不启用）、配置和连接页与编辑弹窗接入真实 Profile/global.yaml/Core（列表/父子分组/四类内置模板/克隆/隐藏/默认配置/高级设置/密钥串密码；SSH 7 Tab/Local 2 Tab/WSL 2 Tab/Serial 5 Tab/Telnet 3 Tab 与流处理中间件、SSH 代理与算法、色彩主题、弹窗遮罩防穿透）、MCP 页（3 Tab：基本/访问控制/会话绑定；服务状态与启停/重启、当前连接弹窗、监听 IP/端口分行、默认 Token 首尾掩码与框内眼睛/框外重新生成、常驻 JSON 配置预览、访问控制合并工具权限与限额）、连接选择器/快速连接（新建会话标签先打开再连接，连接中/失败都在标签内呈现）、SSH 密码/串口波特率浮层、共享基础控件（FormRow/TabStrip/输入框/下拉/按钮/开关/分段等，弹窗内下拉叠加在弹窗之上）、标签/主题/搜索/IME/高 DPI、终端字体粗细/光标形状/闪烁、右键菜单、原生日志录制、原生底部命令栏（v2 多命令组按非内置会话绑定）、多高亮组按非内置会话绑定、日志配置页、Shell 集成（Windows 资源管理器目录右键打开终端） |
 | GUI 状态栏与插件页 | ✅ | 原生状态栏 `[插件更多?]→[SFTP 文件(仅 SSH)]→[命令栏显隐]→[日志录制]→[外部插件段]→[修改波特率(仅串口)]→[重连最右]`；SFTP 文件侧边栏（仅 SSH，docs/15）；顶栏移除底栏开关；三处弹窗统一顶部居中浮层；设置→插件页顶部插件目录安装入口 + 已安装插件启停 + WASM 默认资源限制表单（内存/CPU fuel/超时），移除过时空态/内置/贡献/YAML 描述 |
 | 配置/文档/i18n | ✅ | YAML-only + 用户已有注释保留（内置/生成的 Profile/global 模板无注释）、Windows 默认 Roaming AppData 数据目录（仅 `.portable`/`RABBY_PORTABLE=1` 便携）、NSIS 安装包 + 便携 ZIP 打包（PATH 注册与卸载保留数据）、配置同步（文件夹/WebDAV，docs/14）、自动更新（GitHub Release 检查/校验/安装）、`zh-CN`/`en-US` 资源嵌入与热切换；文档 00–15 连续编号 + front matter 规范 + `cargo run -p rabby-docs -- --write/--check` 自动索引（`docs/adr/00-index.md` 同步生成） |
-| GUI e2e | 🟡 | `scripts/e2e/run-gui-e2e.ps1 -Module <name|all>` 分模块脚本；配置和连接已有 gpui-kit 无头全套与真机 UIA `connections` 模块覆盖；脚本已适配 12 导航/About Tab/选择器移除文件夹/移除 `app.editor`，最新 UI 真机全量待独占锁重跑 |
+| GUI e2e | 🟡 | `scripts/e2e/run-gui-e2e.ps1 -Module <name|all>` 分模块脚本；配置和连接已有 gpui-kit 无头全套与真机 UIA `connections` 模块覆盖；脚本已适配 12 导航/About Tab/选择器移除文件夹/移除 `app.editor`；2026-12-31 复跑 `terminal`/`status-bar`/`settings`/`mcp`/`reconnect` 5 模块 / 236 checks 通过，其余模块待独占锁下补跑（已知 `settings` 曾偶发 `ui-dropdown-row-2` 抖动，本轮未复现） |
 
 ## 3. 待办（按顺序）
 
-1. 由主 Agent 拿独占锁 `D:/Workplace/Codes/.rabby-gui-e2e.lock` 实机跑最新 UI 的 GUI e2e 模块（合并后需覆盖设置主内容区视图、SFTP 侧边栏、串口修改波特率、日志页 Tab、关于页自动更新等；`scripts/e2e` 已适配新 UI，已知 `settings` 偶发 `ui-dropdown-row-2` 抖动）。
-2. 最终验证：补跑真机 GUI e2e 关键模块与自动更新真机安装包升级验证（OPT-016），确认 `v0.1.0-beta.2` 的 Windows CI 全流程与 Release 资产。
+1. 真机 GUI e2e：2026-12-31 已持独占锁复跑 `terminal`/`status-bar`/`settings`/`mcp`/`reconnect` 5 模块 / 236 checks 通过；剩余 `smoke`/`command-bar`/`workspace`/`connections`/`quick-connect`/`plugins` 待独占锁下补跑（已知 `settings` 偶发 `ui-dropdown-row-2` 抖动，本轮未复现）。
+2. 最终验证：补跑剩余真机 GUI e2e 模块、真机性能基线（`scripts/perf/run-perf.sh`）与自动更新真机安装包升级验证（OPT-016）；确认 `v0.1.0-beta.2` 的 Windows CI 全流程与 Release 资产。
 3. 已知限制/后续：WASM 插件暂不提供 UI 贡献（toolbar/status_bar/command_bar/settings/WebView）；示例 `.wasm` 不入库，需 `rustup target add wasm32-wasip1` 后由 `build.sh`/`build.ps1` 构建；分屏暂缓；真实中文 IME/读屏人工复核；macOS/Linux 实机；MCP 流式通知/Resources；拦截型 Hook；SSH 高级认证实机项。
 
 ### 后续需求（用户 2026-12-26 拍板，晚点再做，先记录）
@@ -100,10 +106,10 @@ cargo test  --workspace --exclude rabby-gui
 cargo test  -p rabby-gui --no-default-features
 cargo test  -p rabby-gui
 cargo build -p rabby-core -p rabby-cli -p rabby-gui
-SKIP_BUILD=1 BIN_DIR="D:/Workplace/Codes/.cargo-target/debug" bash scripts/e2e/run-plugin-e2e.sh
-SKIP_BUILD=1 BIN_DIR="D:/Workplace/Codes/.cargo-target/debug" bash scripts/e2e/run-wasm-plugin-e2e.sh
-SKIP_BUILD=1 BIN_DIR="D:/Workplace/Codes/.cargo-target/debug" bash scripts/e2e/run-core-e2e.sh
-SKIP_BUILD=1 BIN_DIR="D:/Workplace/Codes/.cargo-target/debug" bash scripts/e2e/run-mcp-server-e2e.sh
+SKIP_BUILD=1 BIN_DIR="$PWD/target/debug" bash scripts/e2e/run-plugin-e2e.sh
+SKIP_BUILD=1 BIN_DIR="$PWD/target/debug" bash scripts/e2e/run-wasm-plugin-e2e.sh
+SKIP_BUILD=1 BIN_DIR="$PWD/target/debug" bash scripts/e2e/run-core-e2e.sh
+SKIP_BUILD=1 BIN_DIR="$PWD/target/debug" bash scripts/e2e/run-mcp-server-e2e.sh
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -ListModules
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 -Module smoke
 ```

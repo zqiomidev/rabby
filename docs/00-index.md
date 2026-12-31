@@ -38,7 +38,7 @@ Rabby 是一个轻量、开源、以配置文件为控制面的本地终端工�
 | 14 | [配置同步（文件夹与 WebDAV）](14-config-sync.md) | 用户 Profile YAML 的文件夹/WebDAV 双向同步：global.sync 配置、三方清单、冲突、密钥与 Core/GUI 契约 | 当前 | 2026-12-29 |
 | 15 | [SFTP 文件侧边栏与 SCP 文件复制](15-sftp.md) | 仅 SSH 会话的 Core SFTP v3 与 SCP v1 后端、RPC/事件/错误码、安全与传输边界，以及 GUI 侧边栏、CLI/MCP 命令 | 当前 | 2026-12-30 |
 | 16 | [仓库守护校验（Repo Guard）](16-repo-guard.md) | rabby-guard 仓库级守护：源码行数 ratchet、GUI 样式红线、主题令牌消费、操作目录/CLI/MCP/文档一致性及 pre-commit/CI 接入 | 当前 | 2026-12-31 |
-| — | [开发进度](PROGRESS.md) | 当前开发快照、已完成模块、待办与验证命令（唯一进度真相源） | 当前 | 2026-12-29 |
+| — | [开发进度](PROGRESS.md) | 当前开发快照、已完成模块、待办与验证命令（唯一进度真相源） | 当前 | 2026-12-31 |
 
 <!-- DOC_INDEX:END -->
 
