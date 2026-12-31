@@ -161,6 +161,13 @@ impl GuiApp {
                     .map(|value| item(t_o(value), value == current))
                     .collect()
             }
+            PanelDropdown::LogStripAnsi => {
+                let current = self.settings_ui.config_panels.logging.sessions_strip_ansi;
+                vec![
+                    item(t("settings.logging.opt.ansi_strip"), current),
+                    item(t("settings.logging.opt.ansi_keep"), !current),
+                ]
+            }
             PanelDropdown::CmdNewline => {
                 let current = self.quick_commands_store.newline();
                 [
@@ -313,6 +320,10 @@ impl GuiApp {
                     logging.sessions_scope = (*value).to_string();
                     logging.terminal_input = matches!(*value, "input" | "both");
                 }
+                self.commit_logging(cx);
+            }
+            PanelDropdown::LogStripAnsi => {
+                self.settings_ui.config_panels.logging.sessions_strip_ansi = index == 0;
                 self.commit_logging(cx);
             }
             PanelDropdown::CmdNewline => {

@@ -237,7 +237,7 @@ impl GuiApp {
                         .text_color(state_color)
                         .child(SharedString::from(label.clone())),
                 ),
-            format!("{label} · {raw_name} · {profile_id}"),
+            raw_name.clone(),
             &p,
         );
 
@@ -277,7 +277,6 @@ impl GuiApp {
         });
 
         let view = self.session_stats.get(&session_id);
-        let stats = view.map(|v| v.stats).unwrap_or_default();
         let in_rate = view.map(|v| v.input_rate).unwrap_or(0.0);
         let out_rate = view.map(|v| v.output_rate).unwrap_or(0.0);
         let stats_line = format!("↑ {}  ↓ {}", format_rate(in_rate), format_rate(out_rate));
@@ -293,16 +292,7 @@ impl GuiApp {
                 .text_size(p.text_metric(MetricsKey::TextDesc))
                 .text_color(p.text_secondary)
                 .child(SharedString::from(stats_line)),
-            t_args(
-                "statusbar.stats_tip",
-                &[
-                    ("input", format_bytes(stats.input_bytes)),
-                    ("output", format_bytes(stats.output_bytes)),
-                    ("control", stats.control_events.to_string()),
-                    ("oob", stats.oob_events.to_string()),
-                    ("oob_bytes", stats.oob_bytes.to_string()),
-                ],
-            ),
+            t("statusbar.stats_tip"),
             &p,
         );
 

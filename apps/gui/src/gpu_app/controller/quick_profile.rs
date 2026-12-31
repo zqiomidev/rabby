@@ -77,7 +77,6 @@ impl GuiApp {
         if !profile.enabled {
             self.bottom_menu_open = false;
             self.quick_dialog = None;
-            self.dock_dropdown = None;
             self.quick_manage_mode = false;
         }
         if !profile
@@ -167,7 +166,6 @@ impl GuiApp {
         self.applied_chip = None;
         if !sanitized.enabled {
             self.bottom_menu_open = false;
-            self.dock_dropdown = None;
             self.quick_manage_mode = false;
             if !matches!(action, QuickCommandsSaveAction::Dialog { .. }) {
                 self.quick_dialog = None;

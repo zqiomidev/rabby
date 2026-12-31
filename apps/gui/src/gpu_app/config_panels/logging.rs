@@ -200,20 +200,22 @@ impl GuiApp {
                     content_rows.push(
                         FormRow::new(t("settings.logging.strip_ansi"))
                             .description(t("settings.logging.strip_ansi_desc"))
-                            .control(toggle_switch(
-                                "log-sess-strip-ansi",
-                                p,
-                                form.sessions_strip_ansi,
-                                cx,
-                                move |this, cx| {
-                                    this.settings_ui
-                                        .config_panels
-                                        .logging
-                                        .sessions_strip_ansi =
-                                        !form.sessions_strip_ansi;
-                                    this.commit_logging(cx);
-                                },
-                            ))
+                            .width(select_width)
+                            .control({
+                                let kind = PanelDropdown::LogStripAnsi;
+                                self.panel_select(
+                                    p,
+                                    "log-sess-strip-ansi",
+                                    if form.sessions_strip_ansi {
+                                        t("settings.logging.opt.ansi_strip")
+                                    } else {
+                                        t("settings.logging.opt.ansi_keep")
+                                    },
+                                    kind.clone(),
+                                    open_kind.as_ref() == Some(&kind),
+                                    cx,
+                                )
+                            })
                             .render(p),
                     );
                 }
@@ -222,8 +224,6 @@ impl GuiApp {
                     Some(&t("settings.logging.section.content")),
                     content_rows,
                 ));
-            }
-            LogTab::Rotate => {
                 let default_dir = rabby_logging::default_log_root()
                     .join("sessions")
                     .to_string_lossy()

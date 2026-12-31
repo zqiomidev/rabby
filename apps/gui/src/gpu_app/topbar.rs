@@ -309,7 +309,7 @@ impl GuiApp {
 
         let mut tab_elements: Vec<AnyElement> = Vec::new();
         for idx in visible_idx {
-            let Some((_idx, session_id, name, badge_label, active, icon_kind)) = tabs_data.get(idx).cloned()
+            let Some((_idx, session_id, name, _badge_label, active, icon_kind)) = tabs_data.get(idx).cloned()
             else {
                 continue;
             };
@@ -326,7 +326,7 @@ impl GuiApp {
                 .and_then(|s| self.profile_meta.get(&s.info.profile_id));
             let tab_icon_color = parse_icon_color(tab_meta);
             let tab_custom_svg = tab_meta.and_then(|m| m.custom_icon_svg.clone());
-            let tab_tip = format!("{name} · {}", type_label(&badge_label));
+            let tab_tip = name.clone();
             let tab = div()
                 .id(SharedString::from(format!("tab-{session_id}")))
                 .role(Role::Tab)

@@ -36,7 +36,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{px, App, AppContext, Bounds, Context, Entity, FocusHandle, Pixels, Subscription, Window, WindowBounds, WindowOptions};
+use gpui::{px, App, AppContext, Bounds, Context, Entity, FocusHandle, Subscription, Window, WindowBounds, WindowOptions};
 use gpui_kit::base::input::{
     InputState, TextareaState,
 };
@@ -61,7 +61,7 @@ use crate::ipc_client::{ConnectionStatus, IpcClient};
 use crate::perf_probe::PerfProbe;
 use crate::keymap::KeymapBindings;
 use crate::profile_parse::{ProfileMeta, SerialTransportConfig};
-use crate::quickbar_logic::{CommandHistory, DockAnchor, DockDropdown};
+use crate::quickbar_logic::CommandHistory;
 use crate::quick_commands::QuickCommandsStore;
 use crate::triggers::TriggersStore;
 use crate::terminal_element::TerminalMetrics;
@@ -453,7 +453,7 @@ pub struct GuiApp {
     pub(super) density: UiDensity,
     /// `app.ui_scale` zoom factor (1.0 standard ..= 1.5).
     pub(super) ui_scale: f32,
-    /// `app.close_behavior` (default `tray`: closing hides to the tray).
+    /// `app.close_behavior` (default `exit`: closing quits the GUI).
     pub(super) close_behavior: CloseBehavior,
     /// `app.exit_daemon_on_gui_close` (default `true`): gracefully stop the
     /// Core daemon when the GUI process actually exits.
@@ -581,8 +581,6 @@ pub struct GuiApp {
     /// Bottom command-bar "manage" mode (commands become edit/delete rows).
     pub(super) quick_manage_mode: bool,
     /// Bottom command-bar group switcher dropdown state + trigger anchor.
-    pub(super) dock_dropdown: Option<DockDropdown>,
-    pub(super) dock_anchors: Rc<RefCell<HashMap<DockAnchor, Bounds<Pixels>>>>,
     /// Debounced persistence timestamp for dragged command input height.
     pub(super) quick_ui_save_at: Option<Instant>,
     pub(super) notice: Option<Notice>,
@@ -672,7 +670,7 @@ impl GuiApp {
             system_dark: true,
             density: UiDensity::Compact,
             ui_scale: crate::settings_config::DEFAULT_UI_SCALE,
-            close_behavior: CloseBehavior::Tray,
+            close_behavior: CloseBehavior::Exit,
             exit_daemon_on_gui_close: true,
             gui_exit_started: false,
             core_exiting_for_gui: false,
@@ -744,8 +742,6 @@ impl GuiApp {
             applied_chip: None,
             command_histories: HashMap::new(),
             quick_manage_mode: false,
-            dock_dropdown: None,
-            dock_anchors: Rc::new(RefCell::new(HashMap::new())),
             quick_ui_save_at: None,
             notice: None,
             notice_seq: 0,

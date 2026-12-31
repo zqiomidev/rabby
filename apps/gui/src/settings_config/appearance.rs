@@ -91,12 +91,12 @@ impl UiDensity {
 }
 
 /// Main-window close behaviour (`app.close_behavior`, docs/03 §5):
-/// `Tray` hides the window to the system tray and keeps sessions running
-/// (default); `Exit` quits the GUI process.
+/// `Tray` hides the window to the system tray and keeps sessions running;
+/// `Exit` quits the GUI process (default).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CloseBehavior {
-    #[default]
     Tray,
+    #[default]
     Exit,
 }
 
@@ -130,7 +130,7 @@ pub struct ExtraSettings {
     pub density: UiDensity,
     /// `app.ui_scale` zoom factor (1.0 standard, up to 1.5; default 1.0).
     pub ui_scale: f32,
-    /// `app.close_behavior` (default `tray`).
+    /// `app.close_behavior` (default `exit`).
     pub close_behavior: CloseBehavior,
     /// `app.exit_daemon_on_gui_close` (default `true`): gracefully stop the
     /// Core daemon when the GUI exits.
@@ -147,7 +147,7 @@ impl Default for ExtraSettings {
             reduce_motion: false,
             density: UiDensity::Compact,
             ui_scale: DEFAULT_UI_SCALE,
-            close_behavior: CloseBehavior::Tray,
+            close_behavior: CloseBehavior::Exit,
             exit_daemon_on_gui_close: true,
             terminal: TerminalUiSettings::default(),
             wasm_defaults: WasmDefaults::default(),

@@ -26,7 +26,7 @@ struct ShellCandidate {
 const WINDOWS_SHELLS: &[ShellCandidate] = &[
     ShellCandidate {
         id: "auto-shell-powershell",
-        name: "Windows PowerShell",
+        name: "PowerShell",
         icon: "powershell",
         preset: "powershell",
         command: "powershell.exe",
@@ -214,7 +214,7 @@ mod tests {
             all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
             vec!["auto-shell-powershell", "auto-shell-pwsh", "auto-shell-cmd"]
         );
-        assert_eq!(all[0].name, "Windows PowerShell");
+        assert_eq!(all[0].name, "PowerShell");
         assert_eq!(all[1].name, "PowerShell 7");
         assert_eq!(all[2].name, "Command Prompt");
         // Distinct presets/executables; no duplicate ids or names.

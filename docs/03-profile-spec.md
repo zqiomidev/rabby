@@ -197,7 +197,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     density: compact
     ui_scale: 1.0                 # 放大模式：1.0 | 1.1 | 1.15 | 1.25 | 1.5（默认 100%；整体缩放界面/控件/操作栏，不影响终端网格与字体）
     reduce_motion: false
-    close_behavior: tray          # 关闭主窗口时：tray（默认，隐藏到系统托盘并保持会话运行）| exit（直接退出 GUI）
+    close_behavior: exit          # 关闭主窗口时：exit（默认，直接退出 GUI）| tray（隐藏到系统托盘并保持会话运行）
     exit_daemon_on_gui_close: true  # GUI 真正退出时先优雅关闭 Core daemon（默认 true）；false 仅退出 GUI
     auto_update: false            # 启动后延迟自动检查 GitHub Releases（默认 false；24 小时内最多一次，手动检查可绕过）
 
@@ -362,7 +362,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 
 `app.density`：界面密度 `compact`（默认）| `cozy` | `comfortable`；影响设置页间距、导航项高度与终端默认内边距（`compact` 保持历史 12px 默认）。`app.reduce_motion`：减少动效偏好（设置页“开启动画效果”为其反向）。
 
-`app.close_behavior`：主窗口关闭按钮行为，`tray`（默认）| `exit`。`tray` 在 Windows 上隐藏主窗口到原生系统托盘（任务栏图标隐藏、会话保持运行，可从托盘图标左键显示主窗口或右键菜单「显示主窗口」/「退出 Rabby」）；无托盘能力的平台或托盘初始化失败时回退为直接退出。`exit` 关闭窗口即退出 GUI 进程。托盘图标复用 `rabby-gui.exe` 资源 ID 1，不依赖外部图标文件。设置 → 常规 → 基础 →「关闭窗口时」提供共享下拉控件（仅 Windows 显示），即时写回 `global.yaml` 并热生效。
+`app.close_behavior`：主窗口关闭按钮行为，`exit`（默认）| `tray`。`tray` 在 Windows 上隐藏主窗口到原生系统托盘（任务栏图标隐藏、会话保持运行，可从托盘图标左键显示主窗口或右键菜单「显示主窗口」/「退出 Rabby」）；无托盘能力的平台或托盘初始化失败时回退为直接退出。`exit` 关闭窗口即退出 GUI 进程。托盘图标复用 `rabby-gui.exe` 资源 ID 1，不依赖外部图标文件。设置 → 常规 → 基础 →「关闭窗口时」提供共享下拉控件（仅 Windows 显示），即时写回 `global.yaml` 并热生效。
 
 `app.exit_daemon_on_gui_close`（bool，默认 `true`）：GUI 进程**真正退出**时（`close_behavior: exit` 关闭窗口，或托盘菜单「退出 Rabby」）先通过 Core `system.shutdown` RPC 优雅关闭 Core daemon（停止内嵌 MCP HTTP、关闭会话并收尾日志/状态、持久化恢复快照、广播 `core.shutdown` 事件、释放 IPC socket 后进程退出），等待确认/事件带 2s 上限兜底，不阻塞 GUI 退出；Core 不可用或 RPC 失败时直接退出 GUI。`close_behavior: tray` 的隐藏到托盘不退出 GUI 也不退出 daemon；设为 `false` 时 GUI 退出仅结束自身，Core daemon 与会话继续运行（普通 IPC 断开永远不会触发 daemon 退出）。设置 → 常规 → 基础 →「退出程序时关闭后台服务」提供开关，即时写回 `global.yaml` 并热生效，默认模板包含该字段。
 

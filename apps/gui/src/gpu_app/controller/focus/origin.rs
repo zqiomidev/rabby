@@ -248,7 +248,7 @@ impl GuiApp {
         ) {
             return settings_surface_top(top)
                 && page == SettingsPage::Logging
-                && self.settings_ui.config_panels.log_tab == LogTab::Rotate;
+                && self.settings_ui.config_panels.log_tab == LogTab::Record;
         }
         if matches!(key, "log-sess-ts-template") {
             return settings_surface_top(top)

@@ -561,13 +561,6 @@ impl GuiApp {
                 return;
             }
         }
-        // Escape closes open transient menus / the bottom-bar group menu first.
-        if key == "escape" && self.dock_dropdown.is_some() && !self.profile_picker_open {
-            self.dock_dropdown = None;
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
         if key == "escape" && self.bottom_menu_open && !self.profile_picker_open {
             self.bottom_menu_open = false;
             cx.stop_propagation();
@@ -689,7 +682,6 @@ impl GuiApp {
                     self.persist_quick_commands_ui_change(cx);
                 }
                 self.bottom_menu_open = false;
-                self.dock_dropdown = None;
                 self.sync_command_rows(cx);
                 self.focus_command_input(window, cx);
             }

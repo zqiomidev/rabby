@@ -9,8 +9,8 @@ use serde_yaml::Value;
         assert_eq!(extra.theme_mode, ThemeModePref::Auto);
         assert!(!extra.reduce_motion);
         assert_eq!(extra.density, UiDensity::Compact);
-        assert_eq!(extra.close_behavior, CloseBehavior::Tray);
-        assert_eq!(ExtraSettings::default().close_behavior, CloseBehavior::Tray);
+        assert_eq!(extra.close_behavior, CloseBehavior::Exit);
+        assert_eq!(ExtraSettings::default().close_behavior, CloseBehavior::Exit);
         assert!(extra.exit_daemon_on_gui_close);
         assert!(ExtraSettings::default().exit_daemon_on_gui_close);
         // UI zoom defaults to 100% for missing/invalid values.
@@ -70,7 +70,7 @@ terminal:
         let extra = parse_extra_settings(invalid);
         assert_eq!(extra.theme_mode, ThemeModePref::Auto);
         assert_eq!(extra.density, UiDensity::Compact);
-        assert_eq!(extra.close_behavior, CloseBehavior::Tray);
+        assert_eq!(extra.close_behavior, CloseBehavior::Exit);
         assert!((extra.ui_scale - 1.0).abs() < 1e-6);
         assert_eq!(CloseBehavior::parse("Tray"), Some(CloseBehavior::Tray));
         assert_eq!(CloseBehavior::parse("exit"), Some(CloseBehavior::Exit));

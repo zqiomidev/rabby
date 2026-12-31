@@ -62,7 +62,7 @@ struct PreviewLine {
 
 /// Fixed sample line that exercises CJK + symbol + emoji fallback glyphs and
 /// ligature-capable sequences (`=>`, `!=`) in every UI locale.
-const FALLBACK_SAMPLE: &str = "中文 符号 → => != ★ 日本語 🚀 🎉";
+const FALLBACK_SAMPLE: &str = "中文 符号 → => != ★ 🚀 🎉";
 /// Total rendered preview lines (five sample lines + prompt/cursor line).
 pub(super) const FONT_PREVIEW_LINES: usize = 6;
 
