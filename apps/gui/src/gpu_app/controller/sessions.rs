@@ -7,11 +7,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, AnyElement, AppContext, Context, ParentElement, SharedString, Styled as _, Window,
-};
-use super::super::widgets::{
-    field_label, input_box_styled, primary_button, secondary_button, Dialog, DialogWidth,
-    InputBoxStyle,
+    AppContext, Context, Window,
 };
 use rabby_protocol::{
     ConnectionType, SessionInfo, SessionState, TerminalDelta,
@@ -93,7 +89,6 @@ impl GuiApp {
         let view = SessionView {
             info: info.clone(),
             name: name.clone(),
-            title: None,
             grid,
             has_snapshot: false,
             subscribed: false,
@@ -813,7 +808,6 @@ impl GuiApp {
             let session = SessionView {
                 info: info.clone(),
                 name: name.clone(),
-                title: None,
                 grid,
                 has_snapshot: false,
                 subscribed: false,

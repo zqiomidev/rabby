@@ -185,33 +185,6 @@ impl GuiApp {
                 .map(|(value, label)| item(label, value == current))
                 .collect()
             }
-            PanelDropdown::HlGroup(group_id) => {
-                let bound = self
-                    .settings
-                    .highlight_groups
-                    .iter()
-                    .find(|(_, group)| group.groups.iter().any(|id| id == group_id))
-                    .map(|(id, _)| id.clone());
-                let off = self
-                    .settings
-                    .highlight_disabled_groups
-                    .iter()
-                    .any(|id| id == group_id);
-                let mut out = vec![item(
-                    t("settings.common.default_group"),
-                    bound.is_none() && !off,
-                )];
-                for (id, group) in &self.settings.highlight_groups {
-                    let name = if group.name.trim().is_empty() {
-                        id.clone()
-                    } else {
-                        group.name.clone()
-                    };
-                    out.push(item(name, bound.as_deref() == Some(id.as_str())));
-                }
-                out.push(item(t("settings.common.highlight_off"), off));
-                out
-            }
             PanelDropdown::HlSession(profile_id) => {
                 let bound = self
                     .settings
@@ -358,25 +331,6 @@ impl GuiApp {
                         cx,
                     );
                 }
-            }
-            PanelDropdown::HlGroup(group_id) => {
-                let ids: Vec<String> = self.settings.highlight_groups.keys().cloned().collect();
-                for group in self.settings.highlight_groups.values_mut() {
-                    group.groups.retain(|id| id != group_id);
-                }
-                self.settings
-                    .highlight_disabled_groups
-                    .retain(|id| id != group_id);
-                if index >= 1 && index <= ids.len() {
-                    if let Some(group) = self.settings.highlight_groups.get_mut(&ids[index - 1]) {
-                        group.groups.push(group_id.clone());
-                    }
-                } else if index == ids.len() + 1 {
-                    self.settings
-                        .highlight_disabled_groups
-                        .push(group_id.clone());
-                }
-                self.commit_highlights(cx);
             }
             PanelDropdown::HlSession(profile_id) => {
                 let ids: Vec<String> = self.settings.highlight_groups.keys().cloned().collect();

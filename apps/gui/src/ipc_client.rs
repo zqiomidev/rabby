@@ -763,6 +763,7 @@ fn consume_buffered_prefix(buf: &mut Vec<u8>, consumed: usize) {
 }
 
 /// Decode one complete length-prefixed frame from `buf`, if available.
+#[cfg(test)]
 fn decode_buffered_frame(buf: &mut Vec<u8>) -> Option<Result<Message, rabby_ipc::IpcError>> {
     let mut cursor = 0;
     let frame = decode_buffered_frame_at(buf, &mut cursor);

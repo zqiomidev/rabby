@@ -1,6 +1,6 @@
 //! Connections page rendering: configs list, group headers, profile rows and advanced tab.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use rabby_theme::MetricsKey;
 use gpui::{
