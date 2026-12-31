@@ -150,9 +150,9 @@ async fn actor_text_log_has_timestamps_and_respects_input_toggle() {
     let content = fs::read_to_string(&files[0]).unwrap();
     assert_eq!(
         content,
-        "2026-12-23T13:30:00.000Z INFO output hello\n\
-         2026-12-23T13:30:00.000Z INFO output world\n\
-         2026-12-23T13:30:00.000Z INFO input ls\n"
+        "2026-12-23T13:30:00.000Z hello\n\
+         2026-12-23T13:30:00.000Z world\n\
+         2026-12-23T13:30:00.000Z ls\n"
     );
 
     // input = false
@@ -181,7 +181,7 @@ async fn actor_text_log_has_timestamps_and_respects_input_toggle() {
     let files2 = list_files(tmp2.path());
     assert_eq!(files2.len(), 1, "{files2:?}");
     let content2 = fs::read_to_string(&files2[0]).unwrap();
-    assert!(content2.contains("INFO output out"), "{content2}");
+    assert!(content2.ends_with(" out\n"), "{content2}");
     assert!(!content2.contains("TOPSECRET"), "{content2}");
 }
 

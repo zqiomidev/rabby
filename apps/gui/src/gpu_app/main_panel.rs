@@ -281,7 +281,10 @@ impl GuiApp {
         // flush with the content-area right edge. Track/thumb colors and sizes
         // come from theme tokens; click or drag seeks the local scroll offset.
         let track_height = self.term_geometry.rows as f32 * self.term_geometry.line_height;
-        if history_len > 0 && track_height > 0.0 {
+        // Wait until Core's initial scrollback snapshot is loaded before
+        // showing the thumb so local capture cannot make it jump longer then
+        // suddenly shrink once the full history replaces it.
+        if session.history_loaded && history_len > 0 && track_height > 0.0 {
             let rows = session.grid.rows().max(1) as usize;
             let total = history_len.saturating_add(rows).max(1);
             let min_thumb = p.metric(MetricsKey::SpaceLg);

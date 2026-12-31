@@ -311,11 +311,27 @@ impl SessionLogSink {
         stream: Stream,
         ts: Option<&str>,
     ) {
-        if line.len() + segment.len() < MAX_BUFFERED_LINE_BYTES {
+        let sanitize = self.config.strip_ansi
+            && segment
+                .bytes()
+                .any(|b| (b < 0x20 && b != b'\t') || b == 0x7f);
+        if !sanitize && line.len() + segment.len() < MAX_BUFFERED_LINE_BYTES {
             line.push_str(segment);
             return;
         }
         for ch in segment.chars() {
+            if sanitize {
+                match ch {
+                    // Terminal line editing: backspace erases the previous character.
+                    '\u{8}' => {
+                        line.pop();
+                        continue;
+                    }
+                    '\t' => {}
+                    c if (c as u32) < 0x20 || c == '\u{7f}' => continue,
+                    _ => {}
+                }
+            }
             line.push(ch);
             if line.len() >= MAX_BUFFERED_LINE_BYTES {
                 self.format_line(out, stream, line, ts);
@@ -343,9 +359,6 @@ impl SessionLogSink {
                     out.push_str(ts);
                     out.push(' ');
                 }
-                out.push_str("INFO ");
-                out.push_str(stream.component());
-                out.push(' ');
                 out.push_str(line);
                 out.push('\n');
             }
@@ -587,11 +600,22 @@ mod tests {
         let content = fs::read_to_string(dir.join("prof-s-2.2026-12-23T13-30-00.log")).unwrap();
         assert_eq!(
             content,
-            "2026-12-23T13:30:00.000Z INFO output hello\n\
-             2026-12-23T13:30:00.000Z INFO output world\n\
-             2026-12-23T13:30:00.000Z INFO input ls\n\
-             2026-12-23T13:30:00.000Z INFO output no-newline\n"
+            "2026-12-23T13:30:00.000Z hello\n\
+             2026-12-23T13:30:00.000Z world\n\
+             2026-12-23T13:30:00.000Z ls\n\
+             2026-12-23T13:30:00.000Z no-newline\n"
         );
+        clean(&dir);
+    }
+
+    #[test]
+    fn text_format_sanitizes_backspace_and_control_chars() {
+        let clock = Arc::new(ManualClock::new(Utc.with_ymd_and_hms(2026, 12, 23, 13, 30, 0).unwrap()));
+        let (mut sink, dir) = fmt_utc("s-ctrl", "prof", SessionLogFormat::Text, false, true, true, rot(), clock, 64);
+        sink.log_output(b"abc\x08\x08xy\x07\x1b[31mred\x1b[0m\n");
+        assert!(sink.shutdown(SESSION_CLOSE_TIMEOUT));
+        let content = fs::read_to_string(dir.join("prof-s-ctrl.2026-12-23T13-30-00.log")).unwrap();
+        assert_eq!(content, "2026-12-23T13:30:00.000Z axyred\n");
         clean(&dir);
     }
 
@@ -631,8 +655,8 @@ mod tests {
         assert!(sink.shutdown(SESSION_CLOSE_TIMEOUT));
         let content =
             fs::read_to_string(dir.join("prof-s-ansi.2026-12-23T13-30-00.log")).unwrap();
-        assert_eq!(content, "INFO output red
-INFO output next
+        assert_eq!(content, "red
+next
 ");
         clean(&dir);
 
@@ -657,7 +681,7 @@ INFO output next
         sink.log_input(b"echo SECRET\n");
         assert!(sink.shutdown(SESSION_CLOSE_TIMEOUT));
         let content = fs::read_to_string(dir.join("prof-s-3.2026-12-23T13-30-00.log")).unwrap();
-        assert!(content.contains("output out"));
+        assert!(content.ends_with(" out\n"));
         assert!(!content.contains("SECRET"));
         clean(&dir);
 
@@ -668,8 +692,8 @@ INFO output next
         sink2.log_input(b"in\n");
         assert!(sink2.shutdown(SESSION_CLOSE_TIMEOUT));
         let content2 = fs::read_to_string(dir2.join("prof-s-4.2026-12-23T13-30-00.log")).unwrap();
-        assert!(!content2.contains("output out"), "{content2:?}");
-        assert!(content2.contains("input in"), "{content2:?}");
+        assert!(!content2.contains("out"), "{content2:?}");
+        assert!(content2.ends_with(" in\n"), "{content2:?}");
         clean(&dir2);
     }
 
@@ -707,7 +731,7 @@ INFO output next
         }
         assert!(sink.shutdown(SESSION_CLOSE_TIMEOUT));
         let content = fs::read_to_string(dir.join("prof-s-6.2026-12-23T13-30-00.log")).unwrap();
-        assert!(content.contains("INFO output 终端😀ok"), "{content:?}");
+        assert!(content.contains("终端😀ok"), "{content:?}");
         assert!(!content.contains('\u{FFFD}'), "{content:?}");
         clean(&dir);
     }
@@ -787,8 +811,8 @@ INFO output next
         let content = fs::read_to_string(&files[0]).unwrap();
         assert_eq!(
             content,
-            "2026-12-23 13:30:00 Z INFO output hello\n\
-             2026-12-23 13:30:00 Z INFO output world\n"
+            "2026-12-23 13:30:00 Z hello\n\
+             2026-12-23 13:30:00 Z world\n"
         );
         clean(&dir);
     }
