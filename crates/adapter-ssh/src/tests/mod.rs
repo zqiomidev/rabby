@@ -65,8 +65,15 @@ const SERVER_PUB_B64: &str =
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SubsystemMode {
     Accept,
+    /// Accept the subsystem request, never send `SSH_FXP_VERSION`.
+    AcceptNoVersion,
+    /// Never reply to the subsystem request (withholds reply until client gives up).
+    Silent,
     Reject,
     Close,
+    /// Accept the subsystem request, send v3 `SSH_FXP_VERSION`, then ignore
+    /// all subsequent SFTP requests (stalled mid-session server).
+    StallAfterHandshake,
 }
 
 
@@ -285,7 +292,11 @@ impl russh::server::Handler for TestServer {
                 match msg {
                     ChannelMsg::Data { data } => {
                         state.received.lock().unwrap().extend_from_slice(&data);
-                        if write_half.data_bytes(data.to_vec()).await.is_err() {
+                        let echo = matches!(
+                            *state.subsystem_mode.lock().unwrap(),
+                            SubsystemMode::Accept
+                        );
+                        if echo && write_half.data_bytes(data.to_vec()).await.is_err() {
                             break;
                         }
                     }
@@ -336,14 +347,22 @@ impl russh::server::Handler for TestServer {
             .unwrap()
             .push(name.to_string());
         match *self.state.subsystem_mode.lock().unwrap() {
-            SubsystemMode::Accept => {
+            SubsystemMode::Accept | SubsystemMode::AcceptNoVersion => {
                 session.channel_success(channel)?;
+            }
+            SubsystemMode::Silent => {
+                // Never reply: exercises the subsystem reply timeout.
             }
             SubsystemMode::Reject => {
                 session.channel_failure(channel)?;
             }
             SubsystemMode::Close => {
                 let _ = session.close(channel);
+            }
+            SubsystemMode::StallAfterHandshake => {
+                session.channel_success(channel)?;
+                // SSH_FXP_VERSION: length=5, type=2, version=3.
+                let _ = session.data(channel, vec![0, 0, 0, 5, 2, 0, 0, 0, 3]);
             }
         }
         Ok(())

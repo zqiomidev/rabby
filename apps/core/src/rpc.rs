@@ -224,13 +224,78 @@ pub struct PluginBinding {
 
 /// Per-connection state tracked by `serve_client` and passed to
 /// [`CoreState::handle_client`].
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct ClientConnection {
     pub conn_id: u64,
     pub source: Option<ClientSource>,
     pub plugin: Option<PluginBinding>,
     /// Outbox used by bounded hook delivery (set for IPC connections).
     pub outbox: Option<Arc<ClientOutbox>>,
+}
+
+/// SFTP/SCP requests may wait on a remote subsystem (connect, handshake,
+/// channel I/O) and must never serialize terminal/SSH requests sharing the
+/// same IPC connection (the GUI uses one multiplexed connection).
+pub(crate) fn is_sftp_request(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::SftpOpen { .. }
+            | Request::SftpClose { .. }
+            | Request::SftpList { .. }
+            | Request::SftpMkdir { .. }
+            | Request::SftpRename { .. }
+            | Request::SftpDelete { .. }
+            | Request::SftpUpload { .. }
+            | Request::SftpDownload { .. }
+            | Request::SftpStageDownload { .. }
+            | Request::SftpCancel { .. }
+            | Request::SftpTransfers { .. }
+            | Request::ScpUpload { .. }
+            | Request::ScpDownload { .. }
+    )
+}
+
+/// Ordering-sensitive SFTP requests are serialized within one client
+/// connection (preserving open → list/rename/delete/transfer order), while
+/// `close`/`cancel`/`transfers` bypass the queue so cancellation and cleanup
+/// are never stuck behind a slow operation. Lifecycle isolation from
+/// concurrent SSH/terminal requests is guaranteed by Core's SFTP generations.
+fn sftp_request_serialized(request: &Request) -> bool {
+    !matches!(
+        request,
+        Request::SftpClose { .. } | Request::SftpCancel { .. } | Request::SftpTransfers { .. }
+    )
+}
+
+/// Dispatch one SFTP/SCP request off the connection read loop so a slow or
+/// stalled SFTP operation cannot block SSH terminal input/reconnect on the
+/// same connection.
+pub(crate) fn spawn_sftp_request(
+    state: &Arc<CoreState>,
+    outbox: &Arc<ClientOutbox>,
+    conn: &ClientConnection,
+    serial: &Arc<tokio::sync::Mutex<()>>,
+    id: u64,
+    request: Request,
+) {
+    let state = Arc::clone(state);
+    let outbox = Arc::clone(outbox);
+    let mut conn = conn.clone();
+    let serialized = sftp_request_serialized(&request);
+    let serial = Arc::clone(serial);
+    tokio::spawn(async move {
+        let _guard = if serialized {
+            Some(serial.lock().await)
+        } else {
+            None
+        };
+        let (side_tx, mut side_rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
+        let response = state.handle_client(id, request, &side_tx, &mut conn).await;
+        while let Ok(sidecar) = side_rx.try_recv() {
+            outbox.push_control(sidecar);
+        }
+        outbox.push_control(Message::Response { id, body: response });
+    });
 }
 
 enum PluginDecision {
