@@ -121,8 +121,6 @@ impl TriggerRuleDialog {
 pub(in crate::gpu_app) struct TriggerPanelUi {
     pub tab: TriggerTab,
     pub rule_dialog: Option<TriggerRuleDialog>,
-    pub binding_filter: String,
-    pub filter_input: Option<Entity<InputState>>,
     pub pattern_input: Option<Entity<TextareaState>>,
     pub send_input: Option<Entity<TextareaState>>,
     pub test_input: Option<Entity<TextareaState>>,
@@ -287,18 +285,6 @@ impl GuiApp {
         );
     }
 
-    pub(in crate::gpu_app) fn move_trigger_rule(
-        &mut self,
-        index: usize,
-        up: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let mut profile = self.triggers_store.profile();
-        if crate::triggers::move_rule(&mut profile.rules, index, up) {
-            self.commit_triggers_profile(profile, TriggersSaveAction::Commit, cx);
-        }
-    }
-
     pub(in crate::gpu_app) fn delete_trigger_rule(
         &mut self,
         rule_id: &str,
@@ -368,10 +354,7 @@ impl GuiApp {
         let mut body: Vec<AnyElement> = Vec::new();
         match active_tab {
             TriggerTab::Rules => body.push(self.render_trigger_rules_tab(p, &file, window, cx)),
-            TriggerTab::Binding => {
-                self.ensure_trigger_filter_input(window, cx);
-                body.push(self.render_trigger_binding_tab(p, &file, cx));
-            }
+            TriggerTab::Binding => body.push(self.render_trigger_binding_tab(p, &file, cx)),
         }
         PageShell::new(t("settings.nav.triggers"))
             .child(master_card)
@@ -401,47 +384,21 @@ impl GuiApp {
             t("settings.triggers.rules"),
             Some(add),
         )];
-        let header = div()
-            .flex()
-            .items_center()
-            .gap(p.metric_rem(MetricsKey::SpaceSm))
-            .w_full()
-            .px(p.metric_rem(MetricsKey::ListRowPaddingX))
-            .text_size(p.text_metric(MetricsKey::TextDesc))
-            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(p.text_muted)
-            .child(
-                div()
-                    .w(p.metric_rem(MetricsKey::SelectWidth))
-                    .flex_shrink_0()
-                    .child(SharedString::from(t("settings.triggers.column.name"))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(rp(0.0))
-                    .child(SharedString::from(t("settings.triggers.column.match"))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(rp(0.0))
-                    .child(SharedString::from(t("settings.triggers.column.send"))),
-            )
-            .child(
-                div()
-                    .w(p.metric_rem(MetricsKey::ToggleWidth))
-                    .flex_shrink_0()
-                    .child(SharedString::from(t("settings.triggers.column.enabled"))),
-            )
-            .child(
-                div()
-                    .w(p.metric_rem(MetricsKey::ListActionSize) * 4.0)
-                    .flex_shrink_0()
-                    .child(SharedString::from(t("settings.triggers.column.actions"))),
-            );
-        let mut card = list_card(p).child(header);
+        let columns = [
+            PanelTableColumn::Name,
+            PanelTableColumn::Content,
+            PanelTableColumn::Content,
+            PanelTableColumn::Toggle,
+            PanelTableColumn::Actions(2),
+        ];
+        let labels = [
+            t("settings.common.column.name"),
+            t("settings.common.column.match"),
+            t("settings.common.column.send"),
+            t("settings.common.column.enabled"),
+            t("settings.common.column.actions"),
+        ];
+        let mut card = list_card(p).child(panel_table_header(p, &columns, &labels));
         if file.rules.is_empty() {
             card = card.child(
                 div()
@@ -463,25 +420,6 @@ impl GuiApp {
                 let match_text = match_preview(&rule.pattern);
                 let send_text = send_preview(&rule.send, 64);
                 let enabled = rule.enabled;
-                let row_id = format!("trigger-row-{}", rule.id);
-                let up = row_icon_button(
-                    p,
-                    SharedString::from(format!("trg-up-{index}")),
-                    "chevron-up",
-                    t("settings.triggers.move_up"),
-                    false,
-                    cx,
-                    move |this, _window, cx| this.move_trigger_rule(index, true, cx),
-                );
-                let down = row_icon_button(
-                    p,
-                    SharedString::from(format!("trg-down-{index}")),
-                    "chevron-down",
-                    t("settings.triggers.move_down"),
-                    false,
-                    cx,
-                    move |this, _window, cx| this.move_trigger_rule(index, false, cx),
-                );
                 let edit = row_icon_button(
                     p,
                     SharedString::from(format!("trg-edit-{index}")),
@@ -513,68 +451,20 @@ impl GuiApp {
                         this.toggle_trigger_rule_enabled(&rule_id_toggle, cx);
                     },
                 );
-                let row = panel_row_container(p, index == 0)
-                    .id(SharedString::from(row_id))
-                    .hover(|style| style.bg(p.bg_hover))
-                    .child(
-                        div()
-                            .w(p.metric_rem(MetricsKey::SelectWidth))
-                            .flex_shrink_0()
-                            .text_size(p.text_metric(MetricsKey::TextBody))
-                            .line_height(p.text_metric(MetricsKey::LineHeightBody))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if enabled { p.text_primary } else { p.text_muted })
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .child(SharedString::from(name)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(rp(0.0))
-                            .font_family(mono_font())
-                            .text_size(p.text_metric(MetricsKey::TextDesc))
-                            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
-                            .text_color(p.text_secondary)
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .child(SharedString::from(match_text)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(rp(0.0))
-                            .font_family(mono_font())
-                            .text_size(p.text_metric(MetricsKey::TextDesc))
-                            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
-                            .text_color(p.text_muted)
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .child(SharedString::from(send_text)),
-                    )
-                    .child(
-                        div()
-                            .w(p.metric_rem(MetricsKey::ToggleWidth))
-                            .flex_shrink_0()
-                            .flex()
-                            .justify_end()
-                            .child(toggle),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(p.metric_rem(MetricsKey::SpaceXxs))
-                            .flex_shrink_0()
-                            .child(up)
-                            .child(down)
-                            .child(edit)
-                            .child(delete),
-                    )
-                    .into_any_element();
+                let actions = panel_table_actions(p, vec![edit, delete]);
+                let row = panel_table_row(
+                    p,
+                    format!("trigger-row-{}", rule.id),
+                    index == 0,
+                    &columns,
+                    vec![
+                        panel_table_text(p, name, false, !enabled, true),
+                        panel_table_text(p, match_text, true, false, false),
+                        panel_table_text(p, send_text, true, true, false),
+                        toggle,
+                        actions,
+                    ],
+                );
                 card = card.child(row);
             }
         }
@@ -594,38 +484,12 @@ impl GuiApp {
         file: &TriggersProfile,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let filter_input = self
-            .settings_ui
-            .config_panels
-            .triggers
-            .filter_input
-            .clone();
-        let search = search_input_box_with_id(p, "trg-bind-search", filter_input);
-        let query = self
-            .settings_ui
-            .config_panels
-            .triggers
-            .binding_filter
-            .trim()
-            .to_lowercase();
-        let matches = |id: &str, name: &str| {
-            query.is_empty()
-                || id.to_lowercase().contains(&query)
-                || name.to_lowercase().contains(&query)
-        };
         let mut binding_groups: Vec<PanelBindingGroup> = Vec::new();
-        let groups = self.panel_profile_groups();
-        let push_group = |key: String,
-                              name: String,
-                              dot: Option<gpui::Rgba>,
-                              sessions: Vec<(String, String)>,
-                              binding_groups: &mut Vec<PanelBindingGroup>,
-                              cx: &mut Context<GuiApp>| {
+        let build_children = |sessions: Vec<(String, String)>,
+                              cx: &mut Context<GuiApp>|
+         -> Vec<PanelBindingChild> {
             let mut children = Vec::new();
             for (id, label) in sessions {
-                if !matches(&id, &label) {
-                    continue;
-                }
                 let enabled = file.session_enabled(&id);
                 let id_for_toggle = id.clone();
                 let control = toggle_switch(
@@ -642,53 +506,43 @@ impl GuiApp {
                     control,
                 });
             }
-            if !children.is_empty() {
-                binding_groups.push(PanelBindingGroup {
-                    key,
-                    dot,
-                    name,
-                    control: None,
-                    children,
-                });
-            }
+            children
         };
-        for group in groups {
-            let sessions = self.panel_group_sessions(Some(&group.id));
-            push_group(
-                group.id.clone(),
-                group.name,
-                Some(panel_group_dot(p, &group.color)),
-                sessions,
-                &mut binding_groups,
+        for group in self.panel_profile_groups() {
+            let children = build_children(
+                self.panel_group_sessions(Some(&group.id)),
                 cx,
             );
+            if children.is_empty() {
+                continue;
+            }
+            binding_groups.push(PanelBindingGroup {
+                key: group.id.clone(),
+                dot: Some(panel_group_dot(p, &group.color)),
+                name: group.name,
+                control: None,
+                children,
+            });
         }
-        let ungrouped = self.panel_group_sessions(None);
-        push_group(
-            "__ungrouped".to_string(),
-            t("settings.common.ungrouped"),
-            None,
-            ungrouped,
-            &mut binding_groups,
-            cx,
-        );
+        let ungrouped_children = build_children(self.panel_group_sessions(None), cx);
+        if !ungrouped_children.is_empty() {
+            binding_groups.push(PanelBindingGroup {
+                key: "__ungrouped".to_string(),
+                dot: None,
+                name: t("settings.common.ungrouped"),
+                control: None,
+                children: ungrouped_children,
+            });
+        }
         let collapsed = self.settings_ui.config_panels.binding_collapsed.clone();
-        let list = panel_binding_list(
+        panel_binding_list(
             p,
             "trg",
-            t("settings.triggers.column.enabled"),
+            t("settings.common.column.enabled"),
             binding_groups,
             &collapsed,
-            Some(t("settings.triggers.no_matching_sessions")),
+            None,
             cx,
-        );
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(p.metric_rem(MetricsKey::SpaceSm))
-            .child(search)
-            .child(list)
-            .into_any_element()
+        )
     }
 }

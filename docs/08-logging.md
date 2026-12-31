@@ -32,7 +32,7 @@ related: [02-architecture, 03-profile-spec, 10-plugin-sdk]
 ## 2. 时间戳与格式
 
 - 默认 RFC 3339；`timezone: local | utc`。文本前缀 `<timestamp> <LEVEL> <component> <message>`；JSONL 字段 `ts/level/component/session_id/message`。
-- 会话日志格式：`raw`（原始输出字节）| `text` | `jsonl`；时间戳按写入块生成，不依赖文件 mtime。
+- 会话日志格式：`text`（默认）| `raw`（原始输出字节）| `jsonl`；时间戳按写入块生成，不依赖文件 mtime。
 - 内容时间戳模板 `logging.sessions.timestamp_template`（默认 `{rfc3339}`）：支持 `{rfc3339}`（含毫秒与偏移，如 `2026-12-23T21:30:00.123+08:00` / UTC 为 `Z`）、`{date}`（`YYYY-MM-DD`）、`{time}`（`HH:MM:SS`）、`{time_ms}`（`HH:MM:SS.mmm`）、`{offset}`（`+HH:MM` 或 `Z`）、`{epoch}`（Unix 秒）、`{epoch_ms}`（Unix 毫秒）；字面量可自由组合，未知变量、未闭合花括号、控制字符或超长（>128 字符）由 `profile.validate` 报 `profile.semantic.logging_timestamp_template`。`runtime.logging.timestamps` / `runtime.logging.timestamp_template` 可按 Profile 覆盖；`timezone` 始终作用于模板中所有日期/时间/偏移变量。
 - **`raw` 语义**：逐字节原样写入终端输出（不含时间戳、不跳过空行、不做换行归一化、不剥离 ANSI）；`timestamps` / `timestamp_template` / `skip_empty_lines` / `strip_ansi` 仅对 `text`/`jsonl` 生效，GUI 在 `raw` 下隐藏这些控件避免无效设置（`strip_ansi` 在 GUI 为二选一「去掉 / 不去掉」）。需要时间戳或清洗输出请选择 `text` 或 `jsonl`。
 - **ANSI/控制序列剥离**：`logging.sessions.strip_ansi`（默认 `true`）仅对 `text`/`jsonl` 生效：写入前经 `crates/logging/src/ansi.rs` 纯函数状态机移除 CSI（`ESC [` / C1 `U+009B`）、OSC（BEL/ST 终止）、DCS/SOS/PM/APC（ST 终止）及两字节/中间态 ESC 序列（如字符集 `ESC ( B`），状态跨输出块边界保持；普通文本、换行、制表符与 Unicode 原样保留。`raw` 忽略该开关并逐字节写入。
@@ -63,7 +63,7 @@ logging:
     feature_enabled: true     # 会话日志功能总开关（默认 true）；false 时不录制且关闭显式开启
     enabled: false            # 新建会话默认是否录制
     # dir: <data-root>/logs/sessions
-    format: raw               # raw | text | jsonl
+    format: text              # raw | text（默认）| jsonl
     timestamps: true          # 仅 text/jsonl 生效
     timestamp_template: "{rfc3339}"   # 时间戳模板，见 §2
     filename_template: "{profile}-{session}"  # 文件名模板，见 §2
@@ -109,11 +109,11 @@ logging:
 语义：
 
 - 默认 `enabled: true`、`scope: both`、`priority: 0`、`action: highlight`、`case_sensitive: false`、`whole_word: false`；`name` 可选（GUI 留空时取自匹配内容前 30 字符）；`id` 非空且唯一（重复后续禁用）。
-- `match_mode` 默认 `regex`（Rust `regex` 线性时间引擎，`u` Unicode 语义）或 `literal`（按字面量子串匹配，特殊字符自动转义）；`case_sensitive: false` 时按忽略大小写编译（默认）；`whole_word: true` 仅对 `literal` 生效，按 `\b...\b` 边界匹配。`pattern` ≤512 字符；空/超长/非法正则/unsafe regex（嵌套量词等灾难性回溯形态，如 `(a+)+`、`(\w+)*`、`(?:a+){2,}`、`(a|aa)+`）在 `profile.validate` 产生 `profile.semantic.logging_highlight_*`（含 `logging_highlight_unsafe`）诊断并禁用该规则，不影响其它规则；编译时同样拒绝 unsafe regex；零宽匹配忽略。列表顺序即优先级（`priority` 降序、同级配置顺序），靠前规则先占用命中区间，后续重叠匹配不再生效；GUI 上移/下移调整列表顺序（同时保持优先级一致）。
+- `match_mode` 默认 `regex`（Rust `regex` 线性时间引擎，`u` Unicode 语义）或 `literal`（按字面量子串匹配，特殊字符自动转义）；`case_sensitive: false` 时按忽略大小写编译（默认）；`whole_word: true` 仅对 `literal` 生效，按 `\b...\b` 边界匹配。`pattern` ≤512 字符；空/超长/非法正则/unsafe regex（嵌套量词等灾难性回溯形态，如 `(a+)+`、`(\w+)*`、`(?:a+){2,}`、`(a|aa)+`）在 `profile.validate` 产生 `profile.semantic.logging_highlight_*`（含 `logging_highlight_unsafe`）诊断并禁用该规则，不影响其它规则；编译时同样拒绝 unsafe regex；零宽匹配忽略。列表顺序即优先级（`priority` 降序、同级配置顺序），靠前规则先占用命中区间，后续重叠匹配不再生效；GUI 列表按配置顺序展示（不提供上移/下移操作）。
 - 内置「默认」方案 `logging.highlights` 缺省时含 8 条内置规则：IPv4 地址、版本号、ERROR/WARN/INFO/DEBUG 日志级别、时间戳、十六进制地址（`0x...`）；显式 `highlights: []` 可清空。规则与用户规则完全一致，可编辑/删除/恢复；「恢复内置规则」只还原内置默认方案及其 8 条规则，不影响用户自建方案与规则。不存在独立的隐藏内置层。
 - 命名高亮方案位于 `logging.highlight_groups.<id>`（`name`/`enabled`/`sessions`/`groups`/`rules`）；`name` 留空回退 id，`enabled: false` 可为绑定会话关闭高亮；同名/无效规则同样产生组作用域诊断。`highlight_default_group` 指向默认方案（缺省/空/`"default"`=内置默认方案；命名方案 id=该方案作为默认方案；不存在时回退内置默认方案）；有且仅有一个默认星标；当前默认的命名方案不可删除。
 - 默认方案显示名可由 `logging.highlight_default_name` 配置：空/缺省回退 GUI 本地化「默认组 / Default group」；非空须非空白、≤64 字符且无控制字符（`profile.semantic.logging_highlight_default_name`）。
-- **终端高亮三层启用**（issue #32 功能三）：① `logging.highlights_enabled` 模块总开关；② `logging.highlight_enabled_profiles` 按 profile 显式开启（默认全关，含内置/SSH 导入 profile；绑定 UI 可搜索）；③ 每个 profile 通过 `logging.highlight_bindings` 选择方案（缺省/`"default"` 跟随全局默认方案）且解析后的方案至少有一条启用且可生效（非空样式）的规则。仅三层同时满足才为该会话挂载中间件；任意一层关闭即先冲刷 carry 尾部再从会话中间件链移除，零残留。配置/方案/规则/绑定变更热替换编译规则并保留流状态；会话重连为新 stream 重置高亮状态并清理旧残留；会话重载/配置同步同样热更新。
+- **终端高亮三层启用**（issue #32 功能三）：① `logging.highlights_enabled` 模块总开关；② `logging.highlight_enabled_profiles` 按 profile 显式开启（默认全关，含内置/SSH 导入 profile）；③ 每个 profile 通过 `logging.highlight_bindings` 选择方案（缺省/`"default"` 跟随全局默认方案）且解析后的方案至少有一条启用且可生效（非空样式）的规则。仅三层同时满足才为该会话挂载中间件；任意一层关闭即先冲刷 carry 尾部再从会话中间件链移除，零残留。配置/方案/规则/绑定变更热替换编译规则并保留流状态；会话重连为新 stream 重置高亮状态并清理旧残留；会话重载/配置同步同样热更新。
 - **终端输出流管线**：中间件挂在 `SessionMiddleware` 末端，只观察/改写显示输出流；UTF-8 按完整码点解码（跨块多字节字符/emoji/生僻字不切坏）；ANSI 分词器把输出拆为文本段与控制序列，控制序列原样透传并喂给 SGR/全屏状态机，仅文本段参与匹配。无命中且无暂存时原样转发原始字节（不重编码）；命中注入顺序为「高亮 SGR（真彩色前景 38;2、背景 48;2、粗体 1、下划线 4 等）→ 命中文本 → `ESC[0m` → 精确恢复原 SGR 状态」。SGR 状态机完整跟踪粗体/暗淡/斜体/下划线/双下划线/样式下划线/闪烁/快速闪烁/上划线/上下标/反显/隐藏/删除线及前景/背景/下划线色（16/256/真彩色与冒号子参数）。规则样式沿用 `truecolor` 颜色；`token:` 颜色在 Core 流式注入中无法解析时跳过颜色属性（其余属性仍生效）。
 - **性能与安全保护**：所有规则合并为 anyMatch 预筛（无可能命中时跳过逐条扫描）；正则模式最长 512 字符；unsafe regex 保存与编译双重拒绝；含用户正则的规则集遇到 >2048 字符文本段直接原样透传；纯字面量规则集长段使用滑动窗口（2048 字符核心 + 512 字符上下文）；单次处理超过 8ms 预算时降级为 2 秒透传（仅维护 SGR/全屏状态机）。输出块末尾不完整转义/未结束文本运行暂存到 carry（上限 8KB，按字素边界切割；不完整 UTF-8 拼接完整后再匹配），行结束 `\n`/`\r` 与控制字符立即冲刷；默认文本暂存 16ms、未完成转义 50ms 兜底刷新（到期限通过正常匹配冲刷，不吞输出）。检测 `?1049h`/`?47h`/`?1047h` 及其 `l` 序列，全屏程序运行期间暂停匹配并原样透传，退出后恢复。单条规则非法只跳过该规则；处理异常重置流状态并原样转发暂存+原始数据。
 - **日志展示层高亮**：`resolve_highlight_rules_for` 仍服务于日志/展示层规则解析（沿用旧的 `highlight_disabled_sessions`/`highlight_disabled_groups` 与按组绑定语义）；GUI 终端渲染不再对终端输出做 paint-time 二次叠加，避免与流式注入重复并确保全屏暂停语义。

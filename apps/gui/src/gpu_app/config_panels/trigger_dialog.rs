@@ -17,32 +17,6 @@ use crate::triggers::{
 };
 
 impl GuiApp {
-    pub(super) fn ensure_trigger_filter_input(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.settings_ui.config_panels.triggers.filter_input.is_some() {
-            return;
-        }
-        let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t("settings.triggers.search_placeholder"))
-        });
-        let subscription = cx.subscribe_in(
-            &input,
-            window,
-            |this, input, event, _window, cx| {
-                if matches!(event, BaseInputEvent::Change) {
-                    this.settings_ui.config_panels.triggers.binding_filter =
-                        input.read(cx).value().to_string();
-                    cx.notify();
-                }
-            },
-        );
-        self.subscriptions.push(subscription);
-        self.settings_ui.config_panels.triggers.filter_input = Some(input);
-    }
-
     fn ensure_trigger_dialog_textareas(
         &mut self,
         window: &mut Window,
