@@ -5,7 +5,7 @@ summary: "仅 SSH 会话的 Core SFTP v3 与 SCP v1 后端、RPC/事件/错误�
 type: spec
 status: current
 order: 15
-updated: 2026-12-30
+updated: 2027-01-01
 tags: [sftp, scp, ssh, gui, cli, mcp, transfer]
 related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-design]
 ---
@@ -50,8 +50,10 @@ related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-de
 
 - 事件：`Event::SftpTransferProgress(SftpTransferInfo)`，含 `session_id/transfer_id/direction/source/target/transferred/total/state/error_code/error_message`，按 150 ms 节流发送，完成/失败/取消立即发送终态；不含任何秘密。
 - 稳定错误码：`sftp_unavailable`、`sftp_connect_failed`、`sftp_invalid_path`、`sftp_not_found`、`sftp_permission_denied`、`sftp_conflict`、`sftp_cancelled`、`sftp_io_error`、`sftp_unsupported`、`sftp_protocol_error`、`sftp_connection_lost`、`sftp_limit_exceeded`。
-  - `SftpSession::connect` 显式等待 `request_subsystem("sftp")` 的 `CHANNEL_SUCCESS` / `CHANNEL_FAILURE` 回复（`russh` 只负责发送请求，回复通过 `ChannelMsg` 到达）：收到 `Failure`，或通道在回复前立即 `Eof`/`Close`/关闭时，统一映射为 `sftp_unsupported`（不落入 `ssh_session_failed` / `sftp_connection_lost` 或耗尽连接超时）；消息明确说明远程服务器未启用 SFTP 并提示改用 `rabby scp`（CLI）或 `scp_upload`/`scp_download`（MCP），不含任何秘密。
-  - 连接链/TCP/握手/认证/打开通道/SFTP 握手失败、子系统回复等待超时与整体连接超时统一映射为 `sftp_connect_failed`（与 `sftp_unsupported` 区分）；SFTP v3 版本过低等协议级不支持仍为 `sftp_unsupported`。
+  - `SftpSession::connect` 显式等待 `request_subsystem("sftp")` 的 `CHANNEL_SUCCESS` / `CHANNEL_FAILURE` 回复（`russh` 只负责发送请求，回复通过 `ChannelMsg` 到达）：收到 `Failure`，或通道在回复前立即 `Eof`/`Close`/关闭时，统一映射为 `sftp_unsupported`（不落入 `ssh_session_failed` / `sftp_connection_lost` 或耗尽连接超时）；消息明确说明远程服务器未启用 SFTP 并提示改用 `rabby scp`（CLI）或 `scp_upload`/`scp_download`（MCP），不含任何秘密。失败路径显式断开已建立的 SSH/跳板连接（500 ms 上限）释放服务端资源。
+  - 连接链/TCP/握手/认证/打开通道/SFTP 版本握手失败、子系统回复等待超时（5 s）、SFTP 版本握手超时（5 s）与整体连接超时统一映射为 `sftp_connect_failed`（与 `sftp_unsupported` 区分）；SFTP v3 版本过低等协议级不支持仍为 `sftp_unsupported`。
+  - 已建立会话后的每个 SFTP 通道请求/有界 READ 窗口均受 5 s 操作超时约束：超时或通道 I/O/协议损坏会立即关闭该客户端流（后续请求立即返回 `sftp_connection_lost`，不再等待通道锁）；`SftpManager` 移除并断开失效缓存会话，避免死连接长期占用锁或资源。
+  - **SSH 主链路不阻塞**：Core IPC 连接将 `sftp.*` / `scp.*` 请求从连接读循环中分离执行（同连接内排序敏感的 SFTP 请求串行，`sftp.close`/`sftp.cancel`/`sftp.transfers` 可绕过排队），因此 SFTP 建连、握手卡住或超时不会阻塞同一 GUI 连接上的 `session.input`/`session.resize`/`session.reconnect` 等 SSH 终端请求。`SftpManager` 以每会话 generation 隔离并发 `session.close`/`session.reconnect`：过期的 SFTP 建连结果既不会写回连接缓存，也不会写入 `sftp_unsupported` 负缓存；`close_session` 递增 generation 并取消传输、断开连接、清理 staging。
   - Core `SftpManager` 对返回 `sftp_unsupported` 的会话做负缓存：后续 `sftp.open`/`sftp.list` 等操作立即返回同一稳定码与消息，不再重复连接；会话关闭或重连（`session.close` / `session.reconnect` 触发的 `close_session`）清除缓存，允许重试。
 
 ## 5. 传输、并发与冲突
@@ -78,7 +80,7 @@ related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-de
 
 ## 8. 测试矩阵与限制
 
-- 单测：`rabby-adapter-ssh` SFTP v3 帧编解码/路径安全/mode 字符串/状态映射，以及进程内 russh 服务器模拟的 `subsystem` 拒绝/提前关闭 → `sftp_unsupported` 与连接失败 → `sftp_connect_failed`；`rabby-core` SFTP RPC 路由、错误码、`sftp_unsupported` 负缓存与关闭/重连清除、秘密不泄漏、生命周期清理；`rabby-gui` 状态栏条件/顺序、不支持会话的本地化提示与禁用段/重连重置、侧栏状态机、拖拽 API 接线、i18n 与令牌源码守护；CLI/MCP 结构化错误码与 `rabby scp` 提示。
+- 单测：`rabby-adapter-ssh` SFTP v3 帧编解码/路径安全/mode 字符串/状态映射，以及进程内 russh 服务器模拟的 `subsystem` 拒绝/提前关闭 → `sftp_unsupported`、无回复/无版本握手在连接超时内有界失败 → `sftp_connect_failed`、握手后停止响应 → 操作超时并毒化客户端（后续请求立即 `sftp_connection_lost`）；`rabby-core` SFTP RPC 路由、错误码、`sftp_unsupported` 负缓存与关闭/重连清除、秘密不泄漏、生命周期清理；`rabby-gui` 状态栏条件/顺序、不支持会话的本地化提示与禁用段/重连重置、侧栏状态机、拖拽 API 接线、i18n 与令牌源码守护；CLI/MCP 结构化错误码与 `rabby scp` 提示。本地 WSL 同连接探针（临时脚本，仅本地 sshd）验证：卡住的 `sftp.open` 期间同一 IPC 连接上的 `session.input`、`session.list`、`session.reconnect` 响应保持毫秒级（修复前被串行阻塞约 8 s），`sftp.open` 在 5 s 握手超时后返回 `sftp_connect_failed`。
 - 真机 GUI e2e：`connections` 模块在真实 SSH 会话内验证 `status-sftp` 按钮、侧栏打开（刷新/新建目录控件）、经同一会话列出远端主目录与关闭；拖入上传/拖出下载（含 staging 预取时序）尚未纳入真机 e2e 自动化；符号链接不跟随、不递归；不提供文件权限修改与远程终端命令执行。
 - **SFTP 不支持场景（真实 WSL 复现与复跑）**：`scripts/runtime/run-sftp-unsupported-e2e.sh` 在 WSL `Ubuntu-24.04` 启动独立临时 sshd（默认端口 2224，配置显式**不含** `Subsystem sftp`，不干扰共享 2222/2223；不修改系统 sshd 配置，退出时按临时 PID 停止并删除目录），以临时 `RABBY_DATA_DIR`/Profile 启动 Core：先正常打开 SSH 终端会话，再调用 `rabby sftp open <session_id>` 并要求无头清理（不启动 GUI）。真实复现（合并前分支，实测）：OpenSSH 服务端在收到子系统请求后立即回复 `subsystem request failed`（sshd 日志 `subsystem request for sftp ... failed, subsystem not found`），但当前 `russh 0.67.1` 的 `Channel::request_subsystem` 仅发送请求不等待确认，客户端随后等待 `SSH_FXP_VERSION` 直至 `connect_timeout_seconds`（测试配置 8s），表现为 `code=ssh_connect_failed`、`message=SSH connection to 127.0.0.1:2224 failed: SFTP connection setup timed out after 8s`、耗时约 8.1s。合并 `sftp_unsupported` 映射后，脚本默认断言稳定错误码 `sftp_unsupported`、错误消息友好（非空、≤512 字符、提及 SFTP/subsystem、无 panic/backtrace/内部调试信息）、错误/CLI stderr/Core 日志不泄漏私钥且 SSH 会话仍存活；复跑：`cargo build -p rabby-core -p rabby-cli && bash scripts/runtime/run-sftp-unsupported-e2e.sh`（`EXPECT_CODE=ssh_connect_failed` 可观察合并前行为；`KEEP_TMP=1` / `KEEP_SSHD=1` 保留现场，结束前确认 2224 端口与临时目录已清理）。
 

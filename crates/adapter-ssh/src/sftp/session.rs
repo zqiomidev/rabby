@@ -12,7 +12,7 @@ use rabby_secrets::SecretResolver;
 use russh::client::Handle;
 use russh::ChannelMsg;
 
-use super::client::SftpClient;
+use super::client::{SftpClient, DEFAULT_OPERATION_TIMEOUT};
 use crate::{
     establish_chain, AdapterError, ClientHandler, SshSpawnSpec,
 };
@@ -23,6 +23,16 @@ use crate::forward;
 /// bounds the whole setup; this shorter bound turns a silent server into a
 /// deterministic `sftp_connect_failed` instead of consuming the full timeout.
 const SUBSYSTEM_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Upper bound for waiting on the SFTP `SSH_FXP_VERSION` handshake after the
+/// subsystem request was accepted. A server that accepts `sftp` but never
+/// speaks SFTP fails fast as `sftp_connect_failed` instead of holding the
+/// connection until the outer connect timeout.
+const SFTP_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Bound for best-effort disconnect during cleanup so a wedged peer can never
+/// stall session reconnect/close.
+const DISCONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// An open SFTP subsystem bound to one SSH connection chain.
 pub struct SftpSession {
@@ -82,14 +92,96 @@ async fn wait_subsystem_reply(
     }
 }
 
+async fn disconnect_chain(session: &Handle<ClientHandler>, jumps: &[Arc<Handle<ClientHandler>>]) {
+    let _ = tokio::time::timeout(
+        DISCONNECT_TIMEOUT,
+        session.disconnect(russh::Disconnect::ByApplication, "", "en"),
+    )
+    .await;
+    for jump in jumps {
+        let _ = tokio::time::timeout(
+            DISCONNECT_TIMEOUT,
+            jump.disconnect(russh::Disconnect::ByApplication, "", "en"),
+        )
+        .await;
+    }
+}
+
+/// Open the `sftp` subsystem channel and complete the SFTP version handshake.
+async fn open_sftp_client(
+    session: &Arc<Handle<ClientHandler>>,
+    host: &str,
+    port: u16,
+    operation_timeout: Duration,
+) -> Result<SftpClient, AdapterError> {
+    let mut channel = session
+        .channel_open_session()
+        .await
+        .map_err(|e| AdapterError::SftpConnect {
+            host: host.to_string(),
+            port,
+            detail: format!("opening SFTP channel failed: {e}"),
+        })?;
+    channel
+        .request_subsystem(true, "sftp")
+        .await
+        .map_err(|e| AdapterError::SftpConnect {
+            host: host.to_string(),
+            port,
+            detail: format!("requesting sftp subsystem failed: {e}"),
+        })?;
+    wait_subsystem_reply(&mut channel, host, port).await?;
+    let stream = channel.into_stream();
+    let handshake = SftpClient::new_with_timeout(stream, operation_timeout);
+    match tokio::time::timeout(SFTP_HANDSHAKE_TIMEOUT, handshake).await {
+        Ok(Ok(client)) => Ok(client),
+        Ok(Err(e)) => match e {
+            AdapterError::Sftp { code, message } if code == "sftp_unsupported" => {
+                Err(AdapterError::Sftp { code, message })
+            }
+            AdapterError::Sftp { code, message } if code == "sftp_protocol_error" => {
+                Err(AdapterError::Sftp { code, message })
+            }
+            other => Err(AdapterError::SftpConnect {
+                host: host.to_string(),
+                port,
+                detail: format!("SFTP handshake failed: {other}"),
+            }),
+        },
+        Err(_) => Err(AdapterError::SftpConnect {
+            host: host.to_string(),
+            port,
+            detail: "timed out waiting for the SFTP version handshake".into(),
+        }),
+    }
+}
+
 impl SftpSession {
     /// Establish an independent SSH connection and open the `sftp` subsystem.
     ///
     /// The whole setup is bounded by `spec.connect_timeout`. On any failure
-    /// the partially established SSH handles are disconnected.
+    /// the partially established SSH handles are explicitly disconnected so
+    /// server-side sessions/channels are released promptly.
     pub async fn connect(
         spec: &SshSpawnSpec,
         resolver: &SecretResolver,
+    ) -> Result<Self, AdapterError> {
+        Self::connect_inner(spec, resolver, DEFAULT_OPERATION_TIMEOUT).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn connect_with_operation_timeout(
+        spec: &SshSpawnSpec,
+        resolver: &SecretResolver,
+        operation_timeout: Duration,
+    ) -> Result<Self, AdapterError> {
+        Self::connect_inner(spec, resolver, operation_timeout).await
+    }
+
+    async fn connect_inner(
+        spec: &SshSpawnSpec,
+        resolver: &SecretResolver,
+        operation_timeout: Duration,
     ) -> Result<Self, AdapterError> {
         let host = spec.host.clone();
         let port = spec.port;
@@ -101,39 +193,13 @@ impl SftpSession {
                     port,
                     detail: e.to_string(),
                 })?;
-            let mut channel = chain
-                .session
-                .channel_open_session()
-                .await
-                .map_err(|e| AdapterError::SftpConnect {
-                    host: host.clone(),
-                    port,
-                    detail: format!("opening SFTP channel failed: {e}"),
-                })?;
-            channel
-                .request_subsystem(true, "sftp")
-                .await
-                .map_err(|e| AdapterError::SftpConnect {
-                    host: host.clone(),
-                    port,
-                    detail: format!("requesting sftp subsystem failed: {e}"),
-                })?;
-            wait_subsystem_reply(&mut channel, &host, port).await?;
-            let stream = channel.into_stream();
-            let client = SftpClient::new(stream).await.map_err(|e| match e {
-                AdapterError::Sftp { code, message } if code == "sftp_unsupported" => {
-                    AdapterError::Sftp { code, message }
+            match open_sftp_client(&chain.session, &host, port, operation_timeout).await {
+                Ok(client) => Ok((Arc::new(client), chain)),
+                Err(error) => {
+                    disconnect_chain(&chain.session, &chain.jumps).await;
+                    Err(error)
                 }
-                AdapterError::Sftp { code, message } if code == "sftp_protocol_error" => {
-                    AdapterError::Sftp { code, message }
-                }
-                other => AdapterError::SftpConnect {
-                    host: host.clone(),
-                    port,
-                    detail: format!("SFTP handshake failed: {other}"),
-                },
-            })?;
-            Ok::<_, AdapterError>((Arc::new(client), chain))
+            }
         };
         match tokio::time::timeout(spec.connect_timeout, setup).await {
             Ok(Ok((client, chain))) => Ok(Self {
@@ -160,15 +226,7 @@ impl SftpSession {
 
     /// Close the SFTP SSH connection and all jump hops.
     pub async fn disconnect(&self) {
-        let _ = self
-            .session
-            .disconnect(russh::Disconnect::ByApplication, "", "en")
-            .await;
-        for jump in &self.jumps {
-            let _ = jump
-                .disconnect(russh::Disconnect::ByApplication, "", "en")
-                .await;
-        }
+        disconnect_chain(&self.session, &self.jumps).await;
     }
 }
 
