@@ -111,10 +111,13 @@ pub(in crate::gpu_app) enum PanelDropdown {
     LogScope,
     CmdNewline,
     LogStripAnsi,
+    HlGroup(String),
     HlSession(String),
     CmdGroup(String),
     CmdSession(String),
     TriggerPreset,
+    TriggerMatchType,
+    TriggerMatchStart,
 }
 
 /// Copy anchor key for panel dropdown triggers (the shared `anchored_select`

@@ -450,14 +450,30 @@ impl GuiApp {
                             .gap(p.metric_rem(MetricsKey::SpaceXxs))
                             .children(leading_children)
                             .into_any_element();
-                        let name_cell = panel_table_text(p, name, false, !rule_enabled, true);
+                        let name_cell = panel_table_text(
+                            p,
+                            format!("hl-rule-name-{idx}"),
+                            name.clone(),
+                            name,
+                            false,
+                            !rule_enabled,
+                            true,
+                        );
                         let mut content = div()
                             .flex()
                             .items_center()
                             .gap(p.metric_rem(MetricsKey::SpaceXxs))
                             .min_w(rp(0.0))
                             .w_full()
-                            .child(panel_table_text(p, pattern_preview, true, true, false));
+                            .child(panel_table_text(
+                                p,
+                                format!("hl-rule-match-{idx}"),
+                                pattern_preview,
+                                rule.pattern.clone(),
+                                true,
+                                true,
+                                false,
+                            ));
                         if rule.match_mode == HighlightMatchMode::Regex {
                             content = content.child(badge(
                                 ".*",
@@ -543,19 +559,32 @@ impl GuiApp {
                 let groups = self.panel_profile_groups();
                 let mut binding_groups: Vec<PanelBindingGroup> = Vec::new();
                 for group in groups {
-                    let mut children = Vec::new();
-                    for (id, name) in self.panel_group_sessions(Some(&group.id)) {
-                        let control = self.highlight_binding_control(p, &id, &open_kind, cx);
-                        children.push(PanelBindingChild { name, control });
-                    }
-                    if children.is_empty() {
+                    let sessions = self.panel_group_sessions(Some(&group.id));
+                    if sessions.is_empty() {
                         continue;
                     }
+                    let profile_ids: Vec<String> =
+                        sessions.iter().map(|(id, _)| id.clone()).collect();
+                    let mut children = Vec::new();
+                    for (id, name) in &sessions {
+                        let control = self.highlight_binding_control(p, id, &open_kind, cx);
+                        children.push(PanelBindingChild {
+                            name: name.clone(),
+                            control,
+                        });
+                    }
+                    let group_control = self.highlight_binding_group_control(
+                        p,
+                        &group.id,
+                        &profile_ids,
+                        &open_kind,
+                        cx,
+                    );
                     binding_groups.push(PanelBindingGroup {
                         key: group.id.clone(),
                         dot: Some(panel_group_dot(p, &group.color)),
                         name: group.name,
-                        control: None,
+                        control: Some(group_control),
                         children,
                     });
                 }
@@ -717,21 +746,7 @@ impl GuiApp {
             .get(profile_id)
             .map(|id| id.trim().to_string())
             .filter(|id| !id.is_empty() && id != rabby_logging::DEFAULT_HIGHLIGHT_GROUP);
-        let label = match bound.as_deref().and_then(|id| {
-            self.settings.highlight_groups.get(id).map(|cfg| {
-                if cfg.name.trim().is_empty() {
-                    id.to_string()
-                } else {
-                    cfg.name.clone()
-                }
-            })
-        }) {
-            Some(name) => name,
-            None => t_args(
-                "settings.highlights.default_scheme_option",
-                &[("name", self.highlight_default_group_name())],
-            ),
-        };
+        let label = self.highlight_scheme_label(bound.as_deref());
         let kind = PanelDropdown::HlSession(profile_id.to_string());
         let select = self.panel_select_state(
             p,
@@ -768,6 +783,90 @@ impl GuiApp {
             .child(select)
             .child(toggle)
             .into_any_element()
+    }
+
+    /// Group-level highlight binding control: scheme select + enable toggle
+    /// applied to every profile in a profile group.
+    pub(super) fn highlight_binding_group_control(
+        &self,
+        p: &Palette,
+        group_key: &str,
+        profile_ids: &[String],
+        open_kind: &Option<PanelDropdown>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let common = highlight_common_binding_scheme(&self.settings, profile_ids);
+        let label = self.highlight_scheme_label(common.as_deref());
+        let kind = PanelDropdown::HlGroup(group_key.to_string());
+        let select = self.panel_select_state(
+            p,
+            format!("hl-bind-group-scheme-{group_key}"),
+            label,
+            kind.clone(),
+            open_kind.as_ref() == Some(&kind),
+            false,
+            Some(
+                p.metric(MetricsKey::SelectWidth)
+                    - p.metric(MetricsKey::ToggleWidth)
+                    - p.metric(MetricsKey::SpaceXs),
+            ),
+            cx,
+        );
+        let enabled = !profile_ids.is_empty()
+            && profile_ids
+                .iter()
+                .all(|id| highlight_profile_enabled(&self.settings, id));
+        let ids = profile_ids.to_vec();
+        let toggle = toggle_switch(
+            SharedString::from(format!("hl-bind-group-enable-{group_key}")),
+            p,
+            enabled,
+            cx,
+            move |this, cx| {
+                let next = !enabled;
+                let mut changed = false;
+                for id in &ids {
+                    changed |= set_highlight_profile_enabled(&mut this.settings, id, next);
+                }
+                if changed {
+                    this.commit_highlights(cx);
+                }
+            },
+        );
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(p.metric_rem(MetricsKey::SpaceXs))
+            .child(select)
+            .child(toggle)
+            .into_any_element()
+    }
+}
+
+/// Common scheme binding shared by all profiles in a group (`None` = default
+/// scheme or mixed bindings).
+pub(super) fn highlight_common_binding_scheme(
+    settings: &crate::workspace_config::GuiSettings,
+    profile_ids: &[String],
+) -> Option<String> {
+    let values: Vec<Option<String>> = profile_ids
+        .iter()
+        .map(|id| {
+            settings
+                .highlight_bindings
+                .get(id)
+                .map(|value| value.trim().to_string())
+                .filter(|value| {
+                    !value.is_empty() && value != rabby_logging::DEFAULT_HIGHLIGHT_GROUP
+                })
+        })
+        .collect();
+    let first = values.first()?.clone();
+    if values.iter().all(|value| value == &first) {
+        first
+    } else {
+        None
     }
 }
 

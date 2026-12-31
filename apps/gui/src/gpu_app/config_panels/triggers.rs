@@ -270,6 +270,22 @@ impl GuiApp {
         self.commit_triggers_profile(profile, TriggersSaveAction::Commit, cx);
     }
 
+    pub(in crate::gpu_app) fn set_trigger_sessions_enabled(
+        &mut self,
+        profile_ids: &[String],
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if profile_ids.is_empty() {
+            return;
+        }
+        let mut profile = self.triggers_store.profile();
+        for id in profile_ids {
+            profile.set_session_enabled(id, enabled);
+        }
+        self.commit_triggers_profile(profile, TriggersSaveAction::Commit, cx);
+    }
+
     pub(in crate::gpu_app) fn toggle_trigger_session(
         &mut self,
         profile_id: &str,
@@ -419,6 +435,8 @@ impl GuiApp {
                 let name = rule_display_name(rule);
                 let match_text = match_preview(&rule.pattern);
                 let send_text = send_preview(&rule.send, 64);
+                let pattern_tip = rule.pattern.clone();
+                let send_tip = rule.send.clone();
                 let enabled = rule.enabled;
                 let edit = row_icon_button(
                     p,
@@ -458,9 +476,33 @@ impl GuiApp {
                     index == 0,
                     &columns,
                     vec![
-                        panel_table_text(p, name, false, !enabled, true),
-                        panel_table_text(p, match_text, true, false, false),
-                        panel_table_text(p, send_text, true, true, false),
+                        panel_table_text(
+                            p,
+                            format!("trg-name-{index}"),
+                            name.clone(),
+                            name,
+                            false,
+                            !enabled,
+                            true,
+                        ),
+                        panel_table_text(
+                            p,
+                            format!("trg-match-{index}"),
+                            match_text,
+                            pattern_tip,
+                            true,
+                            false,
+                            false,
+                        ),
+                        panel_table_text(
+                            p,
+                            format!("trg-send-{index}"),
+                            send_text,
+                            send_tip,
+                            true,
+                            true,
+                            false,
+                        ),
                         toggle,
                         actions,
                     ],
@@ -509,18 +551,28 @@ impl GuiApp {
             children
         };
         for group in self.panel_profile_groups() {
-            let children = build_children(
-                self.panel_group_sessions(Some(&group.id)),
-                cx,
-            );
-            if children.is_empty() {
+            let sessions = self.panel_group_sessions(Some(&group.id));
+            if sessions.is_empty() {
                 continue;
             }
+            let profile_ids: Vec<String> = sessions.iter().map(|(id, _)| id.clone()).collect();
+            let all_enabled = profile_ids.iter().all(|id| file.session_enabled(id));
+            let children = build_children(sessions, cx);
+            let ids_for_toggle = profile_ids.clone();
+            let group_toggle = toggle_switch(
+                SharedString::from(format!("trg-bind-group-toggle-{}", group.id)),
+                p,
+                all_enabled,
+                cx,
+                move |this, cx| {
+                    this.set_trigger_sessions_enabled(&ids_for_toggle, !all_enabled, cx);
+                },
+            );
             binding_groups.push(PanelBindingGroup {
                 key: group.id.clone(),
                 dot: Some(panel_group_dot(p, &group.color)),
                 name: group.name,
-                control: None,
+                control: Some(group_toggle),
                 children,
             });
         }

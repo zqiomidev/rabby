@@ -169,7 +169,7 @@ impl PanelTableColumn {
                     + p.metric(MetricsKey::IconSizeInline)
                     + p.metric(MetricsKey::SpaceSm),
             )),
-            Self::Name => Some(p.metric_rem(MetricsKey::SelectWidth)),
+            Self::Name => Some(p.metric_rem(MetricsKey::ControlWidthNumeric)),
             Self::Content => None,
             Self::Toggle => Some(p.metric_rem(MetricsKey::ToggleWidth)),
             Self::Actions(count) => {
@@ -220,12 +220,13 @@ pub(in crate::gpu_app) fn panel_table_header(
         .w_full()
         .h(p.metric_rem(MetricsKey::ListGroupHeight))
         .px(p.metric_rem(MetricsKey::ListRowPaddingX))
+        .bg(p.bg_active)
         .border_b(p.metric_rem(MetricsKey::BorderWidth))
-        .border_color(p.border_subtle)
+        .border_color(p.border_default)
         .text_size(p.text_metric(MetricsKey::TextDesc))
         .line_height(p.text_metric(MetricsKey::LineHeightDesc))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(p.text_muted);
+        .text_color(p.text_secondary);
     for (column, label) in columns.iter().zip(labels.iter()) {
         row = row.child(panel_table_cell(
             p,
@@ -266,12 +267,17 @@ pub(in crate::gpu_app) fn panel_table_row(
 /// muted color (content columns).
 pub(in crate::gpu_app) fn panel_table_text(
     p: &Palette,
+    id: impl Into<SharedString>,
     text: impl Into<String>,
+    tooltip: impl Into<String>,
     mono: bool,
     muted: bool,
     primary: bool,
 ) -> AnyElement {
+    let text = text.into();
+    let tooltip = tooltip.into();
     let mut el = div()
+        .id(id.into())
         .flex_1()
         .min_w(rp(0.0))
         .overflow_hidden()
@@ -292,7 +298,12 @@ pub(in crate::gpu_app) fn panel_table_text(
     if mono {
         el = el.font_family(mono_font());
     }
-    el.child(SharedString::from(text.into())).into_any_element()
+    let el = el.child(SharedString::from(text));
+    if tooltip.is_empty() {
+        el.into_any_element()
+    } else {
+        tip_wrap(el, tooltip, p).into_any_element()
+    }
 }
 
 /// Right-aligned action button group used in the `Actions` column.

@@ -943,7 +943,6 @@ settings:
     copy_group: "复制方案"
     copy_suffix: " 副本"
     copied: "已复制方案"
-    default_scheme_option: "★ 默认方案（%{name}）"
     clear_color: "清除颜色"
     invalid_unsafe_regex: "正则存在嵌套量词等灾难性回溯风险，请改写表达式（例如 (a+)+）"
     binding_column: "方案 / 启用"

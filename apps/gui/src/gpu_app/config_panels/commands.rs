@@ -392,7 +392,15 @@ impl GuiApp {
                             .gap(p.metric_rem(MetricsKey::SpaceXxs))
                             .min_w(rp(0.0))
                             .w_full()
-                            .child(panel_table_text(p, name, false, sleeping, true));
+                            .child(panel_table_text(
+                                p,
+                                format!("cmd-name-{idx}"),
+                                name.clone(),
+                                name,
+                                false,
+                                sleeping,
+                                true,
+                            ));
                         if sleeping {
                             name_cell = name_cell.child(badge(
                                 t("settings.quick_commands.sleeping"),
@@ -423,7 +431,15 @@ impl GuiApp {
                             &columns,
                             vec![
                                 name_cell.into_any_element(),
-                                panel_table_text(p, description, true, true, false),
+                                panel_table_text(
+                                    p,
+                                    format!("cmd-desc-{idx}"),
+                                    description.clone(),
+                                    description,
+                                    true,
+                                    true,
+                                    false,
+                                ),
                                 toggle,
                                 actions,
                             ],
