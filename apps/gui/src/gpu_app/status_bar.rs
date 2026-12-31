@@ -296,6 +296,30 @@ impl GuiApp {
             &p,
         );
 
+        // Optional FPS readout (`app.show_fps`) sits next to the traffic rates;
+        // it is a read-only indicator and never requests repaints itself.
+        let fps_segment = self.show_fps.then(|| {
+            let fps = self.fps_meter.current();
+            tip(
+                div()
+                    .id("status-fps")
+                    .flex()
+                    .items_center()
+                    .h_full()
+                    .px(p.metric_rem(MetricsKey::ListRowPaddingX))
+                    .flex_shrink_0()
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .text_color(p.text_secondary)
+                    .child(SharedString::from(t_args(
+                        "statusbar.fps",
+                        &[("fps", fps.to_string())],
+                    ))),
+                t("statusbar.fps_tip"),
+                &p,
+            )
+            .into_any_element()
+        });
+
         // Native command-bar toggle (order 30) + native logging recording
         // segment (order 40), followed by external plugin data contributions.
         // Each native segment is omitted entirely when its feature master
@@ -423,6 +447,7 @@ impl GuiApp {
             .children(target_seg)
             .child(div().flex_1().min_w(p.metric_rem(MetricsKey::SpaceXs)))
             .child(stats_group)
+            .children(fps_segment)
             .children(plugin_more)
             .children(plugin_segments)
             .children(serial_baud_action)

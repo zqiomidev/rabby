@@ -44,6 +44,28 @@ impl GuiApp {
             ),
             _ => false,
         };
+        let event_reason = match &event {
+            ClientEvent::Connection(_) => "connection",
+            ClientEvent::RequestError { .. } => "request_error",
+            ClientEvent::CoreLaunch(_) => "core_launch",
+            ClientEvent::Response { .. } => "ipc_response",
+            ClientEvent::Event(ev) => match ev {
+                Event::TerminalDelta(_) | Event::TerminalDeltaShm { .. } => "delta",
+                Event::SessionCreated(_) => "session_created",
+                Event::SessionRenamed { .. } => "session_renamed",
+                Event::SessionStateChanged { .. } => "session_state",
+                Event::TerminalResync { .. } => "delta_resync",
+                Event::TerminalTitleChanged { .. } => "title_changed",
+                Event::TerminalBell { .. } => "bell",
+                Event::ProfileChanged { .. } => "profile_changed",
+                Event::ProfileDiagnostics { .. } => "profile_diagnostics",
+                Event::HookEvent(_) => "hook",
+                Event::SyncStatus(_) => "sync_status",
+                Event::SftpTransferProgress(_) => "sftp_progress",
+                Event::CoreShutdown => "core_shutdown",
+            },
+        };
+        let mut notify_reason = event_reason;
         match event {
             ClientEvent::Connection(status) => self.handle_connection(status, cx),
             ClientEvent::RequestError { id, message } => {
@@ -89,9 +111,15 @@ impl GuiApp {
                 }
             }
             ClientEvent::Response { id, body } => {
+                let reason = if matches!(&body, Response::SessionStats { .. }) {
+                    "stats_poll"
+                } else {
+                    "ipc_response"
+                };
                 if !self.handle_response(id, body, cx) {
                     return;
                 }
+                notify_reason = reason;
             }
             ClientEvent::Event(event) => self.handle_core_event(event, cx),
             ClientEvent::CoreLaunch(_) => {}
@@ -106,6 +134,7 @@ impl GuiApp {
         if delta_event {
             return;
         }
+        self.probe.notify(notify_reason);
         cx.notify();
     }
 

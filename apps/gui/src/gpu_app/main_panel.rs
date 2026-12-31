@@ -7,6 +7,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window,
 };
 use std::rc::Rc;
+use std::time::Instant;
 use rabby_protocol::SessionState;
 use rabby_theme::{MetricsKey, TokenKey};
 use rabby_ui_kit::layout;
@@ -50,7 +51,7 @@ impl GuiApp {
                 self.quick_commands_store
                     .set_input_height(&profile_id, input_height);
                 self.schedule_quick_commands_ui_save(cx);
-                cx.notify();
+                self.notify_with_reason("drag_resize", cx);
             }
             DragKind::SftpSidebarResize => {
                 let factor = self.ui_scale_factor().max(0.01);
@@ -61,7 +62,7 @@ impl GuiApp {
                     p.metric(MetricsKey::SftpSidebarMinWidth),
                     p.metric(MetricsKey::SftpSidebarMaxWidth),
                 ));
-                cx.notify();
+                self.notify_with_reason("drag_resize", cx);
             }
             DragKind::TerminalScrollbar { session_id, track_top, track_height } => {
                 self.seek_terminal_scrollbar(
@@ -684,6 +685,10 @@ fn center_card(p: Palette, card: gpui::Div) -> AnyElement {
 
 impl Render for GuiApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let render_started = Instant::now();
+        if self.show_fps {
+            self.fps_meter.record_frame(render_started);
+        }
         // Reconcile app-level focus layers before pending focus is applied so
         // newly opened layers capture the previous focus origin; the post
         // pass (after overlays create their input entities) lands focus.
@@ -830,7 +835,8 @@ impl Render for GuiApp {
                 .capture_key_down(cx.listener(GuiApp::on_focus_key_capture))
                 .capture_key_down(cx.listener(GuiApp::on_root_key_down));
         }
-        root.children(picker)
+        let rendered = root
+            .children(picker)
             .children(bottom_menu)
             .children(term_menu)
             .children(notice)
@@ -845,6 +851,24 @@ impl Render for GuiApp {
             .children(connection_dialogs)
             .children(connections_ui_overlays)
             .children(mcp_connections_overlay)
-            .children(paste_confirm_dialog)
+            .children(paste_confirm_dialog);
+        if !self.probe.enabled() {
+            return rendered;
+        }
+        let (view, detail) = self.probe_view();
+        let active = self.active_session_id();
+        let render_ms = render_started.elapsed().as_secs_f64() * 1000.0;
+        self.probe.frame(
+            view,
+            &detail,
+            active.as_deref(),
+            render_ms,
+            self.delta_coalescer.pending_deltas(),
+        );
+        rendered.child(crate::perf_probe::FramePaintMarker::new(
+            std::sync::Arc::clone(&self.probe),
+            view,
+            render_started,
+        ))
     }
 }

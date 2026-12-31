@@ -177,7 +177,7 @@ impl GuiApp {
             }
         }
         if changed {
-            cx.notify();
+            self.notify_with_reason("selection", cx);
         }
     }
 
@@ -246,7 +246,7 @@ impl GuiApp {
             self.refresh_scrollback_if_stale(&session_id);
         }
         self.refresh_term_search_keep_query();
-        cx.notify();
+        self.notify_with_reason("scroll", cx);
     }
 
     /// Set the active terminal scroll offset from a vertical scrollbar pointer

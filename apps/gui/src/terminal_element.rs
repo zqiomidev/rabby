@@ -1029,6 +1029,7 @@ impl Element for TerminalElement {
                     quads_ms,
                     lines_ms,
                     rest_ms,
+                    self.cursor_visible,
                     &text,
                 );
             }

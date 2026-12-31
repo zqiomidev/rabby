@@ -43,7 +43,7 @@ impl GuiApp {
         if let Some(handle) = &self.root_focus {
             window.focus(handle, cx);
         }
-        cx.notify();
+        self.notify_with_reason("settings_open", cx);
     }
 
 }
@@ -61,7 +61,7 @@ impl GuiApp {
         self.settings_ui.mcp_connections_open = false;
         self.settings_ui.hotkey_capture_error = None;
         self.focus_terminal(window, cx);
-        cx.notify();
+        self.notify_with_reason("settings_close", cx);
     }
 
 }
@@ -131,7 +131,7 @@ impl GuiApp {
             window.focus(handle, cx);
         }
         self.apply_pending_input_sync(window, cx);
-        cx.notify();
+        self.notify_with_reason("settings_page", cx);
     }
 
 }
@@ -251,6 +251,7 @@ impl GuiApp {
         self.ui_scale = extra.ui_scale;
         self.close_behavior = extra.close_behavior;
         self.exit_daemon_on_gui_close = extra.exit_daemon_on_gui_close;
+        self.show_fps = extra.show_fps;
         self.terminal_ui = extra.terminal;
         self.wasm_defaults = extra.wasm_defaults;
         self.base_theme_id = self

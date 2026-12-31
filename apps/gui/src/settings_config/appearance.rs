@@ -127,6 +127,8 @@ pub struct ExtraSettings {
     pub theme_light: Option<String>,
     pub theme_mode: ThemeModePref,
     pub reduce_motion: bool,
+    /// `app.show_fps`: show the rendered-frame FPS readout in the status bar.
+    pub show_fps: bool,
     pub density: UiDensity,
     /// `app.ui_scale` zoom factor (1.0 standard, up to 1.5; default 1.0).
     pub ui_scale: f32,
@@ -145,6 +147,7 @@ impl Default for ExtraSettings {
             theme_light: None,
             theme_mode: ThemeModePref::Auto,
             reduce_motion: false,
+            show_fps: false,
             density: UiDensity::Compact,
             ui_scale: DEFAULT_UI_SCALE,
             close_behavior: CloseBehavior::Exit,
@@ -182,6 +185,10 @@ pub fn parse_extra_settings_from_value(value: &Value, yaml: &str) -> ExtraSettin
             .unwrap_or_default();
         extra.reduce_motion = app
             .get("reduce_motion")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        extra.show_fps = app
+            .get("show_fps")
             .and_then(Value::as_bool)
             .unwrap_or(false);
         extra.density = app
@@ -288,6 +295,10 @@ pub fn patch_app_theme_mode(yaml: &str, mode: ThemeModePref) -> String {
 
 pub fn patch_app_reduce_motion(yaml: &str, reduce: bool) -> String {
     patch_yaml_path(yaml, &["app", "reduce_motion"], PatchValue::Bool(reduce))
+}
+
+pub fn patch_app_show_fps(yaml: &str, show: bool) -> String {
+    patch_yaml_path(yaml, &["app", "show_fps"], PatchValue::Bool(show))
 }
 
 pub fn patch_app_density(yaml: &str, density: UiDensity) -> String {

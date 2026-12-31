@@ -10,6 +10,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -45,6 +46,7 @@ pub fn epoch_micros() -> u128 {
 pub struct PerfProbe {
     file: Mutex<Option<File>>,
     path: Option<PathBuf>,
+    enabled: AtomicBool,
 }
 
 impl PerfProbe {
@@ -53,6 +55,7 @@ impl PerfProbe {
         Self {
             file: Mutex::new(None),
             path: None,
+            enabled: AtomicBool::new(false),
         }
     }
 
@@ -69,14 +72,18 @@ impl PerfProbe {
             .append(true)
             .open(&path)
             .ok();
+        let enabled = file.is_some();
         Self {
             file: Mutex::new(file),
             path: Some(path),
+            enabled: AtomicBool::new(enabled),
         }
     }
 
+    /// Cheap check used on every frame/notify path: a relaxed atomic load
+    /// when the probe was disabled at startup (no syscalls, no locking).
     pub fn enabled(&self) -> bool {
-        self.path.is_some() && self.file.lock().map(|f| f.is_some()).unwrap_or(false)
+        self.enabled.load(Ordering::Relaxed)
     }
 
     pub fn path(&self) -> Option<&std::path::Path> {
@@ -169,6 +176,7 @@ impl PerfProbe {
         quads_ms: f64,
         lines_ms: f64,
         rest_ms: f64,
+        cursor_visible: bool,
         frame_text: &str,
     ) {
         if self.enabled() {
@@ -185,9 +193,45 @@ impl PerfProbe {
                     "quads_ms": quads_ms,
                     "lines_ms": lines_ms,
                     "rest_ms": rest_ms,
+                    "cursor_visible": cursor_visible,
                     "text": frame_text,
                 }),
             );
+        }
+    }
+
+    /// Record that the root `Render::render` pass finished building the
+    /// element tree for a view. Frames are only produced when GPUI schedules a
+    /// redraw (notify, input, window event, timer), so consecutive `frame`
+    /// timestamps measure the actual repaint cadence.
+    pub fn frame(
+        &self,
+        view: &str,
+        detail: &str,
+        session_id: Option<&str>,
+        render_ms: f64,
+        pending_deltas: usize,
+    ) {
+        if self.enabled() {
+            self.record(
+                "frame",
+                serde_json::json!({
+                    "view": view,
+                    "detail": detail,
+                    "session_id": session_id,
+                    "render_ms": render_ms,
+                    "pending_deltas": pending_deltas,
+                }),
+            );
+        }
+    }
+
+    /// Record a repaint request that was actually forwarded to `cx.notify()`
+    /// (suppressed no-op polls never emit this event). `reason` is a stable
+    /// category used by scripts/perf/run-gui-refresh-rate.ps1.
+    pub fn notify(&self, reason: &str) {
+        if self.enabled() {
+            self.record("notify", serde_json::json!({ "reason": reason }));
         }
     }
 
@@ -196,6 +240,117 @@ impl PerfProbe {
             self.record(
                 "active",
                 serde_json::json!({ "session_id": session_id }),
+            );
+        }
+    }
+}
+
+
+/// Zero-size paint marker appended as the last child of the GUI root (only
+/// constructed when the probe is enabled). Its `paint` runs after the main
+/// view content has been painted, so `frame_paint` records the completion
+/// timestamp and duration of every rendered frame (render -> paint), including
+/// views without a terminal (settings, empty state, dialogs).
+///
+/// `frame_paint` is a GPUI paint-submission timestamp: it does **not** include
+/// GPU present / DWM composition / vsync, so it must not be reported as
+/// on-screen latency.
+#[cfg(feature = "gpu")]
+pub(crate) struct FramePaintMarker {
+    probe: std::sync::Arc<PerfProbe>,
+    view: &'static str,
+    render_started: std::time::Instant,
+    prepaint_ms: f64,
+}
+
+#[cfg(feature = "gpu")]
+impl FramePaintMarker {
+    pub fn new(
+        probe: std::sync::Arc<PerfProbe>,
+        view: &'static str,
+        render_started: std::time::Instant,
+    ) -> Self {
+        Self {
+            probe,
+            view,
+            render_started,
+            prepaint_ms: 0.0,
+        }
+    }
+}
+
+#[cfg(feature = "gpu")]
+impl gpui::IntoElement for FramePaintMarker {
+    type Element = Self;
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+#[cfg(feature = "gpu")]
+impl gpui::Element for FramePaintMarker {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) -> (gpui::LayoutId, ()) {
+        let mut style = gpui::Style::default();
+        style.size.width = gpui::relative(0.).into();
+        style.size.height = gpui::relative(0.).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        _bounds: gpui::Bounds<gpui::Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::App,
+    ) -> Self::PrepaintState {
+        if self.probe.enabled() {
+            self.probe.record(
+                "frame_prepaint",
+                serde_json::json!({
+                    "view": self.view,
+                    "since_render_ms": self.render_started.elapsed().as_secs_f64() * 1000.0,
+                }),
+            );
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        _bounds: gpui::Bounds<gpui::Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::App,
+    ) {
+        if self.probe.enabled() {
+            self.prepaint_ms = self.render_started.elapsed().as_secs_f64() * 1000.0;
+            self.probe.record(
+                "frame_paint",
+                serde_json::json!({
+                    "view": self.view,
+                    "since_render_ms": self.prepaint_ms,
+                }),
             );
         }
     }
@@ -221,6 +376,7 @@ mod tests {
         let probe = PerfProbe {
             file: Mutex::new(Some(OpenOptions::new().create(true).append(true).open(&path).unwrap())),
             path: Some(path.clone()),
+            enabled: AtomicBool::new(true),
         };
         assert!(probe.enabled());
         probe.input("l", "s-1");
@@ -235,6 +391,44 @@ mod tests {
         assert!(first["t_us"].as_u64().unwrap() > 0);
         assert_eq!(second["event"], "delta_recv");
         assert_eq!(second["seq"], 7);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn frame_notify_and_paint_extensions_record_expected_jsonl() {
+        let dir = std::env::temp_dir().join(format!(
+            "rabby-probe-refresh-test-{}-{}",
+            std::process::id(),
+            epoch_micros()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("probe.jsonl");
+        let probe = PerfProbe {
+            file: Mutex::new(Some(OpenOptions::new().create(true).append(true).open(&path).unwrap())),
+            path: Some(path.clone()),
+            enabled: AtomicBool::new(true),
+        };
+        probe.frame("terminal", "Terminal", Some("s-1"), 1.25, 3);
+        probe.notify("delta_flush");
+        probe.paint("s-1", 9, 2, 4, 2.5, 1.5, 1.0, 0.2, 0.5, 0.3, false, "hi");
+        // Disabled probe must not write even when methods are called directly.
+        PerfProbe::disabled().notify("delta_flush");
+        let content = std::fs::read_to_string(&path).unwrap();
+        let rows: Vec<serde_json::Value> = content
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["event"], "frame");
+        assert_eq!(rows[0]["view"], "terminal");
+        assert_eq!(rows[0]["detail"], "Terminal");
+        assert_eq!(rows[0]["pending_deltas"], 3);
+        assert!((rows[0]["render_ms"].as_f64().unwrap() - 1.25).abs() < 1e-9);
+        assert_eq!(rows[1]["event"], "notify");
+        assert_eq!(rows[1]["reason"], "delta_flush");
+        assert_eq!(rows[2]["event"], "paint");
+        assert_eq!(rows[2]["cursor_visible"], false);
+        assert!((rows[2]["paint_ms"].as_f64().unwrap() - 2.5).abs() < 1e-9);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

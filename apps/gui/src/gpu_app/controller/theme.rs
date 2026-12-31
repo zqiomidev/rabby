@@ -108,7 +108,7 @@ impl GuiApp {
             self.theme_id = target;
             self.cached_metrics = None;
             util::sync_gpui_base_theme(&self.theme, cx);
-            cx.notify();
+            self.notify_with_reason("theme", cx);
         }
     }
 
