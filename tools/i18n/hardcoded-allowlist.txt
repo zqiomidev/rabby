@@ -17,7 +17,7 @@ gpu_app/plugin_actions.rs	更多
 gpu_app/settings/control.rs	中文（简体）
 gpu_app/settings/state.rs	secret://mcp/server/token 或自动生成的 Token
 gpu_app/settings_view/general.rs	中文（简体）
-gpu_app/settings_view/preview.rs	中文 符号 → => != ★ 日本語 🚀 🎉
+gpu_app/settings_view/preview.rs	中文 符号 → => != ★ 🚀 🎉
 quick_commands.rs	帮助
 quick_commands.rs	快速命令
 quick_commands.rs	清屏

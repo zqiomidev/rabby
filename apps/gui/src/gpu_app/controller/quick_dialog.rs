@@ -64,7 +64,6 @@ impl GuiApp {
         }
         let profile_id = self.quick_profile_id().unwrap_or_default();
         self.bottom_menu_open = false;
-        self.dock_dropdown = None;
         if self.quick_commands_store.send_input_visible_for(&profile_id) {
             self.quick_commands_store
                 .set_send_input_visible(&profile_id, false);
@@ -277,23 +276,6 @@ impl GuiApp {
             .collect()
     }
 
-    /// Command group currently displayed for the active session (resolved from
-    /// session/profile-group binding or the default fallback).
-    pub(crate) fn active_command_group(&self) -> Option<crate::quick_commands::QuickCommandGroup> {
-        let profile_id = self.quick_profile_id().unwrap_or_default();
-        let file = self.quick_commands_store.profile();
-        if self.profile_is_bindable_session(&profile_id) {
-            let profile_group = self.profile_binding_group(&profile_id);
-            file.resolve_group_for(&profile_id, profile_group.as_deref())
-                .cloned()
-        } else {
-            file.groups
-                .iter()
-                .find(|group| group.id == file.default_group)
-                .or_else(|| file.groups.first())
-                .cloned()
-        }
-    }
 
     pub(crate) fn quick_profile_id(&self) -> Option<String> {
         self.active_profile_id().or_else(|| self.profiles.selected.clone())

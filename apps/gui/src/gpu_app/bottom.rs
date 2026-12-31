@@ -1,5 +1,5 @@
 //! Bottom command bar: a flat, edge-to-edge panel with a fixed button row on
-//! top (group switcher, quick-command buttons, add/manage/send actions) and an
+//! top (quick-command buttons, add/manage/send actions) and an
 //! optional resizable one-shot command input below. The expanded state and the
 //! input height are remembered per terminal Profile in the quick-commands
 //! Profile (`ui.expanded_profiles` / `ui.send_input_expanded_profiles` /
@@ -8,7 +8,7 @@
 //! here too.
 
 use gpui::{
-    anchored, deferred, div, point, px, Anchor, AnyElement, AppContext as _, ClickEvent, Context,
+    div, px, AnyElement, AppContext as _, ClickEvent, Context,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window,
 };
@@ -18,9 +18,9 @@ use rabby_ui_kit::layout;
 use super::icons::ui_icon_inline;
 use super::widgets::*;
 use super::util::{mono_font, rp, status_dot, tip, DragGhost};
-use super::{DragKind, GuiApp, NoticeKind, QuickCommandsSaveAction};
+use super::{DragKind, GuiApp, NoticeKind};
 use crate::i18n::{t, t_args};
-use crate::quickbar_logic::{draft_args_hint, DockAnchor, DockDropdown};
+use crate::quickbar_logic::draft_args_hint;
 
 impl GuiApp {
     pub(super) fn toggle_bottom_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -35,7 +35,6 @@ impl GuiApp {
         let visible = !self.bottom_bar_visible();
         self.set_session_bottom_bar_visible(&active_id, visible, cx);
         self.bottom_menu_open = false;
-        self.dock_dropdown = None;
         self.sync_command_rows(cx);
         if visible && self.bottom_input_expanded() {
             self.focus_command_input(window, cx);
@@ -56,7 +55,6 @@ impl GuiApp {
         let next = !self.quick_commands_store.send_input_visible_for(&profile_id);
         self.quick_commands_store
             .set_send_input_visible(&profile_id, next);
-        self.dock_dropdown = None;
         self.persist_quick_commands_ui_change(cx);
         self.sync_command_rows(cx);
         if next {
@@ -67,28 +65,6 @@ impl GuiApp {
         cx.notify();
     }
 
-    /// Bind the active Profile to a command group selected from the command
-    /// bar's group switcher (persisted in `groups[].sessions`).
-    fn select_dock_group_by_index(&mut self, idx: usize, cx: &mut Context<Self>) {
-        let profile_id = self.quick_profile_id().unwrap_or_default();
-        let mut file = self.quick_commands_store.profile();
-        self.dock_dropdown = None;
-        let Some(group_id) = file.groups.get(idx).map(|group| group.id.clone()) else {
-            cx.notify();
-            return;
-        };
-        if profile_id.is_empty() {
-            cx.notify();
-            return;
-        }
-        for group in &mut file.groups {
-            group.sessions.retain(|id| id != &profile_id);
-        }
-        if let Some(group) = file.groups.iter_mut().find(|group| group.id == group_id) {
-            group.sessions.push(profile_id);
-        }
-        self.commit_quick_commands_profile(file, QuickCommandsSaveAction::UiState, cx);
-    }
 
     pub(super) fn render_bottom_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette();
@@ -123,39 +99,7 @@ impl GuiApp {
         let group_id = active_group
             .map(|group| group.id.clone())
             .unwrap_or_default();
-        let group_label = active_group
-            .map(|group| {
-                if group.name.trim().is_empty() {
-                    group.id.clone()
-                } else {
-                    group.name.clone()
-                }
-            })
-            .unwrap_or_else(|| t("settings.quick_commands.groups"));
 
-        // Command group switcher (shared anchored select; opens above the dock).
-        let group_open = self.dock_dropdown == Some(DockDropdown::Group);
-        let group_anchors = self.dock_anchors.clone();
-        let group_select = anchored_select(
-            &p,
-            "dock-group-select",
-            group_label,
-            Some(p.metric(MetricsKey::ControlWidthNumeric)),
-            group_open,
-            false,
-            false,
-            DockAnchor::Group,
-            group_anchors,
-            cx,
-            |this, cx| {
-                this.dock_dropdown = if this.dock_dropdown == Some(DockDropdown::Group) {
-                    None
-                } else {
-                    Some(DockDropdown::Group)
-                };
-                cx.notify();
-            },
-        );
 
         let chips: Vec<rabby_ui_kit::QuickChip> = active_group
             .map(|group| {
@@ -353,7 +297,7 @@ impl GuiApp {
             &p,
             "quick-send-toggle",
             t("bottom.send_command"),
-            Some("send"),
+            Some("send-message"),
             input_expanded,
             true,
             Some(t("bottom.send_command_tip")),
@@ -370,7 +314,6 @@ impl GuiApp {
             .flex_shrink_0()
             .border_b(p.metric_rem(MetricsKey::BorderWidth))
             .border_color(p.border_subtle)
-            .child(group_select)
             .child(
                 div()
                     .id("dock-chips")
@@ -482,101 +425,6 @@ impl GuiApp {
                     .children(input_expanded.then_some(input_row)),
             )
             .into_any_element()
-    }
-
-    /// Group switcher dropdown rendered at the root (opens above the dock).
-    pub(super) fn render_bottom_group_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.dock_dropdown != Some(DockDropdown::Group)
-            || self.settings_ui.is_open()
-            || !self.bottom_bar_visible()
-        {
-            return None;
-        }
-        let p = self.palette();
-        let (vw, vh) = self.viewport;
-        let file = self.quick_commands_store.profile_arc();
-        let active_group_id = self.active_command_group().map(|group| group.id).unwrap_or_default();
-        let options: Vec<DropdownItem> = file
-            .groups
-            .iter()
-            .map(|group| DropdownItem {
-                label: group.name.clone(),
-                description: (group.id == file.default_group)
-                    .then(|| t("settings.quick_commands.default_badge")),
-                selected: group.id == active_group_id,
-                header: false,
-            })
-            .collect();
-        let anchor = self.dock_anchors.borrow().get(&DockAnchor::Group).copied();
-        let width = anchor
-            .map(|bounds| f32::from(bounds.size.width))
-            .unwrap_or(p.metric(MetricsKey::ControlWidthNumeric));
-        let panel = dropdown_panel(
-            &p,
-            "dock-group-dropdown",
-            "dock-group-dropdown-row",
-            width,
-            p.metric(MetricsKey::DropdownMaxHeight),
-            options,
-            None,
-            cx,
-            move |this, idx, _label, _window, cx| {
-                this.select_dock_group_by_index(idx, cx);
-            },
-        );
-        let snap_margin = p.metric(MetricsKey::SpaceSm);
-        let offset = p.metric(MetricsKey::DropdownOffsetY);
-        let menu = match anchor {
-            Some(target) => deferred(
-                anchored()
-                    .attach(target, Anchor::TopLeft)
-                    .anchor(Anchor::BottomLeft)
-                    .offset(point(px(0.), px(-offset)))
-                    .snap_to_window_with_margin(px(snap_margin))
-                    .child(panel),
-            )
-            .with_priority(10)
-            .into_any_element(),
-            None => deferred(
-                anchored()
-                    .position(point(
-                        px(p.metric(MetricsKey::SpaceMd)),
-                        px((vh - p.metric(MetricsKey::SpaceXl)).max(0.0)),
-                    ))
-                    .snap_to_window_with_margin(px(snap_margin))
-                    .child(panel),
-            )
-            .with_priority(10)
-            .into_any_element(),
-        };
-        let close_left = |this: &mut GuiApp,
-                          _event: &gpui::MouseDownEvent,
-                          _window: &mut Window,
-                          cx: &mut Context<GuiApp>| {
-            this.dock_dropdown = None;
-            cx.notify();
-        };
-        let close_right = |this: &mut GuiApp,
-                           _event: &gpui::MouseDownEvent,
-                           _window: &mut Window,
-                           cx: &mut Context<GuiApp>| {
-            this.dock_dropdown = None;
-            cx.notify();
-        };
-        Some(
-            div()
-                .id("bottom-group-dropdown-backdrop")
-                .absolute()
-                .left(rp(0.0))
-                .top(rp(0.0))
-                .w(px(vw))
-                .h(px(vh))
-                .occlude()
-                .on_mouse_down(MouseButton::Left, cx.listener(close_left))
-                .on_mouse_down(MouseButton::Right, cx.listener(close_right))
-                .child(menu)
-                .into_any_element(),
-        )
     }
 
     pub(super) fn render_quick_dialog_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {

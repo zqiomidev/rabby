@@ -14,7 +14,7 @@ app:
   locale: zh-CN
   theme: graphite-dark
   density: compact
-  close_behavior: tray
+  close_behavior: exit
   exit_daemon_on_gui_close: true
 workspace:
   restore_layout: true

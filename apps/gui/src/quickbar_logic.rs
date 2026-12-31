@@ -5,18 +5,6 @@ use rabby_protocol::Target;
 use rabby_terminal_input::{encode_key, encode_paste, Key, KeyEvent};
 use rabby_ui_kit::{QuickChip, TargetSelector};
 
-/// Anchor keys for the bottom command bar's shared anchored dropdowns.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DockAnchor {
-    Group,
-}
-
-/// Bottom dock group switcher overlay state.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum DockDropdown {
-    Group,
-}
-
 /// Automatic pause inserted between adjacent command lines on serial sessions.
 pub const SERIAL_LINE_DELAY_MS: u64 = 50;
 /// Maximum in-memory command history entries kept per tab.

@@ -7,23 +7,20 @@ use super::*;
 pub(in crate::gpu_app) enum LogTab {
     #[default]
     Record,
-    Rotate,
     Groups,
 }
 
 impl LogTab {
-    pub const ALL: [LogTab; 3] = [LogTab::Record, LogTab::Rotate, LogTab::Groups];
+    pub const ALL: [LogTab; 2] = [LogTab::Record, LogTab::Groups];
     pub fn id(self) -> &'static str {
         match self {
             Self::Record => "record",
-            Self::Rotate => "rotate",
             Self::Groups => "groups",
         }
     }
     pub fn title_key(self) -> &'static str {
         match self {
             Self::Record => "settings.logging.tab.record",
-            Self::Rotate => "settings.logging.tab.rotate",
             Self::Groups => "settings.logging.tab.groups",
         }
     }
@@ -113,6 +110,7 @@ pub(in crate::gpu_app) enum PanelDropdown {
     LogLevel,
     LogScope,
     CmdNewline,
+    LogStripAnsi,
     HlSession(String),
     CmdGroup(String),
     CmdSession(String),

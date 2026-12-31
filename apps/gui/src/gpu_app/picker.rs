@@ -411,6 +411,49 @@ impl GuiApp {
                             .w_full()
                             .children(list),
                     ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .pt(p.metric_rem(MetricsKey::SpaceXs))
+                    .border_t(p.metric_rem(MetricsKey::BorderWidth))
+                    .border_color(p.border_subtle)
+                    .child(
+                        div()
+                            .id("picker-manage-config")
+                            .flex()
+                            .items_center()
+                            .gap(row_gap)
+                            .w_full()
+                            .h(row_height)
+                            .px(row_padding_x)
+                            .rounded(p.metric_rem(MetricsKey::RadiusMd))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(p.bg_hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.close_profile_picker(window, cx);
+                                this.open_section(super::settings::SettingsPage::Connections, window, cx);
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(p.metric_rem(MetricsKey::IconSizeInline))
+                                    .h(p.metric_rem(MetricsKey::IconSizeInline))
+                                    .flex_shrink_0()
+                                    .child(ui_icon_inline("copy", &p, p.text_secondary)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(gpui::rems(0.0))
+                                    .truncate()
+                                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                                    .text_color(p.text_primary)
+                                    .child(SharedString::from(t("picker.manage_config"))),
+                            ),
+                    ),
             );
         let top_bar_h = self.top_bar_height();
         let max_height = (vh - top_bar_h - p.metric(MetricsKey::SpaceSm) * 2.0)

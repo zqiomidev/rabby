@@ -192,7 +192,7 @@
         let appearance = app.focus_scope_key();
         assert_ne!(settings, appearance);
         app.settings_ui.page = SettingsPage::Logging;
-        app.settings_ui.config_panels.log_tab = LogTab::Rotate;
+        app.settings_ui.config_panels.log_tab = LogTab::Groups;
         let logging = app.focus_scope_key();
         assert_ne!(appearance, logging);
     }
@@ -211,6 +211,6 @@
         // Keys belonging to config panels on other pages/tabs stay hidden.
         assert!(!app.panel_input_visible("log-sess-size", Some(FocusLayer::Settings)));
         app.settings_ui.page = SettingsPage::Logging;
-        app.settings_ui.config_panels.log_tab = LogTab::Record;
+        app.settings_ui.config_panels.log_tab = LogTab::Groups;
         assert!(!app.panel_input_visible("log-sess-size", Some(FocusLayer::Settings)));
     }

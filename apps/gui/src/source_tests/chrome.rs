@@ -77,6 +77,7 @@ fn bottom_command_bar_is_vertical_with_full_width_input_block() {
     assert!(picker.contains("BACKSPACE"));
     assert!(picker.contains("ENTER →"));
     assert!(picker.contains("picker.clear_recent"));
+    assert!(picker.contains("picker-manage-config") && picker.contains("picker.manage_config"));
     // External editor + folder helpers are wired through a pure module.
     assert!(source("lib.rs").contains("pub mod external_open;"));
     assert!(!source("external_open.rs").contains("RABBY_EDITOR"));
@@ -243,7 +244,7 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     // Bottom dock visibility is per-profile and remembered in the
     // quick-commands Profile; group switch / manage / one-shot input actions.
     assert!(bottom.contains("toggle_bottom_bar"));
-    assert!(bottom.contains("dock-group-select"));
+    assert!(!bottom.contains("dock-group-select"));
     assert!(bottom.contains("quick-manage"));
     assert!(bottom.contains("quick-send-toggle"));
     assert!(bottom.contains("bottom_menu_open") || bottom.contains("bottom-menu"));

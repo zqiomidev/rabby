@@ -751,7 +751,6 @@ impl Render for GuiApp {
             None
         };
         let bottom_menu = self.render_bottom_menu(cx);
-        let bottom_group_dropdown = self.render_bottom_group_overlay(cx);
         let term_menu = self.render_term_menu(cx);
         let notice = self.render_notice_overlay(cx);
         let quick_dialog = self.render_quick_dialog_overlay(cx);
@@ -833,7 +832,6 @@ impl Render for GuiApp {
         }
         root.children(picker)
             .children(bottom_menu)
-            .children(bottom_group_dropdown)
             .children(term_menu)
             .children(notice)
             .children(settings_overlay)
