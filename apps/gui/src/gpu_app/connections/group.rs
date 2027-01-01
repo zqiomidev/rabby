@@ -560,7 +560,7 @@ impl GuiApp {
                     color: g
                         .map(|g| g.color.clone())
                         .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| "#000000".to_string()),
+                        .unwrap_or_else(|| DEFAULT_ICON_COLOR.to_string()),
                 }
             }
             None => {
@@ -577,7 +577,7 @@ impl GuiApp {
                     name: String::new(),
                     parent: String::new(),
                     icon: "far fa-folder".to_string(),
-                    color: "#000000".to_string(),
+                    color: DEFAULT_ICON_COLOR.to_string(),
                 }
             }
         };

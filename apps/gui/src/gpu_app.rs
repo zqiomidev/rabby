@@ -13,6 +13,7 @@ mod controller;
 mod connection_dialogs;
 mod connections;
 mod highlight_cache;
+mod host_port;
 #[cfg(all(test, feature = "gpu-test"))]
 mod connections_ui_tests;
 mod about;
@@ -37,9 +38,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{px, App, AppContext, Bounds, Context, Entity, FocusHandle, Subscription, Window, WindowBounds, WindowOptions};
-use gpui_kit::base::input::{
-    InputState, TextareaState,
-};
+use gpui_kit::base::input::{InputState, TextareaState};
 use gpui_platform::application;
 use rabby_protocol::{
     ProfileDocument, ProfileSummary, SessionInfo,

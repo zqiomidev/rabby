@@ -7,6 +7,7 @@
 
 mod chrome;
 mod connections;
+mod conventions;
 mod picker;
 mod sftp;
 mod settings;

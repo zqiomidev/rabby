@@ -109,7 +109,10 @@ impl TerminalMetrics {
             &[TextRun {
                 len: 1,
                 font: font.clone(),
-                color: gpui::rgb(0xffffff).into(),
+                // The sample glyph is only shaped for its ascent/descent; its
+                // color is never painted, so use a transparent placeholder
+                // instead of a hardcoded palette value.
+                color: gpui::transparent_black(),
                 background_color: None,
                 underline: None,
                 strikethrough: None,

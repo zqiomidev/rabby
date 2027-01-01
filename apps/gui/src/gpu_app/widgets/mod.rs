@@ -9,8 +9,10 @@
 //! Modules are grouped by role:
 //! - [`layout`]: `PageShell`, `section_card`, `section_header_row`, `list_card`,
 //!   `FormRow`, `TabStrip`, modal field wrappers;
-//! - [`controls`]: inputs, toggles, checkboxes, segmented controls, buttons,
-//!   icon buttons, badges, key hints, chips and row action buttons;
+//! - [`inputs`]: framed inputs, textareas, read-only fields, search inputs;
+//! - [`toggles`]: switches, checkboxes and segmented controls;
+//! - [`controls`]: buttons, icon buttons, badges, key hints, chips and row
+//!   action buttons;
 //! - [`dropdown`]: anchored select, dropdown panel, popup `menu_panel`/`menu_row`;
 //! - [`path_field`]: shared read-only path + open-folder icon button control;
 //! - [`pill`]: labeled pill action buttons (top-bar profile selector / settings);
@@ -22,18 +24,22 @@ mod cards;
 mod compact;
 mod controls;
 mod dialog;
+mod inputs;
 mod dropdown;
 mod layout;
 mod path_field;
 mod pill;
 mod status;
+mod toggles;
 
 pub(super) use cards::*;
 pub(super) use compact::*;
 pub(super) use controls::*;
 pub(super) use dialog::*;
 pub(super) use dropdown::*;
+pub(super) use inputs::*;
 pub(super) use layout::*;
 pub(super) use path_field::*;
 pub(super) use pill::*;
 pub(super) use status::*;
+pub(super) use toggles::*;

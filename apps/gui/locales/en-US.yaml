@@ -69,6 +69,8 @@ statusbar:
   recording_start_aria: "Start recording"
 
   sftp_unsupported_tip: "Remote server does not support SFTP; use rabby scp to transfer files"
+  plugin_more: "More"
+  plugin_actions: "Plugin actions"
 
 connect_stream:
   press_any_key: "Press any key to reconnect"
@@ -158,6 +160,13 @@ sftp:
   stage_failed: "Could not prepare the file for dragging; use Download instead"
   unsupported: "Remote server does not support the SFTP subsystem; use rabby scp to transfer files"
   error: "SFTP error: %{message}"
+
+quick_commands:
+  placeholder: "Type a command · Enter to send · Shift+Enter for a newline"
+  default_group: "Default"
+  default_clear: "Clear"
+  default_help: "Help"
+  profile_name: "Quick commands"
 
 quick:
   connect_to: "Connect to \"%{query}\"..."
@@ -691,6 +700,7 @@ settings:
     allow_non_loopback: "Allow non-loopback bind"
     allow_non_loopback_desc: "Allow LAN or external access (requires a token)"
     token_secret: "Auth token"
+    token_placeholder: "secret://mcp/server/token or a generated token"
     token:
       generate: "Regenerate"
       eye: "Show / hide token"

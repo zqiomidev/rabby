@@ -274,7 +274,7 @@ fn config_panels_use_dropdowns_switches_default_highlights_and_scope_bindings() 
     let settings_view = source("gpu_app/settings_view");
     let about = source("gpu_app/about.rs");
     let config = source("settings_config");
-    let defaults = source("highlight_defaults.rs");
+    let defaults = file("../../crates/logging/src/highlights/defaults.rs");
     let workspace = source("workspace_config.rs");
     let profile = file("../../crates/profile/src/model.rs");
     let mcp_server = file("../../crates/mcp-server/src/server.rs");
@@ -357,6 +357,7 @@ fn config_panels_use_dropdowns_switches_default_highlights_and_scope_bindings() 
     assert!(!panels.contains("move_highlight_rule"));
     assert!(!panels.contains("move_quick_command"));
     assert!(!panels.contains("move_trigger_rule"));
+    assert!(panels.contains("settings.highlights.enabled"));
     assert!(config.contains("pub fn unique_id_from_name"));
     for removed in ["hl-d-id", "hl-g-id", "cmd-d-id", "cmd-g-id"] {
         assert!(

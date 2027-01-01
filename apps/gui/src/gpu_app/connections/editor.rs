@@ -733,30 +733,8 @@ pub(in crate::gpu_app) fn join_command_line(program: &str, args: &[String]) -> S
     tokens.join(" ")
 }
 
-pub(in crate::gpu_app) fn split_host_port(raw: &str) -> (String, String) {
-    let raw = raw.trim();
-    if let Some(rest) = raw.strip_prefix('[') {
-        if let Some((host, port)) = rest.split_once("]:") {
-            return (host.to_string(), port.to_string());
-        }
-    }
-    if let Some((host, port)) = raw.rsplit_once(':') {
-        if !host.contains(':') {
-            return (host.to_string(), port.to_string());
-        }
-    }
-    (raw.to_string(), String::new())
-}
-
-pub(in crate::gpu_app) fn format_host_port(host: &str, port: &str) -> String {
-    let host = host.trim();
-    let port = port.trim();
-    if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
-    }
-}
+// Re-exported so existing `use super::*` call sites keep resolving.
+pub(in crate::gpu_app) use super::super::host_port::{format_host_port, split_host_port};
 
 pub(in crate::gpu_app) fn yaml_scripts(conn: &YamlValue) -> Vec<UiScript> {
     conn.get("scripts")
