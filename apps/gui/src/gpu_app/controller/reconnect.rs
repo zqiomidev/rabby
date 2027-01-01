@@ -44,6 +44,8 @@ impl GuiApp {
         }
         if !self.active_focus_layers().is_empty()
             || self.sftp.dialog.is_some()
+            || self.sftp.more_menu_open
+            || self.sftp.context_menu.is_some()
             || self.sftp.input_mode != super::super::sftp::SftpInputMode::None
         {
             return false;

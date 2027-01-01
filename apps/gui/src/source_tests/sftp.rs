@@ -1,5 +1,5 @@
 //! Source-assertion guards for the SFTP status-bar button and file sidebar
-//! (docs/15 §6, docs/12 §4).
+//! (docs/15 §7, docs/12 §4).
 
 use super::{file, source};
 
@@ -34,6 +34,8 @@ fn sftp_status_button_is_ssh_only_and_reconnect_stays_rightmost() {
 #[test]
 fn sftp_sidebar_uses_shared_controls_tokens_and_drag_apis() {
     let sftp = source("gpu_app/sftp");
+    let view = source("gpu_app/sftp/view.rs");
+    let controller = source("gpu_app/sftp/controller.rs");
     assert!(sftp.contains("sftp-sidebar"));
     assert!(sftp.contains("on_drop::<ExternalPaths>"));
     assert!(sftp.contains("external_drag_payload("));
@@ -42,16 +44,76 @@ fn sftp_sidebar_uses_shared_controls_tokens_and_drag_apis() {
     assert!(sftp.contains("Dialog::new("));
     assert!(sftp.contains("icon_button("));
     assert!(sftp.contains("button("));
+    assert!(sftp.contains("compact_button("));
+    assert!(sftp.contains("menu_panel("));
+    assert!(sftp.contains("menu_row("));
+    assert!(sftp.contains("progress_bar_with_id("));
     assert!(sftp.contains("MetricsKey::SftpSidebarWidth"));
     assert!(sftp.contains("MetricsKey::SftpSidebarMinWidth"));
     assert!(sftp.contains("MetricsKey::SftpSidebarMaxWidth"));
     for forbidden in ["rgb(", "rgba(", ".italic()", "RADIUS_SM"] {
         assert!(!sftp.contains(forbidden), "forbidden raw style: {forbidden}");
     }
+
+    // Redesigned single-row header + compact parent entry +收纳 transfer bar.
+    for id in [
+        "sftp-header",
+        "sftp-parent-row",
+        "sftp-more",
+        "sftp-more-menu",
+        "sftp-row-menu",
+        "sftp-edit-path",
+        "sftp-close",
+        "sftp-error-retry",
+        "sftp-action-error",
+        "sftp-transfers-toggle",
+        "sftp-transfers-panel",
+        "sftp-transfers-clear",
+        "sftp-dock-left",
+        "sftp-dock-right",
+        "sftp-refresh",
+        "sftp-mkdir",
+        "sftp-upload-files",
+        "sftp-upload-folder",
+    ] {
+        assert!(sftp.contains(id), "missing SFTP sidebar id: {id}");
+    }
+    // Old cluttered header toolbar / row action buttons are gone.
+    assert!(!sftp.contains("\"sftp-up\""));
+    assert!(!sftp.contains("sftp-row-actions-"));
+
+    // Hover must never trigger staging or any background download/transfer.
+    assert!(!sftp.contains("on_hover"));
+    assert!(view.contains("on_drag("));
+    let drag_start = view
+        .split("on_drag(drag_item")
+        .nth(1)
+        .expect("file row on_drag closure");
+    assert!(drag_start.contains("sftp_stage_paths"));
+    assert!(controller.contains("sftp_stage_paths"));
+    assert!(controller.contains("is_internal_staging"));
+    assert!(controller.contains("sftp_clear_finished_transfers"));
+    assert!(controller.contains("should_apply_list_response"));
+
     let main = source("gpu_app/main_panel.rs");
     assert!(main.contains("DragKind::SftpSidebarResize"));
     assert!(main.contains("render_sftp_dock"));
     assert!(main.contains("render_sftp_dialog"));
+    assert!(main.contains("render_sftp_menus"));
+    assert!(main.contains("sftp_dock_side"));
+    assert!(main.contains("SftpSidebarSide::Left"));
+    assert!(view.contains("border_l("));
+    assert!(view.contains("border_r("));
+    assert!(view.contains("on_drag_move::<ExternalPaths>"));
+
+    // Dock side toggle is a real persisted global-config write.
+    assert!(controller.contains("sftp_set_dock_side"));
+    assert!(controller.contains("patch_workspace_sftp_sidebar_side"));
+    let config = source("workspace_config.rs");
+    assert!(config.contains("sftp_sidebar_side"));
+    assert!(config.contains("patch_workspace_sftp_sidebar_side"));
+    assert!(config.contains("SftpSidebarSide::Left"));
+
     let render = source("gpu_app/chrome/render.rs");
     assert!(render.contains("self.sftp_sidebar_width()"));
 }
@@ -77,6 +139,21 @@ fn sftp_locales_have_full_key_parity() {
         "  drop_hint:",
         "  invalid_name:",
         "  unsupported:",
+        "  edit_path:",
+        "  more:",
+        "  retry:",
+        "  dismiss:",
+        "  invalid_path:",
+        "  transfers_tip:",
+        "  transfers_active:",
+        "  transfers_failed_summary:",
+        "  transfers_done_summary:",
+        "  clear_transfers:",
+        "  direction_upload:",
+        "  direction_download:",
+        "  dock_left:",
+        "  dock_right:",
+        "  stage_failed:",
     ] {
         assert!(sftp_zh.contains(key), "missing zh-CN sftp key: {key}");
         assert!(sftp_en.contains(key), "missing en-US sftp key: {key}");
