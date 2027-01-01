@@ -289,4 +289,24 @@ fn workspace_config_accepts_gui_persisted_bottom_bar_visible_sessions() {
     );
     let minimal: crate::WorkspaceConfig = serde_json::from_value(serde_json::json!({})).unwrap();
     assert!(minimal.bottom_bar_visible_sessions.is_empty());
+    assert_eq!(minimal.sftp_sidebar_side, None);
+}
+
+#[test]
+fn workspace_config_parses_sftp_sidebar_side() {
+    let left: crate::WorkspaceConfig = serde_json::from_value(serde_json::json!({
+        "sftp_sidebar_side": "left"
+    }))
+    .unwrap();
+    assert_eq!(left.sftp_sidebar_side, Some(crate::SftpSidebarSide::Left));
+    let right: crate::WorkspaceConfig = serde_json::from_value(serde_json::json!({
+        "sftp_sidebar_side": "right"
+    }))
+    .unwrap();
+    assert_eq!(right.sftp_sidebar_side, Some(crate::SftpSidebarSide::Right));
+    let invalid = serde_json::from_value::<crate::WorkspaceConfig>(serde_json::json!({
+        "sftp_sidebar_side": "top"
+    }));
+    assert!(invalid.is_err(), "unknown dock side must be rejected");
+    assert_eq!(crate::SftpSidebarSide::default(), crate::SftpSidebarSide::Right);
 }

@@ -208,7 +208,7 @@ pub(super) enum Pending {
         profile_id: String,
     },
     SftpOpen { session_id: String },
-    SftpList { session_id: String, path: String },
+    SftpList { session_id: String, path: String, seq: u64 },
     SftpMkdir { session_id: String, path: String },
     SftpRename { session_id: String, from: String, to: String },
     SftpDelete { session_id: String, path: String },

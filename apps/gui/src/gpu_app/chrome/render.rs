@@ -129,8 +129,8 @@ impl GuiApp {
 
     pub(crate) fn sync_terminal_size(&mut self, _window: &mut Window, metrics: &TerminalMetrics) {
         let (vw, vh) = self.viewport;
-        // Reserve the right-docked SFTP sidebar + resizer when visible so the
-        // terminal grid and PTY cols never extend underneath it.
+        // Reserve the docked SFTP sidebar (left or right) + resizer when
+        // visible so the terminal grid and PTY cols never extend underneath it.
         let bottom = self.bottom_chrome_height();
         let top_bar_h = self.top_bar_height();
         let factor = self.ui_scale_factor().max(0.01);

@@ -45,7 +45,7 @@ pub use model::{
     MAX_TRIGGER_PATTERN_CHARS, MAX_TRIGGER_RULES, MAX_TRIGGER_SEND_CHARS,
     MAX_TRIGGER_SESSIONS,
     RestartOnProfileChange, RuntimeConfig, RuntimeLoggingConfig, ShellConfig, ShellPreset,
-    SshForwardsConfig, TerminalConfig, WorkspaceConfig,
+    SftpSidebarSide, SshForwardsConfig, TerminalConfig, WorkspaceConfig,
     DEFAULT_MCP_HTTP_ALLOW, DEFAULT_MCP_HTTP_BIND, DEFAULT_MCP_HTTP_MAX_BODY_BYTES,
     DEFAULT_MCP_HTTP_MAX_CONCURRENT_REQUESTS, DEFAULT_MCP_HTTP_RATE_LIMIT_PER_MINUTE,
     DEFAULT_MCP_HTTP_REQUEST_TIMEOUT_MS, MAX_MCP_HTTP_MAX_BODY_BYTES,

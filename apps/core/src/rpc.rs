@@ -362,14 +362,21 @@ pub(crate) fn is_sftp_request(request: &Request) -> bool {
 }
 
 /// Ordering-sensitive SFTP requests are serialized within one client
-/// connection (preserving open → list/rename/delete/transfer order), while
-/// `close`/`cancel`/`transfers` bypass the queue so cancellation and cleanup
-/// are never stuck behind a slow operation. Lifecycle isolation from
-/// concurrent SSH/terminal requests is guaranteed by Core's SFTP generations.
-fn sftp_request_serialized(request: &Request) -> bool {
+/// connection (preserving open → mutation/transfer order), while read-only
+/// `list`, internal drag-out `stageDownload`, and `close`/`cancel`/`transfers`
+/// bypass the queue so directory navigation, cancellation and cleanup are never
+/// stuck behind a slow operation or a recursive transfer preparation. Wire
+/// requests still share `SftpClient`'s channel mutex, so SFTP framing stays
+/// serialized per packet/READ window. Lifecycle isolation from concurrent
+/// SSH/terminal requests is guaranteed by Core's SFTP generations.
+pub(crate) fn sftp_request_serialized(request: &Request) -> bool {
     !matches!(
         request,
-        Request::SftpClose { .. } | Request::SftpCancel { .. } | Request::SftpTransfers { .. }
+        Request::SftpClose { .. }
+            | Request::SftpCancel { .. }
+            | Request::SftpTransfers { .. }
+            | Request::SftpStageDownload { .. }
+            | Request::SftpList { .. }
     )
 }
 

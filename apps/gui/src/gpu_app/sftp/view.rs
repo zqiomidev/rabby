@@ -1,27 +1,32 @@
-//! SFTP file sidebar renderer (docs/15 §6, docs/12).
+//! SFTP file sidebar renderer (docs/15 §7, docs/12 §4).
 //!
-//! Uses only shared widgets (`button`, `icon_button`, `Input`, `Dialog`) and
-//! theme tokens; no private controls, raw colors or hard-coded sizes.
+//! Uses only shared widgets (`compact_button`, `icon_button`, `input_box_styled`,
+//! `menu_panel`/`menu_row`, `progress_bar_with_id`, `Dialog`) and theme tokens;
+//! no private basic controls, raw colors, raw sizes or Unicode/emoji icons.
 
 use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc};
 
 use gpui::{
-    div, AnyElement, AppContext as _, Context, ExternalDragPayload, ExternalPaths, FileDragPaths,
-    InteractiveElement as _, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    div, AnyElement, AppContext as _, ClickEvent, Context, ExternalDragPayload, ExternalPaths,
+    FileDragPaths, FontWeight, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
+use rabby_profile::SftpSidebarSide;
 use rabby_protocol::{SftpFileEntry, SftpTransferInfo};
 use rabby_theme::MetricsKey;
 
 use super::state::{
-    breadcrumbs, format_modified, format_size, is_transfer_active, transfer_state_key,
-    visible_files, SftpDialog,
+    display_breadcrumbs, format_modified, format_size, has_terminal_transfers, is_transfer_active,
+    parent_path, sorted_transfers, summary_percent, transfer_direction_icon,
+    transfer_display_name, transfer_display_percent, transfer_error_text, transfer_state_key,
+    transfer_summary, visible_files, SftpDialog, SftpInputMode,
 };
-use crate::gpu_app::util::{rp, DragGhost, Palette};
 use crate::gpu_app::icons::ui_icon_inline;
+use crate::gpu_app::util::{rp, tip, tip_wrap, DragGhost, Palette};
 use crate::gpu_app::widgets::{
-    button, icon_button, ButtonOptions, ButtonVariant, Dialog, DialogWidth,
-    IconButtonOptions,
+    button, compact_button, icon_button, input_box_styled, menu_panel, menu_row,
+    overlay_backdrop, progress_bar_with_id, ButtonOptions, ButtonVariant, Dialog, DialogWidth,
+    IconButtonOptions, InputBoxStyle, MenuRow,
 };
 use crate::gpu_app::{DragKind, GuiApp};
 use crate::i18n::{t, t_args};
@@ -41,7 +46,7 @@ fn icon_opts(tip: String) -> IconButtonOptions {
     }
 }
 
-/// Render the right-docked SFTP sidebar plus its resize handle.
+/// Render the docked SFTP sidebar (left or right) plus its resize handle.
 pub(in crate::gpu_app) fn render_sftp_dock(
     this: &mut GuiApp,
     window: &mut Window,
@@ -52,6 +57,7 @@ pub(in crate::gpu_app) fn render_sftp_dock(
     }
     let p = this.palette();
     let width = rp(this.sftp_sidebar_width());
+    let side = this.sftp_dock_side();
     let staged_map: Rc<RefCell<BTreeMap<String, String>>> =
         Rc::new(RefCell::new(this.sftp.staged.clone()));
 
@@ -69,13 +75,19 @@ pub(in crate::gpu_app) fn render_sftp_dock(
 
     let panel = div()
         .id("sftp-sidebar")
+        .relative()
         .flex()
         .flex_col()
         .flex_shrink_0()
         .w(width)
         .h_full()
-        .bg(p.bg_surface)
-        .border_l(p.metric_rem(MetricsKey::BorderWidth))
+        .bg(p.bg_surface);
+    let panel = if side == SftpSidebarSide::Right {
+        panel.border_l(p.metric_rem(MetricsKey::BorderWidth))
+    } else {
+        panel.border_r(p.metric_rem(MetricsKey::BorderWidth))
+    };
+    let panel = panel
         .border_color(p.border_subtle)
         .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
             let list: Vec<PathBuf> = paths.paths().to_vec();
@@ -91,34 +103,29 @@ pub(in crate::gpu_app) fn render_sftp_dock(
             this.sftp.drop_highlight = false;
             cx.notify();
         }))
-        .child(render_header(this, &p, window, cx))
+        .child(render_header(this, &p, cx))
         .child(render_drop_hint(this, &p))
+        .child(render_action_error(this, &p, cx))
         .child(render_body(this, &p, staged_map, window, cx))
         .child(render_transfers(this, &p, cx));
 
-    Some(
-        div()
-            .id("sftp-dock")
-            .flex()
-            .flex_row()
-            .flex_shrink_0()
-            .h_full()
-            .child(resizer)
-            .child(panel)
-            .into_any_element(),
-    )
+    let dock = div()
+        .id("sftp-dock")
+        .flex()
+        .flex_row()
+        .flex_shrink_0()
+        .h_full();
+    let dock = if side == SftpSidebarSide::Left {
+        dock.child(panel).child(resizer)
+    } else {
+        dock.child(resizer).child(panel)
+    };
+    Some(dock.into_any_element())
 }
 
-fn render_header(
-    this: &mut GuiApp,
-    p: &Palette,
-    _window: &mut Window,
-    cx: &mut Context<GuiApp>,
-) -> AnyElement {
+fn render_header(this: &mut GuiApp, p: &Palette, cx: &mut Context<GuiApp>) -> AnyElement {
     let path = this.sftp.path.clone();
-    let input_entity = this.sftp_input.clone();
-    let editing = this.sftp.input_mode == super::state::SftpInputMode::Path;
-
+    let editing = this.sftp.input_mode == SftpInputMode::Path;
     let close_button = icon_button(
         p,
         "sftp-close",
@@ -128,129 +135,102 @@ fn render_header(
         |this, _window, cx| this.sftp_toggle(cx),
     );
 
-    let crumbs: Vec<AnyElement> = breadcrumbs(&path)
-        .into_iter()
-        .map(|(label, target)| {
-            let elem_id = SharedString::from(format!("sftp-crumb-{target}"));
-            button(
-                p,
-                elem_id,
-                label,
-                ButtonOptions {
-                    variant: ButtonVariant::Secondary,
-                    ..Default::default()
-                },
-                cx,
-                move |this, _window, cx| this.sftp_list_path(&target, cx),
-            )
-        })
-        .collect();
-
-    // Breadcrumb row: up + clickable segments + close.
-    let crumb_row = div()
-        .id("sftp-breadcrumbs")
-        .flex()
-        .items_center()
-        .gap(p.metric_rem(MetricsKey::SpaceXs))
-        .px(p.metric_rem(MetricsKey::SpaceSm))
-        .py(p.metric_rem(MetricsKey::SpaceXs))
-        .border_b(p.metric_rem(MetricsKey::BorderWidth))
-        .border_color(p.border_subtle)
-        .child(icon_button(
+    let content: AnyElement = if editing {
+        let entity = this.sftp_input.clone();
+        input_box_styled(
             p,
-            "sftp-up",
-            "chevron-up",
-            icon_opts(t("sftp.up")),
-            cx,
-            |this, _window, cx| this.sftp_navigate_up(cx),
-        ))
-        .children(crumbs)
-        .child(div().flex_1())
-        .child(close_button);
-
-    let path_row = if editing {
-        let entity = input_entity.clone();
-        div()
-            .id("sftp-path-edit")
-            .flex()
-            .items_center()
-            .gap(p.metric_rem(MetricsKey::SpaceXs))
-            .px(p.metric_rem(MetricsKey::SpaceSm))
-            .py(p.metric_rem(MetricsKey::SpaceXs))
-            .child(entity.map(|e| crate::gpu_app::widgets::text_input_control(p, Some(e), p.metric(MetricsKey::ControlWidthWide), None)).unwrap_or_else(|| div().into_any_element()))
+            entity,
+            InputBoxStyle {
+                id: Some("sftp-path-input".into()),
+                aria_label: Some(t("sftp.path_placeholder")),
+                ..Default::default()
+            },
+        )
     } else {
+        let crumbs: Vec<AnyElement> = display_breadcrumbs(&path, 4)
+            .into_iter()
+            .map(|(label, target)| match target {
+                Some(target) => {
+                    let elem_id = SharedString::from(format!("sftp-crumb-{target}"));
+                    let is_current = target == path;
+                    let click_target = target.clone();
+                    compact_button(
+                        p,
+                        elem_id,
+                        label,
+                        None,
+                        is_current,
+                        true,
+                        None,
+                        cx,
+                        move |this, _window, cx| this.sftp_list_path(&click_target, cx),
+                    )
+                }
+                None => div()
+                    .px(p.metric_rem(MetricsKey::SpaceXxs))
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(label))
+                    .into_any_element(),
+            })
+            .collect();
         div()
-            .id("sftp-path-display")
+            .id("sftp-breadcrumbs")
             .flex()
+            .flex_1()
+            .min_w(rp(0.0))
             .items_center()
-            .px(p.metric_rem(MetricsKey::SpaceSm))
-            .py(p.metric_rem(MetricsKey::SpaceXs))
-            .text_size(p.text_metric(MetricsKey::TextBody))
-            .text_color(p.text_secondary)
-            .child(div().flex_1().overflow_hidden().text_ellipsis().child(path))
-            .child(icon_button(
-                p,
-                "sftp-edit-path",
-                "edit",
-                icon_opts(t("sftp.path_placeholder")),
-                cx,
-                |this, window, cx| this.sftp_edit_path(window, cx),
-            ))
+            .gap(p.metric_rem(MetricsKey::SpaceXxs))
+            .overflow_hidden()
+            .children(crumbs)
+            .into_any_element()
     };
 
-    // Toolbar: refresh / mkdir / upload files / upload folder.
-    let _ = input_entity;
-    let toolbar = div()
-        .id("sftp-toolbar")
+    // Input mode fills the row; otherwise wrap it so edit/more stay reachable.
+    let content = if editing {
+        div()
+            .flex()
+            .flex_1()
+            .min_w(rp(0.0))
+            .child(content)
+            .into_any_element()
+    } else {
+        content
+    };
+
+    let mut row = div()
+        .id("sftp-header")
         .flex()
         .items_center()
         .gap(p.metric_rem(MetricsKey::SpaceXxs))
+        .h(p.metric_rem(MetricsKey::ControlHeight))
         .px(p.metric_rem(MetricsKey::SpaceSm))
-        .py(p.metric_rem(MetricsKey::SpaceXs))
         .border_b(p.metric_rem(MetricsKey::BorderWidth))
         .border_color(p.border_subtle)
-        .child(icon_button(
+        .child(content);
+    if !editing {
+        row = row.child(icon_button(
             p,
-            "sftp-refresh",
-            "refresh",
-            icon_opts(t("sftp.refresh")),
+            "sftp-edit-path",
+            "edit",
+            icon_opts(t("sftp.edit_path")),
             cx,
-            |this, _window, cx| this.sftp_refresh(cx),
-        ))
-        .child(icon_button(
+            |this, window, cx| this.sftp_edit_path(window, cx),
+        ));
+        row = row.child(icon_button(
             p,
-            "sftp-mkdir",
-            "plus",
-            icon_opts(t("sftp.mkdir")),
+            "sftp-more",
+            "bars",
+            IconButtonOptions {
+                active: this.sftp.more_menu_open,
+                ..icon_opts(t("sftp.more"))
+            },
             cx,
-            |this, _window, cx| this.sftp_open_mkdir_dialog(cx),
-        ))
-        .child(icon_button(
-            p,
-            "sftp-upload-files",
-            "upload",
-            icon_opts(t("sftp.upload_files")),
-            cx,
-            |this, _window, cx| this.sftp_choose_upload(false, cx),
-        ))
-        .child(icon_button(
-            p,
-            "sftp-upload-folder",
-            "folder",
-            icon_opts(t("sftp.upload_folder")),
-            cx,
-            |this, _window, cx| this.sftp_choose_upload(true, cx),
-        ))
-        .child(div().flex_1());
-
-    div()
-        .flex()
-        .flex_col()
-        .flex_shrink_0()
-        .child(crumb_row)
-        .child(path_row)
-        .child(toolbar)
-        .into_any_element()
+            |this, _window, cx| this.sftp_toggle_more_menu(cx),
+        ));
+    }
+    row.child(close_button).into_any_element()
 }
 
 fn render_drop_hint(this: &GuiApp, p: &Palette) -> AnyElement {
@@ -262,11 +242,51 @@ fn render_drop_hint(this: &GuiApp, p: &Palette) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .h(p.metric_rem(MetricsKey::RowMinHeight))
+        .h(p.metric_rem(MetricsKey::ControlHeight))
         .bg(p.accent_tint)
         .text_size(p.text_metric(MetricsKey::TextDesc))
+        .line_height(p.text_metric(MetricsKey::LineHeightDesc))
         .text_color(p.accent)
         .child(t("sftp.drop_hint"))
+        .into_any_element()
+}
+
+fn render_action_error(
+    this: &mut GuiApp,
+    p: &Palette,
+    cx: &mut Context<GuiApp>,
+) -> AnyElement {
+    let Some(error) = this.sftp.action_error.clone() else {
+        return div().into_any_element();
+    };
+    div()
+        .id("sftp-action-error")
+        .flex()
+        .items_center()
+        .gap(p.metric_rem(MetricsKey::SpaceSm))
+        .px(p.metric_rem(MetricsKey::SpaceSm))
+        .bg(p.danger_tint)
+        .border_b(p.metric_rem(MetricsKey::BorderWidth))
+        .border_color(p.border_subtle)
+        .child(ui_icon_inline("alert", p, p.danger))
+        .child(
+            div()
+                .flex_1()
+                .min_w(rp(0.0))
+                .truncate()
+                .text_size(p.text_metric(MetricsKey::TextDesc))
+                .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                .text_color(p.danger)
+                .child(error),
+        )
+        .child(icon_button(
+            p,
+            "sftp-action-error-dismiss",
+            "close",
+            icon_opts(t("sftp.dismiss")),
+            cx,
+            |this, _window, cx| this.sftp_dismiss_action_error(cx),
+        ))
         .into_any_element()
 }
 
@@ -278,16 +298,35 @@ fn render_body(
     cx: &mut Context<GuiApp>,
 ) -> AnyElement {
     if let Some(error) = &this.sftp.error {
+        let message = error.clone();
         return div()
             .id("sftp-error")
             .flex()
             .flex_1()
+            .min_h(rp(0.0))
+            .flex_col()
             .items_center()
             .justify_center()
+            .gap(p.metric_rem(MetricsKey::SpaceSm))
             .px(p.metric_rem(MetricsKey::SpaceLg))
-            .text_size(p.text_metric(MetricsKey::TextBody))
-            .text_color(p.danger)
-            .child(error.clone())
+            .child(
+                div()
+                    .text_size(p.text_metric(MetricsKey::TextBody))
+                    .line_height(p.text_metric(MetricsKey::LineHeightBody))
+                    .text_color(p.danger)
+                    .child(message),
+            )
+            .child(compact_button(
+                p,
+                "sftp-error-retry",
+                t("sftp.retry"),
+                Some("refresh"),
+                false,
+                true,
+                Some(t("sftp.refresh")),
+                cx,
+                |this, _window, cx| this.sftp_refresh(cx),
+            ))
             .into_any_element();
     }
     if this.sftp.loading {
@@ -295,44 +334,83 @@ fn render_body(
             .id("sftp-loading")
             .flex()
             .flex_1()
+            .min_h(rp(0.0))
             .items_center()
             .justify_center()
             .text_size(p.text_metric(MetricsKey::TextBody))
+            .line_height(p.text_metric(MetricsKey::LineHeightBody))
             .text_color(p.text_muted)
             .child(t("sftp.loading"))
             .into_any_element();
     }
-    let files = visible_files(&this.sftp.files, &this.sftp.filter);
-    if files.is_empty() {
-        let key = if this.sftp.filter.trim().is_empty() {
-            "sftp.empty"
-        } else {
-            "sftp.no_match"
-        };
-        return div()
-            .id("sftp-empty")
-            .flex()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .text_size(p.text_metric(MetricsKey::TextBody))
-            .text_color(p.text_muted)
-            .child(t(key))
-            .into_any_element();
+    let files = visible_files(&this.sftp.files, "");
+    let mut rows: Vec<AnyElement> = Vec::with_capacity(files.len() + 1);
+    if parent_path(&this.sftp.path).is_some() {
+        rows.push(render_parent_row(p, cx));
     }
-
-    let mut rows: Vec<AnyElement> = Vec::with_capacity(files.len());
-    for file in files {
-        rows.push(render_file_row(this, p, &file, Rc::clone(&staged_map), window, cx));
+    if files.is_empty() {
+        rows.push(
+            div()
+                .id("sftp-empty")
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .py(p.metric_rem(MetricsKey::SpaceLg))
+                .text_size(p.text_metric(MetricsKey::TextBody))
+                .line_height(p.text_metric(MetricsKey::LineHeightBody))
+                .text_color(p.text_muted)
+                .child(t("sftp.empty"))
+                .into_any_element(),
+        );
+    } else {
+        for file in &files {
+            rows.push(render_file_row(this, p, file, Rc::clone(&staged_map), window, cx));
+        }
     }
     div()
         .id("sftp-file-list")
         .flex()
         .flex_1()
+        .min_h(rp(0.0))
         .flex_col()
         .overflow_y_scroll()
         .children(rows)
         .into_any_element()
+}
+
+fn render_parent_row(p: &Palette, cx: &mut Context<GuiApp>) -> AnyElement {
+    let tip_text = t("sftp.up");
+    let row = div()
+        .id("sftp-parent-row")
+        .flex()
+        .items_center()
+        .gap(p.metric_rem(MetricsKey::SpaceSm))
+        .min_h(p.metric_rem(MetricsKey::ListRowHeight))
+        .px(p.metric_rem(MetricsKey::ListRowPaddingX))
+        .py(p.metric_rem(MetricsKey::SpaceXxs))
+        .cursor_pointer()
+        .role(Role::Button)
+        .aria_label(tip_text.clone())
+        .hover(|s| s.bg(p.bg_hover))
+        .text_size(p.text_metric(MetricsKey::TextBody))
+        .line_height(p.text_metric(MetricsKey::LineHeightBody))
+        .text_color(p.text_primary)
+        .on_click(cx.listener(|this, ev: &ClickEvent, _window, cx| {
+            if ev.click_count() <= 1 {
+                this.sftp_navigate_up(cx);
+            }
+        }))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .w(p.metric_rem(MetricsKey::IconSizeInline))
+                .text_color(p.text_secondary)
+                .child(SharedString::from("..")),
+        )
+        .child(div().flex_1().min_w(rp(0.0)));
+    tip(row, tip_text, p).into_any_element()
 }
 
 fn render_file_row(
@@ -348,12 +426,11 @@ fn render_file_row(
     let is_dir = file.is_dir;
     let is_symlink = file.is_symlink;
     let icon = if is_dir { "folder" } else { "file-text" };
-    let size_label = if is_dir {
-        String::new()
+    let meta = if is_dir {
+        format_modified(file.modified)
     } else {
-        format_size(file.size)
+        format!("{} · {}", format_size(file.size), format_modified(file.modified))
     };
-    let mtime_label = format_modified(file.modified);
     let mode_label = file.mode_string.clone();
     let selected = this.sftp.selected.as_deref() == Some(path.as_str());
     let drag_item = SftpDragItem {
@@ -361,10 +438,10 @@ fn render_file_row(
         is_dir,
     };
     let click_path = path.clone();
+    let menu_path = path.clone();
+    let menu_is_dir = is_dir;
     let stage_path = path.clone();
-    let download_paths = vec![path.clone()];
-    let rename_path = path.clone();
-    let delete_path = path.clone();
+    let stage_entity = cx.entity();
     let p_row = *p;
 
     let row = div()
@@ -372,29 +449,46 @@ fn render_file_row(
         .flex()
         .items_center()
         .gap(p.metric_rem(MetricsKey::SpaceSm))
-        .h(p.metric_rem(MetricsKey::ListRowHeight))
+        .min_h(p.metric_rem(MetricsKey::ListRowHeight))
         .px(p.metric_rem(MetricsKey::ListRowPaddingX))
+        .py(p.metric_rem(MetricsKey::SpaceXxs))
         .bg(if selected { p.bg_active } else { p.bg_surface })
         .hover(|s| s.bg(p.bg_hover))
+        .cursor_pointer()
         .text_size(p.text_metric(MetricsKey::TextBody))
+        .line_height(p.text_metric(MetricsKey::LineHeightBody))
         .text_color(p.text_primary)
-        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _window, cx| {
-            if let Some(entry) = this.sftp.files.iter().find(|f| f.path == click_path) {
-                let entry = entry.clone();
-                if ev.click_count() >= 2 {
+        .on_click(cx.listener(move |this, ev: &ClickEvent, _window, cx| {
+            if let Some(entry) = this.sftp.files.iter().find(|f| f.path == click_path).cloned() {
+                if ev.click_count() >= 2 && entry.is_dir {
                     this.sftp_enter(&entry, cx);
                 } else {
                     this.sftp.selected = Some(entry.path);
+                    this.sftp.more_menu_open = false;
+                    this.sftp.context_menu = None;
                     cx.notify();
                 }
             }
         }))
-        .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
-            if *hovered && !this.sftp.staged.contains_key(&stage_path) {
-                this.sftp_stage_paths(vec![stage_path.clone()], cx);
-            }
-        }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                cx.stop_propagation();
+                this.sftp_open_row_menu(
+                    menu_path.clone(),
+                    menu_is_dir,
+                    f32::from(ev.position.x),
+                    f32::from(ev.position.y),
+                    cx,
+                );
+            }),
+        )
         .on_drag(drag_item, move |_drag, _offset, _window, cx| {
+            let stage_path = stage_path.clone();
+            let entity = stage_entity.clone();
+            entity.update(cx, |this, cx| {
+                this.sftp_stage_paths(vec![stage_path], cx);
+            });
             cx.new(|_| DragGhost::hidden(&p_row))
         })
         .external_drag_payload(move |item: &SftpDragItem, _, _| {
@@ -409,135 +503,486 @@ fn render_file_row(
             )])))
         })
         .child(ui_icon_inline(icon, p, p.text_secondary))
-        .child(div().flex_1().min_w(rp(0.0)).overflow_hidden().text_ellipsis().child(name))
         .child(
             div()
-                .w(p.metric_rem(MetricsKey::ControlWidthNumeric))
-                .text_size(p.text_metric(MetricsKey::TextDesc))
-                .text_color(p.text_muted)
-                .child(size_label),
-        )
-        .child(
-            div()
-                .w(p.metric_rem(MetricsKey::ControlWidthWide))
-                .text_size(p.text_metric(MetricsKey::TextDesc))
-                .text_color(p.text_muted)
-                .child(mtime_label),
-        )
-        .child(
-            div()
-                .w(p.metric_rem(MetricsKey::ControlWidth))
-                .text_size(p.text_metric(MetricsKey::TextDesc))
-                .text_color(p.text_muted)
-                .child(mode_label),
+                .flex_1()
+                .min_w(rp(0.0))
+                .flex_col()
+                .gap(p.metric_rem(MetricsKey::SpaceXxs))
+                .child(
+                    div()
+                        .min_w(rp(0.0))
+                        .truncate()
+                        .text_size(p.text_metric(MetricsKey::TextBody))
+                        .line_height(p.text_metric(MetricsKey::LineHeightBody))
+                        .font_weight(if is_dir {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(p.text_primary)
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .min_w(rp(0.0))
+                        .truncate()
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
+                        .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                        .text_color(p.text_muted)
+                        .child(meta),
+                ),
         );
-
-    let actions = div()
-        .id(SharedString::from(format!("sftp-row-actions-{rename_path}")))
-        .flex()
-        .items_center()
-        .gap(p.metric_rem(MetricsKey::SpaceXxs))
-        .child(icon_button(
-            p,
-            format!("sftp-download-{path}"),
-            "download",
-            icon_opts(t("sftp.download")),
-            cx,
-            move |this, _window, cx| this.sftp_choose_download(download_paths.clone(), cx),
-        ))
-        .child(icon_button(
-            p,
-            format!("sftp-rename-{rename_path}"),
-            "pencil",
-            icon_opts(t("sftp.rename")),
-            cx,
-            move |this, window, cx| this.sftp_open_rename_dialog(&rename_path, window, cx),
-        ))
-        .child(icon_button(
-            p,
-            format!("sftp-delete-{delete_path}"),
-            "trash",
-            icon_opts(t("sftp.delete")),
-            cx,
-            move |this, _window, cx| {
-                this.sftp_open_delete_dialog(&delete_path, is_dir, cx);
-            },
-        ))
-        .child(if is_symlink {
-            ui_icon_inline("external-link", p, p.text_muted).into_any_element()
-        } else {
-            div().into_any_element()
-        });
-
-    div()
-        .flex()
-        .items_center()
-        .child(row.flex_1())
-        .child(actions)
-        .into_any_element()
+    let row = if is_symlink {
+        row.child(ui_icon_inline("external-link", p, p.text_muted))
+    } else {
+        row
+    };
+    let tooltip = if mode_label.is_empty() {
+        path
+    } else {
+        format!("{path} · {mode_label}")
+    };
+    tip_wrap(row, tooltip, p).into_any_element()
 }
 
 fn render_transfers(this: &mut GuiApp, p: &Palette, cx: &mut Context<GuiApp>) -> AnyElement {
-    let transfers: Vec<SftpTransferInfo> = this.sftp.transfers.values().cloned().collect();
-    if transfers.is_empty() {
+    let Some(summary) = transfer_summary(&this.sftp.transfers) else {
         return div().into_any_element();
-    }
-    let mut rows: Vec<AnyElement> = Vec::new();
-    for transfer in transfers {
-        let pct = if transfer.total > 0 {
-            ((transfer.transferred as f64 / transfer.total as f64) * 100.0).min(100.0) as u32
-        } else if is_transfer_active(&transfer) {
-            0
-        } else {
-            100
-        };
-        let name = transfer
-            .source
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(&transfer.source)
-            .to_string();
-        let state_label = t(transfer_state_key(&transfer));
-        let cancel_id = transfer.transfer_id.clone();
-        let row = div()
-            .id(SharedString::from(format!("sftp-transfer-{cancel_id}")))
+    };
+    let open = this.sftp.transfers_open;
+    let percent = summary_percent(&summary);
+    let label = if summary.active > 0 {
+        t_args(
+            "sftp.transfers_active",
+            &[
+                ("active", summary.active.to_string()),
+                ("percent", percent.to_string()),
+            ],
+        )
+    } else if summary.failed > 0 {
+        t_args(
+            "sftp.transfers_failed_summary",
+            &[("count", summary.failed.to_string())],
+        )
+    } else {
+        t_args(
+            "sftp.transfers_done_summary",
+            &[("count", summary.completed.to_string())],
+        )
+    };
+    let icon = if summary.active > 0 {
+        "download"
+    } else if summary.failed > 0 {
+        "alert"
+    } else {
+        "check"
+    };
+
+    let mut footer = div()
+        .id("sftp-transfers-bar")
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .border_t(p.metric_rem(MetricsKey::BorderWidth))
+        .border_color(p.border_subtle);
+
+    if open {
+        let clear_enabled = has_terminal_transfers(&this.sftp.transfers);
+        let transfers = sorted_transfers(&this.sftp.transfers);
+        let rows: Vec<AnyElement> = transfers
+            .iter()
+            .map(|transfer| render_transfer_row(p, transfer, cx))
+            .collect();
+        let header = div()
             .flex()
             .items_center()
-            .gap(p.metric_rem(MetricsKey::SpaceXs))
+            .gap(p.metric_rem(MetricsKey::SpaceSm))
             .px(p.metric_rem(MetricsKey::SpaceSm))
-            .py(p.metric_rem(MetricsKey::SpaceXxs))
-            .border_t(p.metric_rem(MetricsKey::BorderWidth))
-            .border_color(p.border_subtle)
+            .py(p.metric_rem(MetricsKey::SpaceXs))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(rp(0.0))
+                    .truncate()
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.text_secondary)
+                    .child(t("sftp.transfers")),
+            )
+            .child(compact_button(
+                p,
+                "sftp-transfers-clear",
+                t("sftp.clear_transfers"),
+                Some("clear"),
+                false,
+                clear_enabled,
+                Some(t("sftp.clear_transfers")),
+                cx,
+                |this, _window, cx| this.sftp_clear_finished_transfers(cx),
+            ));
+        footer = footer.child(
+            div()
+                .id("sftp-transfers-panel")
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .max_h(p.metric_rem(MetricsKey::PreviewHeight))
+                .overflow_y_scroll()
+                .border_b(p.metric_rem(MetricsKey::BorderWidth))
+                .border_color(p.border_subtle)
+                .child(header)
+                .children(rows),
+        );
+    }
+
+    let toggle = compact_button(
+        p,
+        "sftp-transfers-toggle",
+        label,
+        Some(icon),
+        open,
+        true,
+        Some(t("sftp.transfers_tip")),
+        cx,
+        |this, _window, cx| this.sftp_toggle_transfers(cx),
+    );
+    footer = footer.child(
+        div()
+            .flex()
+            .items_center()
+            .px(p.metric_rem(MetricsKey::SpaceSm))
+            .py(p.metric_rem(MetricsKey::SpaceXs))
+            .child(toggle),
+    );
+    if let Some(fraction) = summary.fraction {
+        footer = footer.child(
+            div()
+                .px(p.metric_rem(MetricsKey::SpaceSm))
+                .pb(p.metric_rem(MetricsKey::SpaceXs))
+                .child(progress_bar_with_id(
+                    p,
+                    "sftp-transfers-overall-progress",
+                    fraction,
+                )),
+        );
+    }
+    footer.into_any_element()
+}
+
+fn render_transfer_row(
+    p: &Palette,
+    transfer: &SftpTransferInfo,
+    cx: &mut Context<GuiApp>,
+) -> AnyElement {
+    let active = is_transfer_active(transfer);
+    let pct = transfer_display_percent(transfer);
+    let state_label = t(transfer_state_key(transfer));
+    let direction_label = t(match transfer.direction {
+        rabby_protocol::SftpTransferDirection::Upload => "sftp.direction_upload",
+        rabby_protocol::SftpTransferDirection::Download => "sftp.direction_download",
+    });
+    let name = transfer_display_name(transfer);
+    let error = transfer_error_text(transfer);
+    let cancel_id = transfer.transfer_id.clone();
+    let progress_id = SharedString::from(format!(
+        "sftp-transfer-progress-{}",
+        transfer.transfer_id
+    ));
+    let error_id = SharedString::from(format!("sftp-transfer-error-{}", transfer.transfer_id));
+
+    let mut row = div()
+        .id(SharedString::from(format!(
+            "sftp-transfer-{}",
+            transfer.transfer_id
+        )))
+        .flex()
+        .flex_col()
+        .gap(p.metric_rem(MetricsKey::SpaceXxs))
+        .px(p.metric_rem(MetricsKey::SpaceSm))
+        .py(p.metric_rem(MetricsKey::SpaceSm))
+        .border_b(p.metric_rem(MetricsKey::BorderWidth))
+        .border_color(p.border_subtle)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(p.metric_rem(MetricsKey::SpaceXs))
+                .child(ui_icon_inline(
+                    transfer_direction_icon(transfer),
+                    p,
+                    p.text_secondary,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(rp(0.0))
+                        .truncate()
+                        .text_size(p.text_metric(MetricsKey::TextBody))
+                        .line_height(p.text_metric(MetricsKey::LineHeightBody))
+                        .text_color(p.text_primary)
+                        .child(name),
+                )
+                .children(if active {
+                    Some(icon_button(
+                        p,
+                        format!("sftp-cancel-transfer-{cancel_id}"),
+                        "close",
+                        icon_opts(t("sftp.cancel_transfer")),
+                        cx,
+                        move |this, _window, cx| this.sftp_cancel_transfer(&cancel_id, cx),
+                    ))
+                } else {
+                    None
+                }),
+        );
+    if active {
+        row = row.child(progress_bar_with_id(p, progress_id, pct as f32 / 100.0));
+    }
+    let meta = if active && transfer.total > 0 {
+        format!("{direction_label} · {state_label} {pct}%")
+    } else {
+        format!("{direction_label} · {state_label}")
+    };
+    row = row.child(
+        div()
             .text_size(p.text_metric(MetricsKey::TextDesc))
-            .text_color(if transfer.error_code.is_some() {
+            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+            .text_color(if transfer.state == rabby_protocol::SftpTransferState::Error {
                 p.danger
             } else {
                 p.text_secondary
             })
-            .child(div().flex_1().min_w(rp(0.0)).overflow_hidden().text_ellipsis().child(format!("{name} · {state_label} {pct}%")))
-            .child(if is_transfer_active(&transfer) {
-                icon_button(
-                    p,
-                    format!("sftp-cancel-transfer-{cancel_id}"),
-                    "close",
-                    icon_opts(t("sftp.cancel_transfer")),
-                    cx,
-                    move |this, _window, cx| this.sftp_cancel_transfer(&cancel_id, cx),
-                )
-            } else {
-                div().into_any_element()
-            });
-        rows.push(row.into_any_element());
+            .child(meta),
+    );
+    if let Some(reason) = error {
+        let tip_text = reason.clone();
+        row = row.child(
+            tip_wrap(
+                div()
+                    .id(error_id)
+                    .min_w(rp(0.0))
+                    .truncate()
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                    .text_color(p.danger)
+                    .child(reason),
+                tip_text,
+                p,
+            )
+            .into_any_element(),
+        );
     }
-    div()
-        .id("sftp-transfers")
-        .flex()
-        .flex_col()
-        .flex_shrink_0()
-        .max_h(p.metric_rem(MetricsKey::PreviewHeight))
-        .overflow_y_scroll()
-        .children(rows)
-        .into_any_element()
+    row.into_any_element()
+}
+
+/// More menu (upload / mkdir / refresh / dock side) and row context menu
+/// overlays, rendered at the root so their backdrop closes on outside clicks.
+pub(in crate::gpu_app) fn render_sftp_menus(
+    this: &mut GuiApp,
+    p: &Palette,
+    _window: &mut Window,
+    cx: &mut Context<GuiApp>,
+) -> Vec<AnyElement> {
+    if !this.sftp_visible() {
+        return Vec::new();
+    }
+    let vw = this.viewport.0;
+    let vh = this.viewport.1;
+    let factor = this.ui_scale_factor().max(0.01);
+    let margin = p.metric(MetricsKey::SpaceXs) * factor;
+
+    if let Some(menu) = this.sftp.context_menu.clone() {
+        let menu_w = p.metric(MetricsKey::MenuWidth) * factor;
+        let rows_count = 3usize;
+        let row_h = p.metric(MetricsKey::MenuRowHeight) * factor;
+        let gap = p.metric(MetricsKey::SpaceXxs) * factor;
+        let pad = p.metric(MetricsKey::MenuPadding) * factor;
+        let menu_h = pad * 2.0
+            + rows_count as f32 * row_h
+            + rows_count.saturating_sub(1) as f32 * gap;
+        let left = menu.x.min(vw - menu_w - margin).max(margin);
+        let top = menu.y.min(vh - menu_h - margin).max(margin);
+        let path = menu.path.clone();
+        let is_dir = menu.is_dir;
+        let download_path = path.clone();
+        let rename_path = path.clone();
+        let delete_path = path.clone();
+        let rows = vec![
+            menu_row(
+                p,
+                MenuRow::new("sftp-menu-download", t("sftp.download"))
+                    .icon("download")
+                    .on_click(move |this, _window, cx| {
+                        this.sftp_close_menus(cx);
+                        this.sftp_choose_download(vec![download_path.clone()], cx);
+                    }),
+                cx,
+            ),
+            menu_row(
+                p,
+                MenuRow::new("sftp-menu-rename", t("sftp.rename"))
+                    .icon("pencil")
+                    .on_click(move |this, window, cx| {
+                        this.sftp_open_rename_dialog(&rename_path, window, cx);
+                    }),
+                cx,
+            ),
+            menu_row(
+                p,
+                MenuRow::new("sftp-menu-delete", t("sftp.delete"))
+                    .icon("trash")
+                    .icon_color(p.danger)
+                    .on_click(move |this, _window, cx| {
+                        this.sftp_open_delete_dialog(&delete_path, is_dir, cx);
+                    }),
+                cx,
+            ),
+        ];
+        let backdrop = overlay_backdrop(vw, vh, false)
+            .id("sftp-menu-backdrop")
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                    this.sftp_close_menus(cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                    this.sftp_close_menus(cx);
+                }),
+            )
+            .child(
+                menu_panel(p, "sftp-row-menu")
+                    .absolute()
+                    .left(gpui::px(left))
+                    .top(gpui::px(top))
+                    .w(p.metric_rem(MetricsKey::MenuWidth))
+                    .children(rows),
+            );
+        return vec![backdrop.into_any_element()];
+    }
+
+    if !this.sftp.more_menu_open {
+        return Vec::new();
+    }
+
+    let panel_w = this.sftp_sidebar_width() * factor;
+    let panel_right = match this.sftp_dock_side() {
+        SftpSidebarSide::Left => panel_w,
+        SftpSidebarSide::Right => vw,
+    };
+    let menu_w = p.metric(MetricsKey::MenuWidth) * factor;
+    let top_base = this.top_bar_height()
+        + (p.metric(MetricsKey::ControlHeight) + p.metric(MetricsKey::SpaceXxs)) * factor;
+    let left = (panel_right - menu_w - margin).clamp(margin, (vw - menu_w - margin).max(margin));
+    let rows_count = 6usize;
+    let row_h = p.metric(MetricsKey::MenuRowHeight) * factor;
+    let gap = p.metric(MetricsKey::SpaceXxs) * factor;
+    let pad = p.metric(MetricsKey::MenuPadding) * factor;
+    let menu_h = pad * 2.0
+        + rows_count as f32 * row_h
+        + rows_count.saturating_sub(1) as f32 * gap;
+    let top = top_base
+        .min((vh - menu_h - margin).max(margin))
+        .max(margin);
+
+    let current_side = this.sftp_dock_side();
+    let dock_row = |id: &'static str, label: String, side: SftpSidebarSide, icon: &'static str| {
+        let selected = current_side == side;
+        let mut row = MenuRow::new(id, label)
+            .icon(icon)
+            .selected(selected)
+            .on_click(move |this, _window, cx| this.sftp_set_dock_side(side, cx));
+        if selected {
+            row = row.trailing(ui_icon_inline("check", p, p.text_primary));
+        }
+        row
+    };
+    let rows = vec![
+        menu_row(
+            p,
+            MenuRow::new("sftp-upload-files", t("sftp.upload_files"))
+                .icon("upload")
+                .on_click(|this, _window, cx| {
+                    this.sftp_close_menus(cx);
+                    this.sftp_choose_upload(false, cx);
+                }),
+            cx,
+        ),
+        menu_row(
+            p,
+            MenuRow::new("sftp-upload-folder", t("sftp.upload_folder"))
+                .icon("folder")
+                .on_click(|this, _window, cx| {
+                    this.sftp_close_menus(cx);
+                    this.sftp_choose_upload(true, cx);
+                }),
+            cx,
+        ),
+        menu_row(
+            p,
+            MenuRow::new("sftp-mkdir", t("sftp.mkdir"))
+                .icon("plus")
+                .on_click(|this, window, cx| this.sftp_open_mkdir_dialog(window, cx)),
+            cx,
+        ),
+        menu_row(
+            p,
+            MenuRow::new("sftp-refresh", t("sftp.refresh"))
+                .icon("refresh")
+                .on_click(|this, _window, cx| {
+                    this.sftp_close_menus(cx);
+                    this.sftp_refresh(cx);
+                }),
+            cx,
+        ),
+        menu_row(
+            p,
+            dock_row(
+                "sftp-dock-left",
+                t("sftp.dock_left"),
+                SftpSidebarSide::Left,
+                "panel-left",
+            ),
+            cx,
+        ),
+        menu_row(
+            p,
+            dock_row(
+                "sftp-dock-right",
+                t("sftp.dock_right"),
+                SftpSidebarSide::Right,
+                "panel-right",
+            ),
+            cx,
+        ),
+    ];
+    let backdrop = overlay_backdrop(vw, vh, false)
+        .id("sftp-menu-backdrop")
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                this.sftp_close_menus(cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                this.sftp_close_menus(cx);
+            }),
+        )
+        .child(
+            menu_panel(p, "sftp-more-menu")
+                .absolute()
+                .left(gpui::px(left))
+                .top(gpui::px(top))
+                .w(p.metric_rem(MetricsKey::MenuWidth))
+                .children(rows),
+        );
+    vec![backdrop.into_any_element()]
 }
 
 /// Shared `Dialog` for mkdir / rename / delete confirmation / overwrite.
@@ -548,6 +993,7 @@ pub(in crate::gpu_app) fn render_sftp_dialog(
     cx: &mut Context<GuiApp>,
 ) -> Option<AnyElement> {
     let dialog = this.sftp.dialog.clone()?;
+    let dialog_error = this.sftp.dialog_error.clone();
     let (id, title, body, confirm_label, confirm_danger): (
         &'static str,
         String,
@@ -555,30 +1001,32 @@ pub(in crate::gpu_app) fn render_sftp_dialog(
         String,
         bool,
     ) = match &dialog {
-        SftpDialog::Mkdir => {
-            let entity = this.sftp_input.clone();
-            (
-                "sftp-mkdir-dialog",
-                t("sftp.dialog_mkdir"),
-                entity
-                    .map(|e| crate::gpu_app::widgets::text_input_control(p, Some(e), p.metric(MetricsKey::ControlWidthWide), None))
-                    .unwrap_or_else(|| div().into_any_element()),
-                t("sftp.confirm"),
-                false,
-            )
-        }
-        SftpDialog::Rename { .. } => {
-            let entity = this.sftp_input.clone();
-            (
-                "sftp-rename-dialog",
-                t("sftp.dialog_rename"),
-                entity
-                    .map(|e| crate::gpu_app::widgets::text_input_control(p, Some(e), p.metric(MetricsKey::ControlWidthWide), None))
-                    .unwrap_or_else(|| div().into_any_element()),
-                t("sftp.confirm"),
-                false,
-            )
-        }
+        SftpDialog::Mkdir => (
+            "sftp-mkdir-dialog",
+            t("sftp.dialog_mkdir"),
+            render_dialog_input(
+                p,
+                this.sftp_input.clone(),
+                "sftp-dialog-input",
+                t("sftp.name_placeholder"),
+                dialog_error,
+            ),
+            t("sftp.confirm"),
+            false,
+        ),
+        SftpDialog::Rename { .. } => (
+            "sftp-rename-dialog",
+            t("sftp.dialog_rename"),
+            render_dialog_input(
+                p,
+                this.sftp_input.clone(),
+                "sftp-rename-input",
+                t("sftp.name_placeholder"),
+                dialog_error,
+            ),
+            t("sftp.confirm"),
+            false,
+        ),
         SftpDialog::Delete { path, is_dir } => {
             let name = path.rsplit('/').next().unwrap_or(path).to_string();
             let hint = if *is_dir {
@@ -591,6 +1039,7 @@ pub(in crate::gpu_app) fn render_sftp_dialog(
                 t("sftp.dialog_delete"),
                 div()
                     .text_size(p.text_metric(MetricsKey::TextBody))
+                    .line_height(p.text_metric(MetricsKey::LineHeightBody))
                     .text_color(p.text_primary)
                     .child(t_args(
                         "sftp.dialog_delete_body",
@@ -606,6 +1055,7 @@ pub(in crate::gpu_app) fn render_sftp_dialog(
             t("sftp.dialog_overwrite"),
             div()
                 .text_size(p.text_metric(MetricsKey::TextBody))
+                .line_height(p.text_metric(MetricsKey::LineHeightBody))
                 .text_color(p.text_primary)
                 .child(t_args("sftp.dialog_overwrite_body", &[("message", message.clone())]))
                 .into_any_element(),
@@ -645,4 +1095,35 @@ pub(in crate::gpu_app) fn render_sftp_dialog(
             .on_close(|this, _window, cx| this.sftp_cancel_dialog(cx))
             .render(p, this.viewport.0, this.viewport.1, cx),
     )
+}
+
+fn render_dialog_input(
+    p: &Palette,
+    entity: Option<gpui::Entity<gpui_kit::base::input::InputState>>,
+    id: &'static str,
+    placeholder: String,
+    error: Option<String>,
+) -> AnyElement {
+    let mut body = div().flex().flex_col().gap(p.metric_rem(MetricsKey::SpaceSm)).w_full().child(
+        input_box_styled(
+            p,
+            entity,
+            InputBoxStyle {
+                id: Some(id.into()),
+                aria_label: Some(placeholder),
+                invalid: error.is_some(),
+                ..Default::default()
+            },
+        ),
+    );
+    if let Some(message) = error {
+        body = body.child(
+            div()
+                .text_size(p.text_metric(MetricsKey::TextDesc))
+                .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                .text_color(p.danger)
+                .child(message),
+        );
+    }
+    body.into_any_element()
 }

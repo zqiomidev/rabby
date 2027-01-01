@@ -355,6 +355,16 @@ impl GuiApp {
             }
             return;
         }
+        // SFTP overflow/context menus own Escape before the inline input/dialog
+        // branch (they are closed whenever a dialog opens).
+        if key == "escape"
+            && (self.sftp.more_menu_open || self.sftp.context_menu.is_some())
+        {
+            self.sftp_close_menus(cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         // SFTP inline path / mkdir / rename / confirmation owns Escape.
         if self.sftp.input_mode != crate::gpu_app::sftp::SftpInputMode::None
             || self.sftp.dialog.is_some()

@@ -56,7 +56,15 @@ impl GuiApp {
             DragKind::SftpSidebarResize => {
                 let factor = self.ui_scale_factor().max(0.01);
                 let p = self.palette();
-                let width = (self.viewport.0 - f32::from(pos.x)) / factor;
+                // Right dock grows leftwards from the window edge; left dock
+                // grows rightwards from x = 0 (resizer sits on the panel's
+                // inner edge in both cases).
+                let width = match self.sftp_dock_side() {
+                    rabby_profile::SftpSidebarSide::Left => f32::from(pos.x) / factor,
+                    rabby_profile::SftpSidebarSide::Right => {
+                        (self.viewport.0 - f32::from(pos.x)) / factor
+                    }
+                };
                 self.sftp.width = Some(super::sftp::clamp_width(
                     width,
                     p.metric(MetricsKey::SftpSidebarMinWidth),
@@ -782,6 +790,7 @@ impl Render for GuiApp {
         } else {
             None
         };
+        let sftp_menus = super::sftp::render_sftp_menus(self, &p, window, cx);
         let connection_dialogs = self.render_connection_dialogs(cx);
         let connections_ui_overlays = self.render_connections_ui_overlays(window, cx);
         let paste_confirm_dialog = {
@@ -802,13 +811,24 @@ impl Render for GuiApp {
             .child(main)
             .children(bottom);
         let sftp_dock = super::sftp::render_sftp_dock(self, window, cx);
-        let content_row = div()
-            .flex()
-            .flex_1()
-            .min_h(rp(0.0))
-            .min_w(rp(0.0))
-            .child(right)
-            .children(sftp_dock);
+        let sftp_left = self.sftp_dock_side() == rabby_profile::SftpSidebarSide::Left;
+        let content_row = if sftp_left {
+            div()
+                .flex()
+                .flex_1()
+                .min_h(rp(0.0))
+                .min_w(rp(0.0))
+                .children(sftp_dock)
+                .child(right)
+        } else {
+            div()
+                .flex()
+                .flex_1()
+                .min_h(rp(0.0))
+                .min_w(rp(0.0))
+                .child(right)
+                .children(sftp_dock)
+        };
         let middle = div()
             .flex()
             .flex_1()
@@ -863,6 +883,7 @@ impl Render for GuiApp {
             .children(trigger_preset_overlay)
             .children(quick_dialog)
             .children(tab_rename)
+            .children(sftp_menus)
             .children(sftp_dialog)
             .children(connection_dialogs)
             .children(connections_ui_overlays)

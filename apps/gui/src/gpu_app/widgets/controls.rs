@@ -1031,18 +1031,20 @@ pub(in crate::gpu_app) fn badge(label: impl Into<String>, bg: Rgba, fg: Rgba, p:
 /// `radius.full`, `bg.active` track + `accent.primary` fill). `fraction` is
 /// clamped to `0.0..=1.0`; callers pair it with a textual percentage so the
 /// progress is readable without relying on color alone.
-pub(in crate::gpu_app) fn progress_bar(
+pub(in crate::gpu_app) fn progress_bar(p: &Palette, id: &'static str, fraction: f32) -> AnyElement {
+    progress_bar_with_id(p, id, fraction)
+}
+
+/// Shared progress bar with a caller-supplied unique element id (lists render
+/// one bar per transfer row while reusing [`progress_bar`]'s styling).
+pub(in crate::gpu_app) fn progress_bar_with_id(
     p: &Palette,
-    id: &'static str,
+    id: impl Into<SharedString>,
     fraction: f32,
 ) -> AnyElement {
-    let fraction = if fraction.is_finite() {
-        fraction.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    let fraction = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
     div()
-        .id(id)
+        .id(id.into())
         .w_full()
         .h(p.metric_rem(MetricsKey::ProgressHeight))
         .rounded(p.metric_rem(MetricsKey::RadiusFull))

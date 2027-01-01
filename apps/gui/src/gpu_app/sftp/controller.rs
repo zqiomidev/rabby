@@ -1,21 +1,29 @@
 //! GuiApp SFTP controller: state machine, RPC dispatch, response/event handling
-//! and drag-and-drop upload/download logic (docs/15 §6).
+//! and drag-and-drop upload/download logic (docs/15 §7).
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui::{Context, Focusable, PathPromptOptions, SharedString, Window};
 use gpui_kit::base::input::InputEvent as BaseInputEvent;
+use rabby_profile::SftpSidebarSide;
 use rabby_protocol::{
-    ConnectionType, Response, SftpFileEntry, SftpStagedPath, SftpTransferInfo,
-    SftpTransferState,
+    ConnectionType, Response, SftpFileEntry, SftpStagedPath, SftpTransferDirection,
+    SftpTransferInfo, SftpTransferState,
 };
 use rabby_theme::MetricsKey;
 
 use super::state::{
-    clamp_width, join_path, parent_path, SftpConflictOp, SftpDialog, SftpInputMode,
+    clamp_width, is_internal_staging, is_transfer_active, join_path, parent_path,
+    resolve_input_path, should_apply_list_response, SftpConflictOp, SftpDialog, SftpInputMode,
+    SftpRowMenu,
 };
 use crate::gpu_app::{GuiApp, Pending};
 use crate::i18n::{t, t_args};
+use crate::workspace_config::patch_workspace_sftp_sidebar_side;
+
+/// Completed/cancelled transfers stay briefly in the收纳 panel, then prune.
+const TRANSFER_DONE_TTL: Duration = Duration::from_secs(4);
 
 impl GuiApp {
     /// Whether the active session is a real (non-placeholder) SSH session.
@@ -40,6 +48,11 @@ impl GuiApp {
         let min = p.metric(MetricsKey::SftpSidebarMinWidth);
         let max = p.metric(MetricsKey::SftpSidebarMaxWidth);
         clamp_width(self.sftp.width.unwrap_or(default), min, max)
+    }
+
+    /// Persisted SFTP sidebar dock side (`workspace.sftp_sidebar_side`).
+    pub(in crate::gpu_app) fn sftp_dock_side(&self) -> SftpSidebarSide {
+        self.settings.sftp_sidebar_side
     }
 
     /// Reconcile sidebar state with session switches / closes before rendering.
@@ -128,17 +141,31 @@ impl GuiApp {
 
     /// Request a directory listing (keeps current path on error).
     pub(in crate::gpu_app) fn sftp_list_path(&mut self, path: &str, cx: &mut Context<Self>) {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            self.sftp.action_error = Some(t("sftp.invalid_path"));
+            cx.notify();
+            return;
+        }
         let Some(session_id) = self.sftp_session_id() else {
             return;
         };
+        let path = trimmed.to_string();
         self.sftp.loading = true;
+        self.sftp.requested_path = Some(path.clone());
+        self.sftp.list_seq = self.sftp.list_seq.wrapping_add(1);
+        let seq = self.sftp.list_seq;
         self.sftp.error = None;
-        let rid = self.ipc.sftp_list(&session_id, path);
+        self.sftp.action_error = None;
+        self.sftp.more_menu_open = false;
+        self.sftp.context_menu = None;
+        let rid = self.ipc.sftp_list(&session_id, &path);
         self.track(
             rid,
             Pending::SftpList {
                 session_id,
-                path: path.to_string(),
+                path,
+                seq,
             },
         );
         cx.notify();
@@ -162,12 +189,16 @@ impl GuiApp {
             self.sftp_list_path(&path, cx);
         } else {
             self.sftp.selected = Some(file.path.clone());
+            self.sftp.more_menu_open = false;
+            self.sftp.context_menu = None;
             cx.notify();
         }
     }
 
     /// Toggle inline path editing in the header (Enter jumps, Esc cancels).
     pub(in crate::gpu_app) fn sftp_edit_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sftp.more_menu_open = false;
+        self.sftp.context_menu = None;
         self.sftp.input_mode = SftpInputMode::Path;
         let text = self.sftp.path.clone();
         if let Some(input) = &self.sftp_input {
@@ -178,9 +209,20 @@ impl GuiApp {
     }
 
     /// Open the shared create-directory dialog.
-    pub(in crate::gpu_app) fn sftp_open_mkdir_dialog(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::gpu_app) fn sftp_open_mkdir_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sftp.more_menu_open = false;
+        self.sftp.context_menu = None;
         self.sftp.dialog = Some(SftpDialog::Mkdir);
+        self.sftp.dialog_error = None;
         self.sftp.input_mode = SftpInputMode::Mkdir;
+        if let Some(input) = &self.sftp_input {
+            input.update(cx, |state, cx| state.set_value(String::new(), window, cx));
+            window.focus(&input.focus_handle(cx), cx);
+        }
         cx.notify();
     }
 
@@ -192,9 +234,12 @@ impl GuiApp {
         cx: &mut Context<Self>,
     ) {
         let name = path.rsplit('/').next().unwrap_or("").to_string();
+        self.sftp.more_menu_open = false;
+        self.sftp.context_menu = None;
         self.sftp.dialog = Some(SftpDialog::Rename {
             path: path.to_string(),
         });
+        self.sftp.dialog_error = None;
         self.sftp.input_mode = SftpInputMode::Rename;
         if let Some(input) = &self.sftp_input {
             input.update(cx, |state, cx| state.set_value(name, window, cx));
@@ -210,10 +255,13 @@ impl GuiApp {
         is_dir: bool,
         cx: &mut Context<Self>,
     ) {
+        self.sftp.more_menu_open = false;
+        self.sftp.context_menu = None;
         self.sftp.dialog = Some(SftpDialog::Delete {
             path: path.to_string(),
             is_dir,
         });
+        self.sftp.dialog_error = None;
         cx.notify();
     }
 
@@ -225,67 +273,20 @@ impl GuiApp {
             .map(|input| input.read(cx).value().to_string())
             .unwrap_or_default();
         let value = value.trim().to_string();
-        let mode = self.sftp.input_mode;
-        match mode {
+        match self.sftp.input_mode {
             SftpInputMode::Path => {
                 self.sftp.input_mode = SftpInputMode::None;
-                if !value.is_empty() {
-                    self.sftp_list_path(&value, cx);
+                if value.is_empty() {
+                    self.sftp.action_error = Some(t("sftp.invalid_path"));
+                    cx.notify();
                 } else {
-                    cx.notify();
+                    let current = self.sftp.path.clone();
+                    let target = resolve_input_path(&current, &value);
+                    self.sftp_list_path(&target, cx);
                 }
             }
-            SftpInputMode::Mkdir => {
-                if value.is_empty() || value.contains('/') || value == "." || value == ".." {
-                    self.sftp.error = Some(t("sftp.invalid_name"));
-                    cx.notify();
-                    return;
-                }
-                let Some(session_id) = self.sftp_session_id() else {
-                    return;
-                };
-                let path = join_path(&self.sftp.path, &value);
-                self.sftp.dialog = None;
-                self.sftp.input_mode = SftpInputMode::None;
-                self.sftp.loading = true;
-                let rid = self.ipc.sftp_mkdir(&session_id, &path);
-                self.track(
-                    rid,
-                    Pending::SftpMkdir {
-                        session_id,
-                        path,
-                    },
-                );
-                cx.notify();
-            }
-            SftpInputMode::Rename => {
-                let Some(SftpDialog::Rename { path }) = self.sftp.dialog.clone() else {
-                    return;
-                };
-                if value.is_empty() || value.contains('/') || value == "." || value == ".." {
-                    self.sftp.error = Some(t("sftp.invalid_name"));
-                    cx.notify();
-                    return;
-                }
-                let Some(session_id) = self.sftp_session_id() else {
-                    return;
-                };
-                let parent = parent_path(&path).unwrap_or_else(|| "/".into());
-                let to = join_path(&parent, &value);
-                self.sftp.dialog = None;
-                self.sftp.input_mode = SftpInputMode::None;
-                self.sftp.loading = true;
-                let rid = self.ipc.sftp_rename(&session_id, &path, &to, false);
-                self.track(
-                    rid,
-                    Pending::SftpRename {
-                        session_id,
-                        from: path,
-                        to,
-                    },
-                );
-                cx.notify();
-            }
+            SftpInputMode::Mkdir => self.sftp_submit_mkdir_value(&value, cx),
+            SftpInputMode::Rename => self.sftp_submit_rename_value(&value, cx),
             SftpInputMode::None => {}
         }
         let _ = window;
@@ -308,6 +309,63 @@ impl GuiApp {
         }
     }
 
+    fn sftp_submit_mkdir_value(&mut self, value: &str, cx: &mut Context<Self>) {
+        if value.is_empty() || value.contains('/') || value == "." || value == ".." {
+            self.sftp.dialog_error = Some(t("sftp.invalid_name"));
+            cx.notify();
+            return;
+        }
+        let Some(session_id) = self.sftp_session_id() else {
+            return;
+        };
+        let path = join_path(&self.sftp.path, value);
+        self.sftp.dialog = None;
+        self.sftp.dialog_error = None;
+        self.sftp.input_mode = SftpInputMode::None;
+        self.sftp.loading = true;
+        self.sftp.action_error = None;
+        let rid = self.ipc.sftp_mkdir(&session_id, &path);
+        self.track(
+            rid,
+            Pending::SftpMkdir {
+                session_id,
+                path,
+            },
+        );
+        cx.notify();
+    }
+
+    fn sftp_submit_rename_value(&mut self, value: &str, cx: &mut Context<Self>) {
+        let Some(SftpDialog::Rename { path }) = self.sftp.dialog.clone() else {
+            return;
+        };
+        if value.is_empty() || value.contains('/') || value == "." || value == ".." {
+            self.sftp.dialog_error = Some(t("sftp.invalid_name"));
+            cx.notify();
+            return;
+        }
+        let Some(session_id) = self.sftp_session_id() else {
+            return;
+        };
+        let parent = parent_path(&path).unwrap_or_else(|| "/".into());
+        let to = join_path(&parent, value);
+        self.sftp.dialog = None;
+        self.sftp.dialog_error = None;
+        self.sftp.input_mode = SftpInputMode::None;
+        self.sftp.loading = true;
+        self.sftp.action_error = None;
+        let rid = self.ipc.sftp_rename(&session_id, &path, &to, false);
+        self.track(
+            rid,
+            Pending::SftpRename {
+                session_id,
+                from: path,
+                to,
+            },
+        );
+        cx.notify();
+    }
+
     /// Confirm the active SFTP modal dialog (mkdir/rename/delete/overwrite).
     pub(in crate::gpu_app) fn sftp_confirm_dialog(&mut self, cx: &mut Context<Self>) {
         match self.sftp.dialog.clone() {
@@ -319,7 +377,9 @@ impl GuiApp {
                     return;
                 };
                 self.sftp.dialog = None;
+                self.sftp.dialog_error = None;
                 self.sftp.loading = true;
+                self.sftp.action_error = None;
                 let rid = self.ipc.sftp_delete(&session_id, &path, is_dir);
                 self.track(
                     rid,
@@ -332,6 +392,7 @@ impl GuiApp {
             }
             Some(SftpDialog::Overwrite { operation, .. }) => {
                 self.sftp.dialog = None;
+                self.sftp.dialog_error = None;
                 self.sftp_retry_conflict(operation, true, cx);
             }
             None => {}
@@ -346,59 +407,16 @@ impl GuiApp {
             .map(|input| input.read(cx).value().to_string())
             .unwrap_or_default();
         let value = value.trim().to_string();
-        let mode = self.sftp.input_mode;
-        match mode {
-            SftpInputMode::Mkdir => {
-                if value.is_empty() || value.contains('/') || value == "." || value == ".." {
-                    self.sftp.error = Some(t("sftp.invalid_name"));
-                    cx.notify();
-                    return;
-                }
-                let Some(session_id) = self.sftp_session_id() else {
-                    return;
-                };
-                let path = join_path(&self.sftp.path, &value);
-                self.sftp.dialog = None;
-                self.sftp.input_mode = SftpInputMode::None;
-                self.sftp.loading = true;
-                let rid = self.ipc.sftp_mkdir(&session_id, &path);
-                self.track(rid, Pending::SftpMkdir { session_id, path });
-                cx.notify();
-            }
-            SftpInputMode::Rename => {
-                let Some(SftpDialog::Rename { path }) = self.sftp.dialog.clone() else {
-                    return;
-                };
-                if value.is_empty() || value.contains('/') || value == "." || value == ".." {
-                    self.sftp.error = Some(t("sftp.invalid_name"));
-                    cx.notify();
-                    return;
-                }
-                let Some(session_id) = self.sftp_session_id() else {
-                    return;
-                };
-                let parent = parent_path(&path).unwrap_or_else(|| "/".into());
-                let to = join_path(&parent, &value);
-                self.sftp.dialog = None;
-                self.sftp.input_mode = SftpInputMode::None;
-                self.sftp.loading = true;
-                let rid = self.ipc.sftp_rename(&session_id, &path, &to, false);
-                self.track(
-                    rid,
-                    Pending::SftpRename {
-                        session_id,
-                        from: path,
-                        to,
-                    },
-                );
-                cx.notify();
-            }
+        match self.sftp.input_mode {
+            SftpInputMode::Mkdir => self.sftp_submit_mkdir_value(&value, cx),
+            SftpInputMode::Rename => self.sftp_submit_rename_value(&value, cx),
             _ => {}
         }
     }
 
     pub(in crate::gpu_app) fn sftp_cancel_dialog(&mut self, cx: &mut Context<Self>) {
         self.sftp.dialog = None;
+        self.sftp.dialog_error = None;
         self.sftp.input_mode = SftpInputMode::None;
         cx.notify();
     }
@@ -521,17 +539,31 @@ impl GuiApp {
         cx.notify();
     }
 
-    /// Stage remote entries into Core's local cache for outbound drag. Used on
-    /// row hover / drag start so `external_drag_payload` can offer real files.
+    /// Stage remote entries into Core's local cache for outbound drag. Called
+    /// only when a drag gesture actually starts (never on row hover) so idle
+    /// mouse movement produces no background downloads or transfers.
     pub(in crate::gpu_app) fn sftp_stage_paths(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         let Some(session_id) = self.sftp_session_id() else {
             return;
         };
-        let pending: Vec<String> = paths
-            .iter()
-            .filter(|p| !self.sftp.staged.contains_key(*p))
-            .cloned()
-            .collect();
+        let mut pending: Vec<String> = Vec::new();
+        for path in paths {
+            if self.sftp.staging.contains(&path) {
+                continue;
+            }
+            if self
+                .sftp
+                .staged
+                .get(&path)
+                .is_some_and(|local| PathBuf::from(local).exists())
+            {
+                continue;
+            }
+            // Drop stale/failed staged paths so a fresh drag can retry staging.
+            self.sftp.staged.remove(&path);
+            self.sftp.staging.insert(path.clone());
+            pending.push(path);
+        }
         if pending.is_empty() {
             return;
         }
@@ -553,6 +585,104 @@ impl GuiApp {
         let rid = self.ipc.sftp_cancel(&session_id, transfer_id);
         self.track(rid, Pending::SftpCancel);
         cx.notify();
+    }
+
+    /// Toggle the收纳 transfer panel from the compact footer summary bar.
+    pub(in crate::gpu_app) fn sftp_toggle_transfers(&mut self, cx: &mut Context<Self>) {
+        self.sftp.transfers_open = !self.sftp.transfers_open;
+        self.sftp.more_menu_open = false;
+        self.sftp.context_menu = None;
+        cx.notify();
+    }
+
+    /// Clear all finished/failed/cancelled user transfer rows; running
+    /// transfers keep running and stay listed.
+    pub(in crate::gpu_app) fn sftp_clear_finished_transfers(&mut self, cx: &mut Context<Self>) {
+        self.sftp
+            .transfers
+            .retain(|_, transfer| !is_internal_staging(transfer) && is_transfer_active(transfer));
+        let transfers = &self.sftp.transfers;
+        self.sftp
+            .transfer_ops
+            .retain(|id, _| transfers.get(id).is_some_and(is_transfer_active));
+        if self.sftp.transfers.is_empty() {
+            self.sftp.transfers_open = false;
+        }
+        cx.notify();
+    }
+
+    fn sftp_prune_transfer(&mut self, transfer_id: &str, cx: &mut Context<Self>) {
+        let remove = self.sftp.transfers.get(transfer_id).is_some_and(|transfer| {
+            matches!(
+                transfer.state,
+                SftpTransferState::Done | SftpTransferState::Cancelled
+            )
+        });
+        if remove {
+            self.sftp.transfers.remove(transfer_id);
+        }
+        self.sftp.transfer_ops.remove(transfer_id);
+        if self.sftp.transfers.is_empty() {
+            self.sftp.transfers_open = false;
+        }
+        cx.notify();
+    }
+
+    pub(in crate::gpu_app) fn sftp_dismiss_action_error(&mut self, cx: &mut Context<Self>) {
+        self.sftp.action_error = None;
+        cx.notify();
+    }
+
+    pub(in crate::gpu_app) fn sftp_toggle_more_menu(&mut self, cx: &mut Context<Self>) {
+        self.sftp.more_menu_open = !self.sftp.more_menu_open;
+        self.sftp.context_menu = None;
+        cx.notify();
+    }
+
+    pub(in crate::gpu_app) fn sftp_close_menus(&mut self, cx: &mut Context<Self>) {
+        let changed = self.sftp.more_menu_open || self.sftp.context_menu.is_some();
+        self.sftp.more_menu_open = false;
+        self.sftp.context_menu = None;
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub(in crate::gpu_app) fn sftp_open_row_menu(
+        &mut self,
+        path: String,
+        is_dir: bool,
+        x: f32,
+        y: f32,
+        cx: &mut Context<Self>,
+    ) {
+        self.sftp.selected = Some(path.clone());
+        self.sftp.more_menu_open = false;
+        self.sftp.context_menu = Some(SftpRowMenu {
+            path,
+            is_dir,
+            x,
+            y,
+        });
+        cx.notify();
+    }
+
+    /// Persist the sidebar dock side to `workspace.sftp_sidebar_side` through
+    /// Core `profile.save` (optimistic local update; survives restart).
+    pub(in crate::gpu_app) fn sftp_set_dock_side(
+        &mut self,
+        side: SftpSidebarSide,
+        cx: &mut Context<Self>,
+    ) {
+        self.sftp.more_menu_open = false;
+        self.sftp.context_menu = None;
+        if self.settings.sftp_sidebar_side == side {
+            cx.notify();
+            return;
+        }
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_workspace_sftp_sidebar_side(yaml, side)
+        });
     }
 
     /// OS file drop into the sidebar (or terminal area while sidebar is open).
@@ -638,11 +768,7 @@ impl GuiApp {
     ) -> bool {
         match (pending, response) {
             (
-                Pending::SftpOpen { session_id }
-                | Pending::SftpList { session_id, .. }
-                | Pending::SftpMkdir { session_id, .. }
-                | Pending::SftpRename { session_id, .. }
-                | Pending::SftpDelete { session_id, .. },
+                Pending::SftpOpen { session_id },
                 Response::SftpListed {
                     session_id: listed_sid,
                     path,
@@ -652,19 +778,37 @@ impl GuiApp {
                 if self.sftp.session_id.as_deref() == Some(&session_id)
                     && session_id == listed_sid
                 {
-                    self.sftp.path = path;
-                    self.sftp.files = files;
-                    self.sftp.loading = false;
-                    self.sftp.error = None;
-                    self.sftp.selected = None;
+                    self.sftp_apply_listing(path, files);
+                    cx.notify();
+                }
+                true
+            }
+            (
+                Pending::SftpList {
+                    session_id,
+                    seq,
+                    ..
+                },
+                Response::SftpListed {
+                    session_id: listed_sid,
+                    path,
+                    files,
+                },
+            ) => {
+                if self.sftp.session_id.as_deref() == Some(&session_id)
+                    && session_id == listed_sid
+                    && should_apply_list_response(self.sftp.list_seq, seq)
+                {
+                    self.sftp_apply_listing(path, files);
+                    cx.notify();
                 }
                 true
             }
             (Pending::SftpOpen { session_id }, Response::Ok) => {
                 if self.sftp.session_id.as_deref() == Some(&session_id) {
                     self.sftp.loading = false;
-                    let rid = self.ipc.sftp_list(&session_id, &self.sftp.path.clone());
-                    self.track(rid, Pending::SftpList { session_id, path: self.sftp.path.clone() });
+                    let path = self.sftp.path.clone();
+                    self.sftp_list_path(&path, cx);
                 }
                 true
             }
@@ -681,19 +825,53 @@ impl GuiApp {
                 true
             }
             (
-                Pending::SftpUpload { .. }
-                | Pending::SftpDownload { .. }
-                | Pending::SftpStage { .. },
+                Pending::SftpUpload {
+                    session_id,
+                    local_paths,
+                    remote_dir,
+                },
                 Response::SftpTransfer { transfer },
             ) => {
+                if self.sftp.session_id.as_deref() == Some(&session_id) {
+                    self.sftp.transfer_ops.insert(
+                        transfer.transfer_id.clone(),
+                        SftpConflictOp::Upload {
+                            local_paths,
+                            remote_dir,
+                        },
+                    );
+                }
+                self.sftp_apply_transfer(transfer, cx);
+                true
+            }
+            (
+                Pending::SftpDownload {
+                    session_id,
+                    remote_paths,
+                    local_dir,
+                },
+                Response::SftpTransfer { transfer },
+            ) => {
+                if self.sftp.session_id.as_deref() == Some(&session_id) {
+                    self.sftp.transfer_ops.insert(
+                        transfer.transfer_id.clone(),
+                        SftpConflictOp::Download {
+                            remote_paths,
+                            local_dir,
+                        },
+                    );
+                }
                 self.sftp_apply_transfer(transfer, cx);
                 true
             }
             (Pending::SftpStage { session_id, remote_paths }, Response::SftpStaged { entries }) => {
                 if self.sftp.session_id.as_deref() == Some(&session_id) {
+                    for path in &remote_paths {
+                        self.sftp.staging.remove(path);
+                    }
                     self.sftp_apply_staged(&entries);
+                    cx.notify();
                 }
-                let _ = remote_paths;
                 true
             }
             (Pending::SftpCancel, Response::Ok) => true,
@@ -710,35 +888,114 @@ impl GuiApp {
         message: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let conflict_op = self.sftp_conflict_operation(&pending);
-        self.sftp.loading = false;
+        // Internal drag-out staging failures never disturb the file view or
+        // loading state; the drag falls back to the Download menu action.
+        if let Pending::SftpStage {
+            session_id,
+            remote_paths,
+        } = &pending
+        {
+            let same_session = self.sftp.session_id.as_deref() == Some(session_id.as_str());
+            if same_session {
+                for path in remote_paths {
+                    self.sftp.staging.remove(path);
+                    self.sftp.staged.remove(path);
+                }
+                self.notice_warning(t("sftp.stage_failed"), cx);
+            }
+            return true;
+        }
+
         if code == "sftp_unsupported" {
             let session_id = match &pending {
                 Pending::SftpOpen { session_id } => Some(session_id.clone()),
+                Pending::SftpList { session_id, .. } => Some(session_id.clone()),
                 _ => self.sftp.session_id.clone(),
             };
-            if let Some(session_id) = session_id {
-                if let Some(session) = self.sessions.get_mut(&session_id) {
+            if let Some(session_id) = session_id.as_deref() {
+                if let Some(session) = self.sessions.get_mut(session_id) {
                     session.sftp_unsupported = true;
                 }
             }
-            // Localized hint (never the raw server error) plus the disabled
-            // `status-sftp` segment until the next reconnect.
-            self.sftp.error = Some(t("sftp.unsupported"));
+            let same_session = self.sftp.session_id.as_deref() == session_id.as_deref();
+            if same_session {
+                match &pending {
+                    Pending::SftpOpen { .. } | Pending::SftpList { .. } => {
+                        self.sftp.loading = false;
+                        self.sftp.requested_path = None;
+                        self.sftp.error = Some(t("sftp.unsupported"));
+                    }
+                    _ => {
+                        self.sftp.action_error = Some(t("sftp.unsupported"));
+                    }
+                }
+            }
             cx.notify();
             return true;
         }
-        if code == "sftp_conflict" {
-            if let Some(operation) = conflict_op {
-                self.sftp.dialog = Some(SftpDialog::Overwrite {
-                    operation,
-                    message: message.to_string(),
-                });
-                cx.notify();
-                return true;
+
+        let conflict_op = self.sftp_conflict_operation(&pending);
+        let formatted = || t_args("sftp.error", &[("message", message.to_string())]);
+        match pending {
+            Pending::SftpOpen { session_id } => {
+                if self.sftp.session_id.as_deref() == Some(&session_id) {
+                    self.sftp.loading = false;
+                    self.sftp.requested_path = None;
+                    self.sftp.error = Some(formatted());
+                }
             }
+            Pending::SftpList {
+                session_id, seq, ..
+            } => {
+                if self.sftp.session_id.as_deref() == Some(&session_id)
+                    && should_apply_list_response(self.sftp.list_seq, seq)
+                {
+                    self.sftp.loading = false;
+                    self.sftp.requested_path = None;
+                    self.sftp.list_seq = self.sftp.list_seq.wrapping_add(1);
+                    self.sftp.error = Some(formatted());
+                }
+            }
+            Pending::SftpMkdir { session_id, .. }
+            | Pending::SftpRename { session_id, .. }
+            | Pending::SftpDelete { session_id, .. } => {
+                if self.sftp.session_id.as_deref() == Some(&session_id) {
+                    self.sftp.loading = false;
+                    if code == "sftp_conflict" {
+                        if let Some(operation) = conflict_op {
+                            self.sftp.dialog = Some(SftpDialog::Overwrite {
+                                operation,
+                                message: message.to_string(),
+                            });
+                        } else {
+                            self.sftp.action_error = Some(formatted());
+                        }
+                    } else {
+                        self.sftp.action_error = Some(formatted());
+                    }
+                }
+            }
+            Pending::SftpUpload { session_id, .. }
+            | Pending::SftpDownload { session_id, .. } => {
+                if self.sftp.session_id.as_deref() == Some(&session_id) {
+                    if code == "sftp_conflict" {
+                        if let Some(operation) = conflict_op {
+                            self.sftp.dialog = Some(SftpDialog::Overwrite {
+                                operation,
+                                message: message.to_string(),
+                            });
+                        } else {
+                            self.sftp.action_error = Some(formatted());
+                        }
+                    } else {
+                        self.sftp.action_error = Some(formatted());
+                    }
+                }
+            }
+            Pending::SftpCancel => {}
+            Pending::SftpStage { .. } => {}
+            _ => {}
         }
-        self.sftp.error = Some(t_args("sftp.error", &[("message", message.to_string())]));
         cx.notify();
         true
     }
@@ -769,6 +1026,19 @@ impl GuiApp {
         }
     }
 
+    fn sftp_conflict_op_from_transfer(&self, transfer: &SftpTransferInfo) -> Option<SftpConflictOp> {
+        match transfer.direction {
+            SftpTransferDirection::Upload => Some(SftpConflictOp::Upload {
+                local_paths: vec![transfer.source.clone()],
+                remote_dir: transfer.target.clone(),
+            }),
+            SftpTransferDirection::Download => Some(SftpConflictOp::Download {
+                remote_paths: vec![transfer.source.clone()],
+                local_dir: transfer.target.clone(),
+            }),
+        }
+    }
+
     /// Handle Core `Event::SftpTransferProgress`.
     pub(in crate::gpu_app) fn sftp_handle_core_event(
         &mut self,
@@ -778,23 +1048,88 @@ impl GuiApp {
         self.sftp_apply_transfer(transfer, cx);
     }
 
+    fn sftp_apply_listing(&mut self, path: String, files: Vec<SftpFileEntry>) {
+        self.sftp.path = path;
+        self.sftp.files = files;
+        self.sftp.loading = false;
+        self.sftp.requested_path = None;
+        self.sftp.list_seq = self.sftp.list_seq.wrapping_add(1);
+        self.sftp.error = None;
+        self.sftp.action_error = None;
+        self.sftp.selected = None;
+        self.sftp.input_mode = SftpInputMode::None;
+        self.sftp.more_menu_open = false;
+        self.sftp.context_menu = None;
+    }
+
     fn sftp_apply_transfer(&mut self, transfer: SftpTransferInfo, cx: &mut Context<Self>) {
         if self.sftp.session_id.as_deref() != Some(transfer.session_id.as_str()) {
             return;
         }
+        // Core no longer emits progress for internal staging; guard the GUI
+        // queue defensively so a stale/internal marker can never leak in.
+        if is_internal_staging(&transfer) {
+            return;
+        }
         let terminal = !matches!(transfer.state, SftpTransferState::Running);
+        let transfer_id = transfer.transfer_id.clone();
+        // A fast transfer can emit its terminal progress event before the RPC
+        // response carrying the initial Running snapshot arrives; never let
+        // that late Running snapshot overwrite a terminal state.
+        if !terminal
+            && self.sftp.transfers.get(&transfer_id).is_some_and(|existing| {
+                !matches!(existing.state, SftpTransferState::Running)
+            })
+        {
+            return;
+        }
+        let state = transfer.state;
+        let direction = transfer.direction;
+        let target = transfer.target.clone();
+
+        if terminal && state == SftpTransferState::Error && transfer.error_code.as_deref() == Some("sftp_conflict") {
+            if self.sftp.dialog.is_none() {
+                if let Some(operation) = self
+                    .sftp
+                    .transfer_ops
+                    .remove(&transfer_id)
+                    .or_else(|| self.sftp_conflict_op_from_transfer(&transfer))
+                {
+                    self.sftp.dialog = Some(SftpDialog::Overwrite {
+                        operation,
+                        message: transfer
+                            .error_message
+                            .clone()
+                            .unwrap_or_else(|| t("sftp.dialog_overwrite")),
+                    });
+                }
+            }
+        } else if terminal {
+            self.sftp.transfer_ops.remove(&transfer_id);
+        }
+
         self.sftp
             .transfers
-            .insert(transfer.transfer_id.clone(), transfer.clone());
-        if terminal && !transfer.error_code.as_deref().unwrap_or("").is_empty() {
-            self.sftp.error = transfer.error_message.clone();
+            .insert(transfer_id.clone(), transfer);
+
+        if terminal && matches!(state, SftpTransferState::Done | SftpTransferState::Cancelled) {
+            let prune_id = transfer_id.clone();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(TRANSFER_DONE_TTL).await;
+                let _ = this.update(cx, |this, cx| this.sftp_prune_transfer(&prune_id, cx));
+            })
+            .detach();
         }
-        if terminal {
-            // Any completed upload / download changes the remote directory.
+
+        if terminal
+            && state == SftpTransferState::Done
+            && direction == SftpTransferDirection::Upload
+            && self.sftp.path == target
+            && !self.sftp.loading
+            && self.sftp.requested_path.is_none()
+        {
             let path = self.sftp.path.clone();
-            if path == transfer.target || transfer.direction == rabby_protocol::SftpTransferDirection::Upload {
-                self.sftp_list_path(&path, cx);
-            }
+            self.sftp_list_path(&path, cx);
         }
         cx.notify();
     }

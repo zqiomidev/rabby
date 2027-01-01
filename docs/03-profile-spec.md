@@ -5,7 +5,7 @@ summary: "YAML 配置结构、全局/终端/主题/同步/插件字段、继承�
 type: spec
 status: current
 order: 3
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 # Profile / 配置规范
@@ -219,6 +219,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
   workspace:
     restore_layout: true
     restore_sessions: true     # 启动时恢复上次打开的会话（默认 true；false 仅打开默认终端）
+    sftp_sidebar_side: right   # SFTP 文件侧边栏停靠位置：left | right（默认 right；GUI 切换即时写回，重启保持）
     bottom_bar_height: 140     # 输入区全局默认高度（默认 140，范围 96–480；按 Profile 记忆见 quick-commands Profile ui.input_heights）
     bottom_bar_hidden: false
     bottom_bar_visible_sessions: [] # 保留字段（展开状态现按终端 Profile 记忆在 quick-commands Profile ui.expanded_profiles）
@@ -379,6 +380,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 - `bottom_bar_height`（默认 140，范围 96–480）：底部命令栏一次性输入区的全局默认高度（终端 Profile 未在 quick-commands Profile `ui.input_heights` 中记录时使用）；双击分隔线可恢复默认尺寸。
 - `bottom_bar_hidden`：默认 false；底栏显隐状态按终端 Profile 记忆在 quick-commands Profile `ui.expanded_profiles`，并在切换标签时按 Profile 恢复（`global.yaml` 该字段保留可写）。GUI 无侧栏；旧 `sidebar_width` / `sidebar_collapsed` 已从 `workspace` schema 移除，当前配置出现时按未知字段拒绝。
 - `bottom_bar_visible_sessions`：底部命令栏显隐的会话 ID 列表（保留字段；当前 GUI 的展开状态以 quick-commands Profile `ui.expanded_profiles` 按终端 Profile 持久化，并在关闭会话后保留）。`restore_layout: false` 只重置几何尺寸，不清除该列表。
+- `sftp_sidebar_side`：SFTP 文件侧边栏停靠位置 `left` | `right`（默认 `right`，缺省/非法值按 `right` 解析）。GUI 在侧边栏「…」菜单切换后经 Core `profile.save` 即时写回 `global.yaml`（保留注释），重启 GUI 后按该字段还原停靠位置；`restore_layout: false` 只重置底栏几何尺寸，不重置该停靠偏好。
 - `default_profile`：默认终端 Profile ID；GUI 启动且没有可恢复会话时自动打开它，顶部栏 `+` 与 `Ctrl+Shift+T` 也新建它（未配置/Profile 不存在时回退到检测到的具体本地 Shell，Windows 优先 `auto-shell-powershell`/`auto-shell-cmd`，Unix 优先 `auto-shell-zsh`/`auto-shell-fish`/`local-bash`，再回退首个终端 Profile；不再有 `local-default` 兼容兜底或旧 `open_profiles`/`default_profile` 映射）。「设为默认终端」入口在设置 → 配置和连接页顶部「新标签页的默认配置」下拉中维护。
 - `open_profiles`：当前打开的会话 Profile ID 列表（按标签顺序，可重复表示同一 Profile 的多个会话）。GUI 在打开/关闭/同步会话时更新该列表；重启 GUI 时若 Core 仍有这些会话则直接附着，不重复打开；若 Core 已重启（会话不存在）则按此列表重新 `session.open` 重连恢复。`restore_layout: false` 只重置底栏几何尺寸，不丢弃 `default_profile`/`open_profiles`。
 - 配置选择器不提供打开配置文件夹入口（也不保留底部操作栏）；用户 Profile 目录入口在设置 → 常规 → 关于与帮助 Tab 与配置文件页的统一打开文件夹路径控件；不再提供选择器右键菜单或齿轮右键外部编辑入口。
