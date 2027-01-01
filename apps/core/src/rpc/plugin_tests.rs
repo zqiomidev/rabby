@@ -282,7 +282,7 @@ fn fake_session(id: &str, profile_id: &str) -> SessionInfo {
 
 fn fake_delta(session_id: &str, seq: u64, text: &str) -> TerminalDelta {
     TerminalDelta {
-        session_id: session_id.into(),
+        history_len: 0, session_id: session_id.into(),
         seq,
         revision: 1,
         lines: vec![LineDelta {

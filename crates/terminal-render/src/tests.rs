@@ -22,6 +22,7 @@ fn snapshot(lines: Vec<LineDelta>, cols: u16, rows: u16) -> TerminalSnapshot {
 
 fn delta(seq: u64, lines: Vec<LineDelta>) -> TerminalDelta {
     TerminalDelta {
+        history_len: 0,
         session_id: "s1".into(),
         seq,
         revision: 1,
@@ -631,6 +632,7 @@ fn full_delta(seq: u64, rows: &[&str]) -> TerminalDelta {
         })
         .collect();
     TerminalDelta {
+        history_len: 0,
         session_id: "s1".into(),
         seq,
         revision: 1,

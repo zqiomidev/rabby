@@ -242,9 +242,10 @@ pub(super) struct SessionView {
     /// scroll more than a viewport between deltas). Upward scrolling refreshes
     /// the complete history from Core.
     pub history_dirty: bool,
-    /// History response waiting for the grid to reach its `seq` before it can
-    /// replace the local scrollback without duplicating rows.
+    /// Pending history response + Core-authoritative scrollback line count and
+    /// pending scrollbar seek target (`TerminalDelta.history_len`).
     pub pending_history: Option<rabby_protocol::TerminalHistory>,
+    pub core_history_len: usize, pub pending_scroll_offset: Option<usize>,
     /// Effective `terminal.scrollback_lines` capacity captured when this
     /// session opened (Profile override > global default); applies to the
     /// local scrollback grid for the lifetime of the session.

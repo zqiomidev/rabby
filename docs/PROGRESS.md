@@ -5,14 +5,21 @@ summary: "当前开发快照、已完成模块、待办与验证命令（唯一�
 type: progress
 status: current
 order: 90
-updated: 2026-12-31
+updated: 2027-01-02
 ---
 
 # 开发进度
 
-## 1. 当前快照（2026-12-31）
+## 1. 当前快照（2027-01-02）
 
 唯一进度与待办记录。每轮开发/合并结束后更新本页；历史变更见 [CHANGELOG.md](../CHANGELOG.md)，文档入口见 [00-index.md](00-index.md)。
+
+- **最新（2027-01-02，五服务默认禁用、滚动条悬浮/实时刷新与 SSH/SFTP 重连合并）**：
+  - 会话日志、高亮、快速命令、触发器、MCP 默认禁用（`feature_enabled`/`highlights_enabled`/`quick-commands.enabled`/`triggers.enabled`/`mcp_server.enabled` 均为 `false`），同步内置 YAML、Core/GUI 解析、测试与 docs/03/06/08/10/12。
+  - 终端滚动条改为距右缘 `metrics.space.md` 悬浮圆角胶囊；`TerminalDelta.history_len` 携带 Core 权威历史行数，滑块尺寸/位置随输出实时刷新，完整历史加载后保留偏移/拖动目标。
+  - 合并 `fix/ssh-sftp-hang-reconnect`（SFTP 卡死修复 + 仅 SSH/串口/Telnet 的任意键重连/进度浮层，本地终端/WSL 无重连入口；Tabby 源码确认仅 connectable tab 支持）。
+  - 侧边栏分组结论：维持现有 2 组不进一步细分，矮窗口导航溢出风险记录为 OPT-025。
+  - 验证（真实结果）：`cargo check --tests -p rabby-core -p rabby-gui`、`cargo check --tests -p rabby-protocol -p rabby-terminal-model -p rabby-sdk -p rabby-terminal-render -p rabby-ipc -p rabby-core-client`、`rabby-docs --check`、`rabby-i18n --check`、`rabby-guard --check` 通过；`check-conventions.mjs --local` 仅因 master 分支名规则报错（其余项通过）；未跑全量单元测试/E2E/真机 GUI（用户手动测试）。`scripts/e2e/gui-e2e/modules/reconnect.ps1` 与 `status-bar.ps1` 仍按本地终端重连断言，待后续适配（OPT-024）。
 
 - **最新（2026-12-31，PR #26~#31 合并后统一集成复跑与文档收尾）**：
   - 已合入 PR #26~#31：性能优化（IPC/会话/渲染/日志/SFTP/WebDAV/观测）、顶底栏与本地默认 cwd、启动关闭与客户端连接复用、日志目录配置丢失/协议与 SDK 断言/profile 测试导入/GUI E2E 回归修复；合并策略改为保留完整历史的普通 Merge commit。

@@ -265,16 +265,36 @@ impl GuiApp {
         let Some(session) = self.sessions.get_mut(session_id) else {
             return;
         };
-        let history = session.grid.history_len();
+        let local_history = session.grid.history_len();
+        let history = session.core_history_len.max(local_history);
         if history == 0 {
             return;
         }
         let fraction = ((y - track_top) / track_height).clamp(0.0, 1.0);
         let offset = ((1.0 - fraction) * history as f32).round() as usize;
-        session.grid.set_scroll_offset(offset);
+        if offset > local_history {
+            // Core retains more history than the local grid currently holds;
+            // remember the target and fetch the complete history, applying it
+            // once the response replaces the local scrollback.
+            session.pending_scroll_offset = Some(offset);
+            session.grid.set_scroll_offset(local_history);
+        } else {
+            session.pending_scroll_offset = None;
+            session.grid.set_scroll_offset(offset);
+        }
         if self.active_session_id().as_deref() == Some(session_id) {
             self.refresh_term_search_keep_query();
             self.refresh_scrollback_if_stale(session_id);
+            // No history refresh will arrive (e.g. frame-budget truncated
+            // history already loaded): drop a target we cannot reach.
+            if let Some(session) = self.sessions.get_mut(session_id) {
+                if session.pending_scroll_offset.is_some()
+                    && !session.history_in_flight
+                    && session.pending_history.is_none()
+                {
+                    session.pending_scroll_offset = None;
+                }
+            }
         }
         cx.notify();
     }

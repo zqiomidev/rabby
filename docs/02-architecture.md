@@ -350,7 +350,7 @@ GUI **不持有**：
 
 - 原始字节先进入 terminal parser。
 
-- parser 产生可见网格变化后，actor 生成 `TerminalDelta`。
+- parser 产生可见网格变化后，actor 生成 `TerminalDelta`（含 `history_len`：Core 终端模型当前保留的滚动历史行数，供 GUI 滚动条实时刷新）。
 
 - 低延迟自适应合并：空闲后的首块输出立即生成 delta（不等定时器）；同一突发后续块在 2ms 空闲间隔或最多 20ms 合并窗口后 flush（`DELTA_IDLE_FLUSH_MS=2`、`DELTA_COALESCE_MS=20`），持续高吞吐输出仍按 20ms 合并。交互键入回显不再承受固定 20ms tick 延迟。
 

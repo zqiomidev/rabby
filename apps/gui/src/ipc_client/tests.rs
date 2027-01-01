@@ -95,6 +95,7 @@ async fn fake_core_server(
                     .unwrap();
                 if push_event {
                     let delta = TerminalDelta {
+                        history_len: 0,
                         session_id: "s-1".into(),
                         seq: 1,
                         revision: 1,
@@ -268,6 +269,7 @@ fn buffered_cursor_decodes_coalesced_partial_and_large_frames() {
     // 256 KiB delta payload stays within MAX_FRAME_BYTES (8 MiB).
     let large = rabby_ipc::encode_message(&Message::Event(CoreEvent::TerminalDelta(
         TerminalDelta {
+            history_len: 0,
             session_id: "s-large".into(),
             seq: 999,
             revision: 1,
@@ -325,6 +327,7 @@ fn bounded_event_emitter_coalesces_dropped_deltas_into_resync() {
     // Two deltas overflow: both are dropped and coalesced into one resync.
     for seq in 1..=2 {
         emitter.emit(ClientEvent::Event(CoreEvent::TerminalDelta(TerminalDelta {
+            history_len: 0,
             session_id: "s1".into(),
             seq,
             revision: 1,
@@ -365,6 +368,7 @@ fn pending_resync_flushes_when_queue_drains_without_new_event() {
     let mut emitter = EventEmitter::new(tx);
     emitter.emit(ClientEvent::Connection(ConnectionStatus::Connecting));
     emitter.emit(ClientEvent::Event(CoreEvent::TerminalDelta(TerminalDelta {
+        history_len: 0,
         session_id: "s1".into(),
         seq: 1,
         revision: 1,

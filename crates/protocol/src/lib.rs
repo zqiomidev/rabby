@@ -409,6 +409,11 @@ pub struct TerminalDelta {
     /// Newly interned extended styles referenced by this delta.
     #[serde(default, skip_serializing_if = "StyleTableUpdate::is_empty")]
     pub styles: StyleTableUpdate,
+    /// Scrollback lines retained by the terminal model above the visible
+    /// viewport after this delta. Core is authoritative; clients use it for
+    /// scrollbar sizing/position without fetching the full history.
+    #[serde(default)]
+    pub history_len: usize,
 }
 
 /// Full grid state, carrying the `seq` it represents so deltas can resume atomically.

@@ -196,7 +196,7 @@ async fn event_filter_restricts_names_and_terminal_output() {
             revision: 3,
         }),
         known_event(ProtoEvent::TerminalDelta(rabby_protocol::TerminalDelta {
-            session_id: "s-1".into(),
+            history_len: 0, session_id: "s-1".into(),
             seq: 1,
             revision: 1,
             lines: vec![],
@@ -271,7 +271,7 @@ async fn session_subscribe_returns_initial_snapshot_and_replayed_live_events() {
     config.snapshot_text = "READY".into();
     config.events_before_subscribe_response = vec![known_event(ProtoEvent::TerminalDelta(
         rabby_protocol::TerminalDelta {
-            session_id: "s-1".into(),
+            history_len: 0, session_id: "s-1".into(),
             seq: 1,
             revision: 1,
             lines: vec![rabby_protocol::LineDelta {
@@ -382,7 +382,7 @@ async fn secrets_and_terminal_contents_are_redacted_in_debug_output() {
     config.snapshot_text = SECRET.to_string();
     config.events_after_hello = vec![known_event(ProtoEvent::TerminalDelta(
         rabby_protocol::TerminalDelta {
-            session_id: "s-1".into(),
+            history_len: 0, session_id: "s-1".into(),
             seq: 1,
             revision: 1,
             lines: vec![rabby_protocol::LineDelta {
@@ -649,7 +649,7 @@ async fn data_plane_session_reads_shm_deltas_and_falls_back_to_json_and_resync()
 
     fn delta(session_id: &str, seq: u64, marker: &str) -> rabby_protocol::TerminalDelta {
         rabby_protocol::TerminalDelta {
-            session_id: session_id.into(),
+            history_len: 0, session_id: session_id.into(),
             seq,
             revision: seq,
             lines: vec![rabby_protocol::LineDelta {

@@ -134,7 +134,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `metrics.radius.lg` | `12` | 卡片/弹窗/顶部浮层圆角 |
 | `metrics.radius.full` | `999` | 胶囊/圆形控件（开关、状态点、色点） |
 | `metrics.border.width` | `1` | 细边框与分隔线宽度 |
-| `metrics.scrollbar.width` | `10` | 终端内容区垂直滚动条 track/滑块宽度（参照 Tabby 约 10px，贴内容区右边缘） |
+| `metrics.scrollbar.width` | `10` | 终端内容区悬浮垂直滚动条 track/滑块宽度（参照 Tabby 约 10px，距右缘 `metrics.space.md` 悬浮内嵌，圆角胶囊） |
 | `metrics.content.max_width` | `680` | 设置/配置页居中内容列最大宽度 |
 | `metrics.nav.width` | `200` | 设置导航侧边栏宽度（独立于顶部单个标签宽度 190，与外边距/圆角卡片解耦） |
 | `metrics.nav.item_height` | `42` | 导航项高度（含 20 导航图标留白） |

@@ -837,6 +837,7 @@ mod tests {
                 },
             },
             Message::Event(Event::TerminalDelta(TerminalDelta {
+                history_len: 0,
                 session_id: "s1".into(),
                 seq: 11,
                 revision: 3,

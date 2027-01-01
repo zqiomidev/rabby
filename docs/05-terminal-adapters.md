@@ -75,7 +75,7 @@ Adapter 不负责 UI，也不负责 ANSI 解析。ANSI/VT 解析由 Terminal Act
 
 ### 2.4 协议模式跟踪
 
-`terminal-model` 从 `alacritty_terminal` 的 `TermMode` 读取实际终端模式（DECSET 2004 括号粘贴、DECCKM 应用光标键），写入 `TerminalDelta` / `TerminalSnapshot` / `TerminalSnapshotSlice` 的 `modes: TerminalModes` 字段；仅有模式变化（无网格脏行）时也发送空行 delta。GUI 镜像到 `TerminalGrid.modes()`：按键编码使用实际 `application_cursor_keys`，粘贴仅在用户配置 `terminal.bracketed_paste` 与实际 `bracketed_paste` 同时为 true 时用 `ESC[200~`/`ESC[201~` 包裹（不支持的终端不注入转义序列）。协议版本随该breaking变更升级为 2。
+`terminal-model` 从 `alacritty_terminal` 的 `TermMode` 读取实际终端模式（DECSET 2004 括号粘贴、DECCKM 应用光标键），写入 `TerminalDelta` / `TerminalSnapshot` / `TerminalSnapshotSlice` 的 `modes: TerminalModes` 字段；仅有模式变化（无网格脏行）时也发送空行 delta。`TerminalDelta.history_len` 携带该 delta 之后 Core 终端模型保留的滚动历史行数（`history_size()`），供 GUI 滚动条实时显示权威总行数，无需等待完整的 `session.history` 拉取；SDK `TerminalDelta` 同步镜像该字段。GUI 镜像到 `TerminalGrid.modes()`：按键编码使用实际 `application_cursor_keys`，粘贴仅在用户配置 `terminal.bracketed_paste` 与实际 `bracketed_paste` 同时为 true 时用 `ESC[200~`/`ESC[201~` 包裹（不支持的终端不注入转义序列）。协议版本随该breaking变更升级为 2。
 
 ## 3. GUI 终端渲染
 
