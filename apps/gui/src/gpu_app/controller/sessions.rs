@@ -992,6 +992,7 @@ impl GuiApp {
                     // even while the full local history is only captured
                     // heuristically.
                     session.core_history_len = delta.history_len;
+                    if delta.history_len == 0 && session.grid.history_len() > 0 { session.grid.clear_history(); }
                     if scroll_on_output {
                         session.grid.scroll_to_bottom();
                     }

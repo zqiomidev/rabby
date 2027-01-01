@@ -111,6 +111,11 @@ impl GuiApp {
                         session.history_truncated =
                             history.truncated || history.lines.len() < history.total_lines;
                         session.core_history_len = history.total_lines;
+                        if history.total_lines == 0 {
+                            // Core retains no scrollback (e.g. after Clear):
+                            // drop any stale local heuristic history.
+                            session.grid.clear_history();
+                        }
                         session.history_in_flight = false;
                         session.history_dirty = false;
                         refresh_search = true;
@@ -157,6 +162,9 @@ pub(super) fn apply_history_snapshot(session: &mut SessionView, history: Termina
     session.pending_history = None;
     session.core_history_len = history.total_lines;
     if history.lines.is_empty() {
+        if history.total_lines == 0 {
+            session.grid.clear_history();
+        }
         session.pending_scroll_offset = None;
         return;
     }
