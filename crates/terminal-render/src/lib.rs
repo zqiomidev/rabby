@@ -24,8 +24,9 @@ pub use highlights::{
     resolve_highlight_color, rule_overlays, ColumnHighlightSpan, HighlightOverlay,
 };
 pub use selection::{
-    frame_text, line_text, line_width, search_frame, search_highlights, selected_text,
-    selection_highlights, CellPos, HighlightSpan, SearchMatch, SearchState, Selection,
+    frame_text, line_text, line_width, search_frame, search_highlights,
+    search_history_and_live, selected_text, selection_highlights, CellPos, HighlightSpan,
+    SearchError, SearchMatch, SearchOptions, SearchState, Selection,
 };
 
 /// Bit 31 marks an extended style whose low 31 bits are a 1-based id into the
@@ -784,6 +785,22 @@ impl TerminalGrid {
     /// Lines captured in the local scrollback.
     pub fn history_len(&self) -> usize {
         self.history.len()
+    }
+
+    /// Retained scrollback draw lines, oldest first (used by full-buffer search).
+    pub(crate) fn history_iter(&self) -> impl Iterator<Item = &DrawLine> {
+        self.history.iter()
+    }
+
+    /// Build one live visible row as a [`DrawLine`] ignoring the scroll offset
+    /// (used by full-buffer search without disturbing frame-cache counters).
+    pub(crate) fn live_row_line(&self, row: u16) -> DrawLine {
+        let spans = self
+            .cells
+            .get(row as usize)
+            .map(|slots| build_spans(slots, &self.styles))
+            .unwrap_or_default();
+        DrawLine { row, spans: spans.into() }
     }
 
     /// Estimated bytes retained in the local scrollback (line descriptors +

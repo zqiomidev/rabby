@@ -3,7 +3,7 @@
 
 use gpui::{
     div, px, AnyElement, AppContext as _, Context, DragMoveEvent, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement, Render, SharedString,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window,
 };
 use std::rc::Rc;
@@ -138,16 +138,16 @@ impl GuiApp {
             .expect("terminal metrics measured before render");
         let preedit = self.terminal_ime.preedit().to_string();
         let input_focus = self.terminal_focus.clone();
+        let (search_normal, search_current) = if self.term_search.open {
+            session
+                .grid
+                .visible_search_highlights(&self.term_search.matches, self.term_search.current_match())
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let mut element = TerminalElement::new(frame, theme, metrics)
             .with_selection(selection)
-            .with_search(
-                if self.term_search.matches.is_empty() {
-                    Vec::new()
-                } else {
-                    self.term_search.matches.clone()
-                },
-                self.term_search.current_match(),
-            )
+            .with_search_highlights(search_normal, search_current)
             .with_background_opacity(opacity)
             .with_cursor(self.cursor_visible())
             .with_cursor_shape(self.terminal_ui.cursor_shape)
@@ -207,72 +207,172 @@ impl GuiApp {
 
         let mut overlays: Vec<AnyElement> = Vec::new();
 
-        // Terminal search bar.
+        // Terminal search bar (VS Code-style find widget): floating rounded
+        // bar inset left of the scrollbar track/hit area so they never overlap.
         if self.term_search.open {
-            let matches_label = self.term_search.label();
-            let total = self.term_search.matches.len();
             let query_empty = self.term_search.query.is_empty();
+            let total = self.term_search.matches.len();
+            let invalid_regex = self.term_search.invalid_regex;
+            let loading = self.term_search.loading;
+            let status_text = if invalid_regex {
+                t("search.invalid_regex")
+            } else if loading {
+                t("search.searching")
+            } else if total == 0 {
+                t("search.no_results")
+            } else {
+                self.term_search.label()
+            };
+            let status_is_error = !query_empty && (invalid_regex || (!loading && total == 0));
+            let can_navigate = !query_empty && !invalid_regex && !loading && total > 0;
+            let options = self.term_search.options;
             let search_input = self.term_search_entity.clone();
             let search_width = p.metric(MetricsKey::ControlWidthNumeric);
+            // Reserve the scrollbar track width plus its right inset and a gap
+            // so the find bar never overlaps the floating scrollbar.
+            let search_right = p.metric(MetricsKey::SpaceMd)
+                + p.metric(MetricsKey::ScrollbarWidth)
+                + p.metric(MetricsKey::SpaceSm);
+            let case_tip = t("search.match_case");
+            let word_tip = t("search.whole_word");
+            let regex_tip = t("search.regex");
+            let prev_tip = t("search.prev");
+            let next_tip = t("search.next");
+            let close_tip = t("search.close");
             overlays.push(
                 div()
                     .absolute()
                     .top(p.metric_rem(MetricsKey::SpaceSm))
-                    .right(p.metric_rem(MetricsKey::SpaceMd))
+                    .right(rp(search_right))
+                    .occlude()
                     .flex()
                     .items_center()
-                    .gap(p.metric_rem(MetricsKey::SpaceSm))
-                    .px(p.metric_rem(MetricsKey::SpaceSm))
-                    .py(p.metric_rem(MetricsKey::SpaceXs))
+                    .gap(p.metric_rem(MetricsKey::SpaceXs))
+                    .p(p.metric_rem(MetricsKey::SpaceXs))
                     .rounded(p.metric_rem(MetricsKey::RadiusLg))
                     .bg(p.bg_elevated)
                     .border(p.metric_rem(MetricsKey::BorderWidth))
                     .border_color(p.border_strong)
                     .shadow_md()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(ui_icon_inline("search", &p, p.text_muted))
-                    .child(input_box_styled(
-                        &p,
-                        search_input,
-                        InputBoxStyle {
-                            width: Some(search_width),
-                            framed: false,
-                            ..Default::default()
-                        },
-                    ))
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .gap(p.metric_rem(MetricsKey::SpaceXs))
+                            .h(p.metric_rem(MetricsKey::ControlHeight))
+                            .pl(p.metric_rem(MetricsKey::SpaceSm))
+                            .pr(p.metric_rem(MetricsKey::SpaceXs))
+                            .rounded(p.metric_rem(MetricsKey::RadiusMd))
+                            .bg(p.bg_surface)
+                            .border(p.metric_rem(MetricsKey::BorderWidth))
+                            .border_color(p.border_default)
+                            .child(ui_icon_inline("search", &p, p.text_muted))
+                            .child(input_box_styled(
+                                &p,
+                                search_input,
+                                InputBoxStyle {
+                                    id: Some(SharedString::from("term-search-input")),
+                                    width: Some(search_width),
+                                    framed: false,
+                                    aria_label: Some(t("search.placeholder")),
+                                    ..Default::default()
+                                },
+                            ))
+                            .child(compact_toggle_button(
+                                &p,
+                                "term-search-case",
+                                "Aa",
+                                case_tip.clone(),
+                                options.case_sensitive,
+                                Some(case_tip),
+                                cx,
+                                |this, window, cx| {
+                                    this.term_search_toggle_case(cx);
+                                    this.focus_term_search(window, cx);
+                                },
+                            ))
+                            .child(compact_toggle_button(
+                                &p,
+                                "term-search-word",
+                                "ab",
+                                word_tip.clone(),
+                                options.whole_word,
+                                Some(word_tip),
+                                cx,
+                                |this, window, cx| {
+                                    this.term_search_toggle_word(cx);
+                                    this.focus_term_search(window, cx);
+                                },
+                            ))
+                            .child(compact_toggle_button(
+                                &p,
+                                "term-search-regex",
+                                ".*",
+                                regex_tip.clone(),
+                                options.regex,
+                                Some(regex_tip),
+                                cx,
+                                |this, window, cx| {
+                                    this.term_search_toggle_regex(cx);
+                                    this.focus_term_search(window, cx);
+                                },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("term-search-status")
+                            .accessibility_id("term-search-status")
+                            .role(Role::Label)
+                            .aria_label(status_text.clone())
+                            .min_w(p.metric_rem(MetricsKey::SpaceXl))
+                            .px(p.metric_rem(MetricsKey::SpaceXs))
                             .text_size(p.text_metric(MetricsKey::TextDesc))
-                            .text_color(if total == 0 && !query_empty { p.danger } else { p.text_muted })
-                            .child(SharedString::from(matches_label)),
+                            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                            .text_color(if status_is_error { p.danger } else { p.text_muted })
+                            .child(SharedString::from(status_text)),
                     )
                     .child(icon_button(
                         &p,
                         "term-search-prev",
                         "chevron-up",
                         IconButtonOptions {
-                            outlined: true,
+                            tooltip: Some(prev_tip.clone()),
+                            aria_label: Some(prev_tip),
+                            disabled: !can_navigate,
                             ..Default::default()
                         },
                         cx,
-                        |this, _window, cx| this.term_search_prev(cx),
+                        |this, window, cx| {
+                            this.term_search_prev(cx);
+                            this.focus_term_search(window, cx);
+                        },
                     ))
                     .child(icon_button(
                         &p,
                         "term-search-next",
                         "chevron-down",
                         IconButtonOptions {
-                            outlined: true,
+                            tooltip: Some(next_tip.clone()),
+                            aria_label: Some(next_tip),
+                            disabled: !can_navigate,
                             ..Default::default()
                         },
                         cx,
-                        |this, _window, cx| this.term_search_next(cx),
+                        |this, window, cx| {
+                            this.term_search_next(cx);
+                            this.focus_term_search(window, cx);
+                        },
                     ))
                     .child(icon_button(
                         &p,
                         "term-search-close",
                         "close",
-                        IconButtonOptions::default(),
+                        IconButtonOptions {
+                            tooltip: Some(close_tip.clone()),
+                            aria_label: Some(close_tip),
+                            ..Default::default()
+                        },
                         cx,
                         |this, window, cx| this.close_terminal_search(window, cx),
                     ))

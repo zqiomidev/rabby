@@ -189,7 +189,16 @@ bottom:
   save_as_quick: "存为快速命令"
 
 search:
-  placeholder: "搜索终端…"
+  placeholder: "查找"
+  match_case: "区分大小写"
+  whole_word: "全字匹配"
+  regex: "使用正则表达式"
+  no_results: "无结果"
+  searching: "搜索中…"
+  invalid_regex: "无效正则"
+  prev: "上一个匹配"
+  next: "下一个匹配"
+  close: "关闭搜索"
 
 main:
   terminal_label: "终端：%{name}"

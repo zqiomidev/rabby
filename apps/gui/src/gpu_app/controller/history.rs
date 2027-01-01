@@ -14,6 +14,7 @@ impl GuiApp {
         let can_request = match self.sessions.get_mut(session_id) {
             Some(session) if !session.history_in_flight => {
                 session.history_in_flight = true;
+                session.history_requested_at = Some(Instant::now());
                 true
             }
             _ => false,
@@ -98,30 +99,48 @@ impl GuiApp {
     /// `history.seq`, the complete Core history replaces the local heuristic
     /// scrollback (filling gaps from fast output). When the grid is behind,
     /// keep the response pending until deltas catch up; when the grid is
-    /// already ahead, retry on the next upward scroll.
+    /// already ahead, retry on the next upward scroll / search refresh.
     pub(crate) fn apply_history(&mut self, history: TerminalHistory) {
-        let Some(session) = self.sessions.get_mut(&history.session_id) else {
-            return;
-        };
-        session.history_loaded = true;
-        match session.grid.seq().cmp(&history.seq) {
-            std::cmp::Ordering::Equal => {
-                if history.lines.is_empty() {
-                    session.core_history_len = history.total_lines;
-                    session.history_in_flight = false;
-                    session.history_dirty = false;
-                    return;
+        let session_id = history.session_id.clone();
+        let mut refresh_search = false;
+        if let Some(session) = self.sessions.get_mut(&session_id) {
+            match session.grid.seq().cmp(&history.seq) {
+                std::cmp::Ordering::Equal => {
+                    session.history_loaded = true;
+                    if history.lines.is_empty() {
+                        session.history_truncated =
+                            history.truncated || history.lines.len() < history.total_lines;
+                        session.core_history_len = history.total_lines;
+                        session.history_in_flight = false;
+                        session.history_dirty = false;
+                        refresh_search = true;
+                    } else {
+                        apply_history_snapshot(session, history);
+                        refresh_search = true;
+                    }
                 }
-                apply_history_snapshot(session, history);
+                std::cmp::Ordering::Less => {
+                    // Still in flight until the matching seq arrives; do not
+                    // mark the history as loaded yet.
+                    session.pending_history = Some(history);
+                    refresh_search = true;
+                }
+                std::cmp::Ordering::Greater => {
+                    // Grid moved ahead while the response was in flight; the
+                    // snapshot is stale. Mark dirty so search/scroll retries.
+                    session.history_in_flight = false;
+                    session.history_dirty = true;
+                    refresh_search = true;
+                }
             }
-            std::cmp::Ordering::Less => {
-                // Still in flight until the matching seq arrives.
-                session.pending_history = Some(history);
-            }
-            std::cmp::Ordering::Greater => {
-                session.history_in_flight = false;
-                session.history_dirty = true;
-            }
+        }
+        if refresh_search
+            && self.active_session_id().as_deref() == Some(session_id.as_str())
+        {
+            // Recompute full-buffer search status/matches after every history
+            // response (applied, pending or stale) so loading never concludes
+            // results from an incomplete scrollback.
+            self.refresh_term_search_keep_query();
         }
     }
 }
@@ -133,6 +152,8 @@ pub(super) fn apply_history_snapshot(session: &mut SessionView, history: Termina
     session.history_in_flight = false;
     session.history_loaded = true;
     session.history_dirty = false;
+    session.history_truncated =
+        history.truncated || history.lines.len() < history.total_lines;
     session.pending_history = None;
     session.core_history_len = history.total_lines;
     if history.lines.is_empty() {
@@ -150,6 +171,10 @@ pub(super) fn apply_history_snapshot(session: &mut SessionView, history: Termina
     // replacement peak does not hold both generations at once (PERF-06).
     session.grid.clear_history();
     let _ = session.grid.seed_history(&history);
+    if session.grid.history_len() < history.total_lines {
+        // Local capacity/byte budget could not hold every retained line.
+        session.history_truncated = true;
+    }
     // Keep the viewer anchored where it was (or at the scrollbar seek target)
     // after the complete Core history replaces the local scrollback.
     let max_offset = session.grid.history_len();

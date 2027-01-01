@@ -1,12 +1,15 @@
-//! Pure text extraction, selection and in-viewport search over a [`Frame`].
+//! Pure text extraction, selection and full-buffer search over terminal draw
+//! lines.
 //!
-//! The GUI terminal only receives visible viewport rows (`protocol` carries no
-//! scrollback RPC), so selection, copy and search operate on the visible frame.
-//! Everything here is GPU-independent and unit-tested.
+//! Selection and copy operate on the visible [`Frame`]; search runs over the
+//! complete retained buffer of a [`TerminalGrid`] (scrollback history oldest
+//! first followed by the live visible rows). Everything here is GPU-independent
+//! and unit-tested.
 
+use regex::Regex;
 use unicode_width::UnicodeWidthChar;
 
-use crate::{DrawLine, Frame};
+use crate::{DrawLine, Frame, TerminalGrid};
 
 /// Zero-based cell coordinate inside the visible grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -60,22 +63,294 @@ impl Selection {
     }
 }
 
-/// A single search hit on one visible row (columns are cell coordinates).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A single search hit on one terminal row (columns are cell coordinates).
+///
+/// `line` is an absolute buffer line index: scrollback history lines occupy
+/// `0..history_len` (oldest first) and the live visible rows follow at
+/// `history_len..history_len + rows`. Matches are ordered by `(line,
+/// start_col)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SearchMatch {
-    pub row: u16,
+    pub line: u32,
     pub start_col: u16,
     /// Exclusive end column.
     pub end_col: u16,
 }
 
 impl SearchMatch {
-    pub fn contains(&self, row: u16, col: u16) -> bool {
-        self.row == row && col >= self.start_col && col < self.end_col
+    pub fn contains(&self, line: u32, col: u16) -> bool {
+        self.line == line && col >= self.start_col && col < self.end_col
     }
 
     pub fn label(&self) -> String {
-        format!("L{}:{}", self.row + 1, self.start_col + 1)
+        format!("L{}:{}", self.line + 1, self.start_col + 1)
+    }
+}
+
+/// VS Code-style find options: case sensitivity, whole-word matching and
+/// regular-expression mode. Case-insensitive is the default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SearchOptions {
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+    pub regex: bool,
+}
+
+/// Search failure (invalid user-supplied regular expression). Never panics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SearchError {
+    InvalidRegex(String),
+}
+
+impl std::fmt::Display for SearchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidRegex(message) => write!(f, "invalid regular expression: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for SearchError {}
+
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+/// One display-cell cluster (base character plus trailing zero-width marks)
+/// with its byte range in the flattened search text and cell columns.
+struct LineUnit {
+    byte_start: usize,
+    byte_end: usize,
+    start_col: u16,
+    end_col: u16,
+    ch: char,
+}
+
+/// Reusable scratch buffers for searching one line at a time.
+#[derive(Default)]
+struct LineScratch {
+    text: String,
+    units: Vec<LineUnit>,
+}
+
+impl LineScratch {
+    fn build(&mut self, line: &DrawLine) {
+        self.text.clear();
+        self.units.clear();
+        for span in line.spans.iter() {
+            let mut col = span.column;
+            for ch in span.text.chars() {
+                let width = ch.width().unwrap_or(0) as u16;
+                if width == 0 {
+                    if let Some(last) = self.units.last_mut() {
+                        self.text.push(ch);
+                        last.byte_end = self.text.len();
+                    }
+                    continue;
+                }
+                let byte_start = self.text.len();
+                self.text.push(ch);
+                let byte_end = self.text.len();
+                self.units.push(LineUnit {
+                    byte_start,
+                    byte_end,
+                    start_col: col,
+                    end_col: col.saturating_add(width),
+                    ch,
+                });
+                col = col.saturating_add(width);
+            }
+        }
+    }
+}
+
+/// Compiled matcher shared across every line of one buffer search. Literal
+/// queries are escaped and run through the same linear-time regex engine so
+/// Unicode case folding and regex mode behave consistently.
+struct CompiledSearch {
+    regex: Regex,
+}
+
+impl CompiledSearch {
+    fn compile(query: &str, options: SearchOptions) -> Result<Self, SearchError> {
+        let pattern = if options.regex {
+            query.to_string()
+        } else {
+            regex::escape(query)
+        };
+        let regex = regex::RegexBuilder::new(&pattern)
+            .case_insensitive(!options.case_sensitive)
+            .build()
+            .map_err(|err| SearchError::InvalidRegex(err.to_string()))?;
+        Ok(Self { regex })
+    }
+
+    fn search_line(
+        &self,
+        line_index: u32,
+        line: &DrawLine,
+        options: SearchOptions,
+        scratch: &mut LineScratch,
+        out: &mut Vec<SearchMatch>,
+    ) {
+        scratch.build(line);
+        if scratch.text.is_empty() || scratch.units.is_empty() {
+            return;
+        }
+        for found in self.regex.find_iter(&scratch.text) {
+            if found.start() >= found.end() {
+                // Zero-length matches (e.g. `^`, `a*`) are skipped.
+                continue;
+            }
+            let first = scratch
+                .units
+                .partition_point(|unit| unit.byte_end <= found.start());
+            if first >= scratch.units.len() {
+                continue;
+            }
+            let last_exclusive = scratch
+                .units
+                .partition_point(|unit| unit.byte_start < found.end());
+            if last_exclusive == 0 {
+                continue;
+            }
+            let last = last_exclusive - 1;
+            if last < first {
+                continue;
+            }
+            if options.whole_word {
+                let before_is_word = first > 0 && is_word_char(scratch.units[first - 1].ch);
+                let after_is_word =
+                    last + 1 < scratch.units.len() && is_word_char(scratch.units[last + 1].ch);
+                if before_is_word || after_is_word {
+                    continue;
+                }
+            }
+            let start_col = scratch.units[first].start_col;
+            let end_col = scratch.units[last].end_col;
+            if end_col <= start_col {
+                continue;
+            }
+            out.push(SearchMatch {
+                line: line_index,
+                start_col,
+                end_col,
+            });
+        }
+    }
+}
+
+/// Search explicit history and live rows. History lines must be oldest-first;
+/// live rows are numbered starting at `history_len`. Returns matches ordered
+/// by buffer line and column.
+pub fn search_history_and_live<'a, H, L>(
+    history: H,
+    live: L,
+    query: &str,
+    options: SearchOptions,
+) -> Result<Vec<SearchMatch>, SearchError>
+where
+    H: Iterator<Item = &'a DrawLine>,
+    L: Iterator<Item = &'a DrawLine>,
+{
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let compiled = CompiledSearch::compile(query, options)?;
+    let mut matches = Vec::new();
+    let mut scratch = LineScratch::default();
+    let mut history_len: u32 = 0;
+    for line in history {
+        compiled.search_line(history_len, line, options, &mut scratch, &mut matches);
+        history_len = history_len.saturating_add(1);
+    }
+    for (row, line) in live.enumerate() {
+        let line_index = history_len.saturating_add(row as u32);
+        compiled.search_line(line_index, line, options, &mut scratch, &mut matches);
+    }
+    Ok(matches)
+}
+
+impl TerminalGrid {
+    /// Search the complete retained buffer: scrollback history (oldest first)
+    /// followed by the live visible rows, independent of the current scroll
+    /// offset. Results use absolute buffer line indices.
+    pub fn search_buffer(
+        &self,
+        query: &str,
+        options: SearchOptions,
+    ) -> Result<Vec<SearchMatch>, SearchError> {
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let live: Vec<DrawLine> = (0..self.rows()).map(|row| self.live_row_line(row)).collect();
+        search_history_and_live(self.history_iter(), live.iter(), query, options)
+    }
+
+    /// Map an absolute buffer line to a visible frame row at the current
+    /// scroll offset (`None` when the line is outside the viewport).
+    pub fn visible_row_for_line(&self, line: u32) -> Option<u16> {
+        let history_len = self.history_len();
+        let offset = self.scroll_offset().min(history_len);
+        let visible_start = history_len - offset;
+        let rows = self.rows() as usize;
+        let line = line as usize;
+        if line >= visible_start && line < visible_start.saturating_add(rows) {
+            Some((line - visible_start) as u16)
+        } else {
+            None
+        }
+    }
+
+    /// Scroll offset (`0` = live bottom) that brings `line` into the viewport,
+    /// centered where possible. Used by search navigation to reveal matches in
+    /// scrollback history or on the live screen.
+    pub fn scroll_offset_for_line(&self, line: u32) -> usize {
+        let rows = self.rows() as usize;
+        if rows == 0 {
+            return 0;
+        }
+        let history_len = self.history_len();
+        let prefer_row = rows / 2;
+        let visible_start = (line as usize).saturating_sub(prefer_row).min(history_len);
+        history_len.saturating_sub(visible_start)
+    }
+
+    /// Visible-row highlight spans for all matches and the current match,
+    /// mapped through the current scroll offset.
+    pub fn visible_search_highlights(
+        &self,
+        matches: &[SearchMatch],
+        current: Option<SearchMatch>,
+    ) -> (Vec<HighlightSpan>, Vec<HighlightSpan>) {
+        let rows = self.rows() as usize;
+        if rows == 0 || matches.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let history_len = self.history_len();
+        let offset = self.scroll_offset().min(history_len);
+        let visible_start = history_len - offset;
+        let visible_end = visible_start.saturating_add(rows);
+        let start = matches.partition_point(|m| (m.line as usize) < visible_start);
+        let mut normal = Vec::new();
+        let mut current_hits = Vec::new();
+        for m in &matches[start..] {
+            let line = m.line as usize;
+            if line >= visible_end {
+                break;
+            }
+            let span = HighlightSpan {
+                row: (line - visible_start) as u16,
+                start_col: m.start_col,
+                end_col: m.end_col.max(m.start_col.saturating_add(1)),
+            };
+            if current == Some(*m) {
+                current_hits.push(span);
+            } else {
+                normal.push(span);
+            }
+        }
+        (normal, current_hits)
     }
 }
 
@@ -152,63 +427,23 @@ pub fn selected_text(frame: &Frame, selection: &Selection) -> String {
 }
 
 /// Find all occurrences of `query` on the visible frame (case-insensitive by
-/// default). Zero-length queries return no matches.
+/// default). Matches use the frame row as `SearchMatch::line`; zero-length
+/// queries return no matches.
 pub fn search_frame(frame: &Frame, query: &str, case_sensitive: bool) -> Vec<SearchMatch> {
     if query.is_empty() {
         return Vec::new();
     }
-    let needle: Vec<char> = if case_sensitive {
-        query.chars().collect()
-    } else {
-        query.chars().flat_map(char::to_lowercase).collect()
+    let options = SearchOptions {
+        case_sensitive,
+        ..Default::default()
     };
-    if needle.is_empty() {
+    let Ok(compiled) = CompiledSearch::compile(query, options) else {
         return Vec::new();
-    }
+    };
     let mut matches = Vec::new();
-    // Reuse per-row scratch buffers across all rows instead of allocating three
-    // fresh Vecs per row; slice equality on `[char]` replaces the per-position
-    // iterator chain for each candidate start.
-    let mut cells: Vec<(char, u16, u16)> = Vec::new();
-    let mut haystack: Vec<char> = Vec::new();
-    let mut cell_of: Vec<usize> = Vec::new();
+    let mut scratch = LineScratch::default();
     for line in frame.lines.iter() {
-        fill_row_cells(line, &mut cells);
-        // Lowercase expansion per character can yield multiple chars; flatten
-        // with the source cell index so matches map back to columns.
-        haystack.clear();
-        cell_of.clear();
-        for (idx, (ch, _, _)) in cells.iter().enumerate() {
-            if case_sensitive {
-                haystack.push(*ch);
-                cell_of.push(idx);
-            } else {
-                for lower in ch.to_lowercase() {
-                    haystack.push(lower);
-                    cell_of.push(idx);
-                }
-            }
-        }
-        if haystack.len() < needle.len() {
-            continue;
-        }
-        let mut start = 0usize;
-        while start + needle.len() <= haystack.len() {
-            if haystack[start..start + needle.len()] == needle[..] {
-                let first_cell = cell_of[start];
-                let last_cell = cell_of[start + needle.len() - 1];
-                let start_col = cells[first_cell].1;
-                let (_, last_col, last_width) = cells[last_cell];
-                matches.push(SearchMatch {
-                    row: line.row,
-                    start_col,
-                    end_col: last_col.saturating_add(last_width.max(1)),
-                });
-                start += needle.len();
-            } else {
-                start += 1;
-            }
-        }
+        compiled.search_line(line.row as u32, line, options, &mut scratch, &mut matches);
     }
     matches
 }
@@ -260,7 +495,8 @@ pub fn selection_highlights(frame: &Frame, selection: &Selection) -> Vec<Highlig
     out
 }
 
-/// Split search highlights into (normal hits, current hit).
+/// Split frame-relative search highlights into (normal hits, current hit).
+/// `matches` use the frame row as [`SearchMatch::line`] (see [`search_frame`]).
 pub fn search_highlights(
     frame: &Frame,
     matches: &[SearchMatch],
@@ -268,15 +504,16 @@ pub fn search_highlights(
 ) -> (Vec<HighlightSpan>, Vec<HighlightSpan>) {
     // Build a visible-row set once (O(rows)) instead of scanning all rows for
     // every match (O(matches * rows)).
-    let visible: std::collections::HashSet<u16> = frame.lines.iter().map(|line| line.row).collect();
+    let visible: std::collections::HashSet<u32> =
+        frame.lines.iter().map(|line| line.row as u32).collect();
     let mut normal = Vec::new();
     let mut current_hits = Vec::new();
     for m in matches {
-        if !visible.contains(&m.row) {
+        if !visible.contains(&m.line) || m.line > u32::from(u16::MAX) {
             continue;
         }
         let span = HighlightSpan {
-            row: m.row,
+            row: m.line as u16,
             start_col: m.start_col,
             end_col: m.end_col.max(m.start_col.saturating_add(1)),
         };
@@ -289,13 +526,23 @@ pub fn search_highlights(
     (normal, current_hits)
 }
 
-/// Search session state: query, result list and the active match index.
+/// Search session state: query, options, result list, active match index and
+/// status flags (invalid regex / complete-history loading).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchState {
     pub open: bool,
     pub query: String,
+    pub options: SearchOptions,
     pub matches: Vec<SearchMatch>,
     pub current: Option<usize>,
+    /// The active query is not a valid regular expression.
+    pub invalid_regex: bool,
+    /// Complete Core scrollback for the active query is still loading.
+    pub loading: bool,
+    /// A delayed full-history retry is already scheduled.
+    pub history_retry_armed: bool,
+    /// Reveal/re-select near the viewport once the initial history load ends.
+    pub reveal_on_load: bool,
 }
 
 impl SearchState {
@@ -308,30 +555,55 @@ impl SearchState {
         self.query.clear();
         self.matches.clear();
         self.current = None;
+        self.invalid_regex = false;
+        self.loading = false;
+        self.history_retry_armed = false;
+        self.reveal_on_load = false;
     }
 
-    /// Update query and recompute matches; selects the first hit if any.
-    pub fn set_query(&mut self, frame: &Frame, query: impl Into<String>) {
-        self.query = query.into();
-        self.matches = search_frame(frame, &self.query, false);
-        self.current = if self.matches.is_empty() { None } else { Some(0) };
-    }
-
-    /// Re-run the active query against a new frame, keeping the current hit's
-    /// positional index when possible.
-    pub fn refresh(&mut self, frame: &Frame) {
-        if self.query.is_empty() {
-            self.matches.clear();
+    /// Replace results after a successful search. With `pick_near_viewport`
+    /// selects the first match at/after `top_visible` (or the newest match when
+    /// all hits are older); otherwise keeps the previous current hit while it
+    /// still exists.
+    pub fn apply_matches(
+        &mut self,
+        matches: Vec<SearchMatch>,
+        pick_near_viewport: bool,
+        top_visible: usize,
+    ) {
+        let previous = self.current_match();
+        let previous_index = self.current;
+        self.invalid_regex = false;
+        self.matches = matches;
+        if self.query.is_empty() || self.matches.is_empty() {
             self.current = None;
             return;
         }
-        let previous = self.current;
-        self.matches = search_frame(frame, &self.query, false);
-        self.current = if self.matches.is_empty() {
-            None
+        self.current = if pick_near_viewport {
+            let idx = self
+                .matches
+                .partition_point(|m| (m.line as usize) < top_visible);
+            Some(if idx >= self.matches.len() {
+                self.matches.len() - 1
+            } else {
+                idx
+            })
+        } else if let Some(prev) = previous {
+            Some(match self.matches.binary_search(&prev) {
+                Ok(idx) => idx,
+                Err(_) => previous_index.unwrap_or(0).min(self.matches.len() - 1),
+            })
         } else {
-            Some(previous.unwrap_or(0).min(self.matches.len() - 1))
+            Some(previous_index.unwrap_or(0).min(self.matches.len() - 1))
         };
+    }
+
+    /// Mark the query as an invalid regular expression and clear results.
+    pub fn mark_invalid_regex(&mut self) {
+        self.matches.clear();
+        self.current = None;
+        self.invalid_regex = true;
+        self.loading = false;
     }
 
     pub fn next(&mut self) -> Option<SearchMatch> {
@@ -377,6 +649,7 @@ impl SearchState {
 mod tests {
     use super::*;
     use crate::{DrawLine, DrawSpan, ResolvedStyle};
+    use rabby_protocol::{GlyphRun, LineDelta, TerminalSnapshot};
 
     fn span(column: u16, text: &str) -> DrawSpan {
         DrawSpan { column, text: text.into(), style: 0, resolved: ResolvedStyle::default() }
@@ -447,21 +720,23 @@ mod tests {
         ]);
         let hits = search_frame(&f, "error", false);
         assert_eq!(hits.len(), 4);
-        assert_eq!(hits[0], SearchMatch { row: 0, start_col: 0, end_col: 5 });
+        assert_eq!(hits[0], SearchMatch { line: 0, start_col: 0, end_col: 5 });
         assert_eq!(hits[1].start_col, 7);
         assert_eq!(hits[2].start_col, 17);
-        assert_eq!(hits[3].row, 2);
+        assert_eq!(hits[3].line, 2);
         assert!(hits[0].contains(0, 4));
         assert!(!hits[0].contains(0, 5));
 
         let mut state = SearchState::default();
         state.open();
-        state.set_query(&f, "error");
+        state.query = "error".into();
+        state.apply_matches(search_frame(&f, "error", false), true, 0);
         assert_eq!(state.label(), "1/4");
         assert_eq!(state.next().unwrap().start_col, 7);
         assert_eq!(state.previous().unwrap().start_col, 0);
-        assert_eq!(state.previous().unwrap().row, 2);
-        state.set_query(&f, "missing");
+        assert_eq!(state.previous().unwrap().line, 2);
+        state.query = "missing".into();
+        state.apply_matches(search_frame(&f, "missing", false), true, 0);
         assert!(state.matches.is_empty());
         assert_eq!(state.next(), None);
         state.close();
@@ -475,8 +750,8 @@ mod tests {
         // 中(0) 文(2) 字(4) 中(6) 文(8)
         let hits = search_frame(&f, "中文", false);
         assert_eq!(hits.len(), 2);
-        assert_eq!(hits[0], SearchMatch { row: 0, start_col: 0, end_col: 4 });
-        assert_eq!(hits[1], SearchMatch { row: 0, start_col: 6, end_col: 10 });
+        assert_eq!(hits[0], SearchMatch { line: 0, start_col: 0, end_col: 4 });
+        assert_eq!(hits[1], SearchMatch { line: 0, start_col: 6, end_col: 10 });
         assert!(search_frame(&f, "", false).is_empty());
     }
 
@@ -484,11 +759,12 @@ mod tests {
     fn refresh_keeps_current_index_in_range() {
         let f = frame(&[(0, vec![span(0, "aa aa")])]);
         let mut state = SearchState { open: true, ..Default::default() };
-        state.set_query(&f, "aa");
+        state.query = "aa".into();
+        state.apply_matches(search_frame(&f, "aa", false), true, 0);
         state.next();
         assert_eq!(state.current, Some(1));
         let f2 = frame(&[(0, vec![span(0, "aa")])]);
-        state.refresh(&f2);
+        state.apply_matches(search_frame(&f2, "aa", false), false, 0);
         assert_eq!(state.current, Some(0));
         assert_eq!(state.matches.len(), 1);
     }
@@ -555,7 +831,7 @@ mod tests {
             ]
         );
         // Matches on rows not present in the frame are ignored.
-        let ghost = SearchMatch { row: 9, start_col: 0, end_col: 3 };
+        let ghost = SearchMatch { line: 9, start_col: 0, end_col: 3 };
         let (normal, active) = search_highlights(&f, &[ghost], Some(ghost));
         assert!(normal.is_empty() && active.is_empty());
         // Width-2 CJK hit maps to its full cell range.
@@ -564,5 +840,124 @@ mod tests {
         let (normal, active) = search_highlights(&cjk, &hits, Some(hits[0]));
         assert!(normal.is_empty());
         assert_eq!(active, vec![HighlightSpan { row: 0, start_col: 0, end_col: 4 }]);
+    }
+
+    fn search_all_lines(
+        f: &Frame,
+        query: &str,
+        options: SearchOptions,
+    ) -> Vec<SearchMatch> {
+        search_history_and_live(
+            std::iter::empty::<&DrawLine>(),
+            f.lines.iter(),
+            query,
+            options,
+        )
+        .expect("valid query")
+    }
+
+    #[test]
+    fn search_options_cover_case_whole_word_and_regex() {
+        let f = frame(&[(0, vec![span(0, "foo Foo foobar barfoo foo_bar")])]);
+        let insensitive = search_all_lines(&f, "foo", SearchOptions::default());
+        assert_eq!(insensitive.len(), 5);
+        let sensitive = search_all_lines(
+            &f,
+            "foo",
+            SearchOptions { case_sensitive: true, ..Default::default() },
+        );
+        assert_eq!(sensitive.len(), 4);
+        let whole = search_all_lines(
+            &f,
+            "foo",
+            SearchOptions { whole_word: true, ..Default::default() },
+        );
+        assert_eq!(whole.len(), 2);
+        assert_eq!(whole[0].start_col, 0);
+        assert_eq!(whole[1].start_col, 4);
+        let regex = search_all_lines(
+            &f,
+            r"f.o\b",
+            SearchOptions { regex: true, ..Default::default() },
+        );
+        assert_eq!(regex.len(), 3);
+
+        let err = search_history_and_live(
+            std::iter::empty::<&DrawLine>(),
+            f.lines.iter(),
+            "[",
+            SearchOptions { regex: true, ..Default::default() },
+        )
+        .unwrap_err();
+        assert!(matches!(err, SearchError::InvalidRegex(_)));
+
+        let mut state = SearchState { open: true, ..Default::default() };
+        state.query = "[".into();
+        state.mark_invalid_regex();
+        assert!(state.invalid_regex);
+        assert!(state.matches.is_empty());
+    }
+
+    #[test]
+    fn buffer_search_covers_history_and_live_rows_with_highlight_mapping() {
+        let mut grid = TerminalGrid::new(20, 2);
+        let snapshot = TerminalSnapshot {
+            session_id: "s1".into(),
+            seq: 1,
+            revision: 1,
+            cols: 20,
+            rows: 2,
+            lines: vec![
+                LineDelta {
+                    row: 0,
+                    runs: vec![GlyphRun { column: 0, text: "live error".into(), style: 0 }],
+                },
+                LineDelta {
+                    row: 1,
+                    runs: vec![GlyphRun { column: 0, text: "plain".into(), style: 0 }],
+                },
+            ],
+            cursor_row: 0,
+            cursor_column: 0,
+            modes: Default::default(),
+            styles: Default::default(),
+        };
+        grid.apply_snapshot(&snapshot).unwrap();
+        grid.set_history(vec![
+            DrawLine { row: 0, spans: vec![span(0, "older")].into() },
+            DrawLine { row: 1, spans: vec![span(0, "old error")].into() },
+        ]);
+
+        let hits = grid.search_buffer("error", SearchOptions::default()).unwrap();
+        assert_eq!(
+            hits,
+            vec![
+                SearchMatch { line: 1, start_col: 4, end_col: 9 },
+                SearchMatch { line: 2, start_col: 5, end_col: 10 },
+            ]
+        );
+
+        // At the live bottom only the live match is visible (frame row 0).
+        let (normal, active) = grid.visible_search_highlights(&hits, Some(hits[1]));
+        assert!(normal.is_empty());
+        assert_eq!(active, vec![HighlightSpan { row: 0, start_col: 5, end_col: 10 }]);
+        assert_eq!(grid.visible_row_for_line(1), None);
+        assert_eq!(grid.visible_row_for_line(2), Some(0));
+
+        // Scrolled into history the match maps to its history row.
+        grid.set_scroll_offset(2);
+        let (normal, active) = grid.visible_search_highlights(&hits, Some(hits[1]));
+        assert_eq!(normal, vec![HighlightSpan { row: 1, start_col: 4, end_col: 9 }]);
+        assert!(active.is_empty());
+        assert_eq!(grid.visible_row_for_line(1), Some(1));
+        assert_eq!(grid.visible_row_for_line(2), None);
+        // Jumping to a match scrolls it into view at the current rows.
+        let offset = grid.scroll_offset_for_line(1);
+        grid.set_scroll_offset(offset);
+        assert!(grid.visible_row_for_line(1).is_some());
+        grid.set_scroll_offset(0);
+        let offset = grid.scroll_offset_for_line(2);
+        grid.set_scroll_offset(offset);
+        assert!(grid.visible_row_for_line(2).is_some());
     }
 }
