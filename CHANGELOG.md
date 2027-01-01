@@ -1,12 +1,14 @@
 # Changelog
 
-### 2027-01-02（五服务默认禁用、终端滚动条悬浮与实时刷新、SSH/SFTP 与重连交互合并）
+### 2027-01-02（五服务默认禁用、终端交互优化、滚动条悬浮、页面精简与 Tabby 重连返工）
 
 - **功能默认值**：会话日志、高亮、快速命令、触发器、MCP 五个服务总开关默认全部改为禁用（`false`）；统一 Core/GUI 解析、内置 `quick-commands`/`triggers` Profile、`McpServerSettings` 默认、`crates/logging`/`crates/profile`/`crates/mcp-server` 测试、GUI 源码守护、e2e 共享夹具（显式开启日志/高亮供其它模块使用）与 docs/03、06、08、10、12。
+- **界面与交互**：界面与终端默认字号统一为 14px；选中标签改为 `bg.active` + 半粗体 + 底部绿色高亮条；移除会话日志/MCP/配置同步页顶部多余说明文字；WebDAV 密码重构为独立「WebDAV 密码」卡片（同一行掩码输入 +「保存」按钮，下方单行状态与简短说明，输入为空/保存中禁用）；快速命令历史回填与模板填充后光标移到命令末尾；复制成功提示改为底部居中透明纯文字「已复制」约 1.6s 自动消失，其余配置/同步/警告/错误通知保持右下角卡片（错误约 8s 自动消失且可手动关闭）；GUI 对会话级 `not_found` 静默清理过期会话标签，不再弹出残留错误 toast。
 - **终端滚动条**：滚动条改为距内容区右缘 `metrics.space.md` 的悬浮圆角胶囊样式（参照 Tabby）；协议 `TerminalDelta` 新增 `history_len`（Core `history_size()` 权威历史行数），GUI 每帧用 Core 总行数驱动滑块尺寸/位置，不再等待懒加载完整历史才刷新；完整历史替换本地滚动历史后保留当前偏移或滚动条拖动目标。
-- **SSH/SFTP 与断开重连**：合并 `fix/ssh-sftp-hang-reconnect`（`c223ced`/`d31a158`/`63fab61`）：SFTP 5s 通道操作/握手超时与毒化、Core IPC SFTP 并发派发、`SftpManager` generation 清理；Tabby 风格「会话已关闭 / 按任意键重新连接」与可见重连进度（`session.connectProgress`，仅 SSH/串口/Telnet；本地终端与 WSL 不显示状态栏/右键菜单/浮层且不响应任意键）。
+- **终端全缓冲区检索**：合并 `feat/terminal-search`（`f168736`/`e83e390`）：检索完整 scrollback + 当前网格、大小写/全字/正则三开关、全部匹配与当前匹配高亮、计数/无结果/非法正则、循环跳转并避让悬浮滚动条；去掉 VS Code 选区查找/替换入口。清屏新增 Core `session.clear`/`Terminal::clear_screen` 同步清空视口与滚动历史，修复清屏后回车恢复旧内容的问题。
+- **SSH/SFTP 与断开重连**：合并 `fix/ssh-sftp-hang-reconnect`（`c223ced`/`d31a158`/`63fab61`）：SFTP 5s 通道操作/握手超时与毒化、Core IPC SFTP 并发派发、`SftpManager` generation 清理；Tabby 风格「会话已关闭 / 按任意键重新连接」与可见重连进度（`session.connectProgress`，仅 SSH/串口/Telnet；本地终端与 WSL 不显示状态栏/右键菜单/浮层且不响应任意键）。合并 `fix/reconnect-tabby-parity` 返工（`a35510b`/`d855c14`/`86811e0`/`8565bf9`/`c8063b0`）：Connected 点击重连也先关闭旧传输再重建；状态栏/右键/任意键统一走 `reconnect_session`；初次连接失败 GUI 来源保留真实 Failed 会话并进入「连接失败 / 按任意键重新连接」/状态栏/右键统一流程（密码缺失/错误仍走密码弹窗并重试同一 Failed 会话）；重连进度含失败 `error_code`；仅新连接成功后按 `clearServiceMessagesOnConnect` 清屏（SSH 默认清空视口与滚动历史，串口/Telnet 保留，标签/session id/录制状态保留）。
 - **侧边栏分组分析**：设置导航 13 项维持现有两段（常规设置 8 + 功能模块 5）不再细分；矮窗口/放大模式下的高度溢出风险记录为 OPT-025 待拍板。
-- **验证**：`cargo check --tests -p rabby-core -p rabby-gui`、`cargo check --tests -p rabby-protocol -p rabby-terminal-model -p rabby-sdk -p rabby-terminal-render -p rabby-ipc -p rabby-core-client` 通过；`rabby-docs --check`、`rabby-i18n --check`、`rabby-guard --check` 通过；`check-conventions.mjs --local` 仅因 master 分支名规则报错（其余项通过）；未运行全量单元测试、GUI E2E 与真机验证（测试由用户手动执行）。
+- **验证**：`cargo check --tests -p rabby-core -p rabby-session -p rabby-terminal-model -p rabby-protocol -p rabby-sdk -p rabby-gui` 通过；`rabby-docs --check`、`rabby-i18n --check`、`rabby-guard --check` 通过；未运行全量单元测试、GUI E2E 与真机验证（测试由用户手动执行）。
 
 ### 2026-12-31（合并 PR #26~#31 性能/界面/E2E 批次并完成集成复跑）
 
