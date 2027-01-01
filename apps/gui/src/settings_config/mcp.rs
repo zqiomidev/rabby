@@ -248,7 +248,7 @@ pub struct McpSettingsData {
 impl Default for McpSettingsData {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             stdio: true,
             streamable_http: false,
             auto_start: false,

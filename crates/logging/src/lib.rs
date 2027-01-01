@@ -86,7 +86,7 @@ mod tests {
         assert_eq!(app_rot.max_age_days, 0);
         assert!(!app_rot.compress);
         assert!(!cfg.sessions.enabled);
-        assert!(cfg.sessions.feature_enabled);
+        assert!(!cfg.sessions.feature_enabled);
         assert!(cfg.sessions.dir.is_none());
         assert_eq!(cfg.sessions.format, SessionLogFormat::Text);
         assert!(cfg.sessions.timestamps);
@@ -100,7 +100,7 @@ mod tests {
         assert!(cfg.highlights.iter().any(|rule| rule.id == "ipv4"));
         assert!(cfg.highlights.iter().any(|rule| rule.id == "version"));
         assert!(cfg.highlights.iter().any(|rule| rule.id == "hex"));
-        assert!(cfg.highlights_enabled);
+        assert!(!cfg.highlights_enabled);
         assert!(cfg.highlight_groups.is_empty());
         assert!(cfg.highlight_enabled_profiles.is_empty());
         assert!(cfg.highlight_bindings.is_empty());
@@ -117,6 +117,7 @@ mod tests {
     fn highlight_groups_resolve_by_session_and_enabled() {
         let cfg: LoggingConfig = serde_json::from_str(
             r##"{
+                "highlights_enabled": true,
                 "highlights": [{"id":"default","pattern":"DEFAULT"}],
                 "highlight_groups": {
                     "prod": {
@@ -236,6 +237,7 @@ mod tests {
                 "terminal_input": true,
                 "timezone": "utc",
                 "sessions": {
+                    "feature_enabled": true,
                     "enabled": false,
                     "format": "jsonl",
                     "timestamps": false,
@@ -281,7 +283,7 @@ mod tests {
 
         // runtime.logging.enabled=false explicitly disables even if global enabled.
         let disabled_global: LoggingConfig = serde_json::from_str(
-            r#"{"sessions":{"enabled":true,"format":"raw"}}"#,
+            r#"{"sessions":{"feature_enabled":true,"enabled":true,"format":"raw"}}"#,
         )
         .unwrap();
         assert!(disabled_global.resolve_session_log(None).enabled);
@@ -335,6 +337,7 @@ mod tests {
         let cfg: LoggingConfig = serde_json::from_str(
             r#"{
                 "sessions": {
+                    "feature_enabled": true,
                     "enabled": false,
                     "group_defaults": {"prod": true, "dev": false},
                     "profile_defaults": {"prod-b": false, "dev-a": true}
@@ -355,13 +358,21 @@ mod tests {
 
     #[test]
     fn session_log_feature_master_switch_blocks_auto_recording() {
-        // Missing field defaults to enabled (existing documents unchanged).
+        // Missing field defaults to disabled.
         let cfg: LoggingConfig = serde_json::from_str(
             r#"{"sessions":{"enabled":true}}"#,
         )
         .unwrap();
-        assert!(cfg.sessions.feature_enabled);
-        assert!(cfg.resolve_session_log(None).enabled);
+        assert!(!cfg.sessions.feature_enabled);
+        assert!(!cfg.resolve_session_log(None).enabled);
+
+        // Explicit master switch on restores auto recording.
+        let enabled: LoggingConfig = serde_json::from_str(
+            r#"{"sessions":{"feature_enabled":true,"enabled":true}}"#,
+        )
+        .unwrap();
+        assert!(enabled.sessions.feature_enabled);
+        assert!(enabled.resolve_session_log(None).enabled);
 
         // Master switch off overrides default-on, group/profile flags and
         // runtime.logging overrides.
@@ -392,6 +403,7 @@ mod tests {
     fn highlight_group_bindings_and_disabled_overrides() {
         let cfg: LoggingConfig = serde_json::from_str(
             r##"{
+                "highlights_enabled": true,
                 "highlights": [{"id":"default","pattern":"DEFAULT"}],
                 "highlight_groups": {
                     "prod": {
@@ -424,6 +436,7 @@ mod tests {
     fn highlight_default_group_can_point_to_a_named_group() {
         let cfg: LoggingConfig = serde_json::from_str(
             r##"{
+                "highlights_enabled": true,
                 "highlights": [{"id":"default","pattern":"DEFAULT"}],
                 "highlight_groups": {
                     "prod": {

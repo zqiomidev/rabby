@@ -189,10 +189,12 @@ mod tests {
     #[test]
     fn mounts_only_when_master_profile_and_effective_rules_hold() {
         let mut config = LoggingConfig::default();
-        // Default: master on but no profile enabled -> all off.
-        assert!(compile_terminal_highlight_rules(&config, "local-shell", None).is_none());
-
+        // Default master switch is off -> no rules even for an enabled profile.
+        assert!(!config.highlights_enabled);
         config.highlight_enabled_profiles.push("local-shell".into());
+        assert!(compile_terminal_highlight_rules(&config, "local-shell", None).is_none());
+        config.highlights_enabled = true;
+        // Master on but only the enabled profile gets rules.
         let compiled = compile_terminal_highlight_rules(&config, "local-shell", None)
             .expect("default scheme has effective rules");
         assert_eq!(compiled.len(), default_highlight_rules().len());
@@ -227,6 +229,7 @@ mod tests {
     #[test]
     fn noop_style_rules_do_not_mount() {
         let mut config = LoggingConfig::default();
+        config.highlights_enabled = true;
         config.highlight_enabled_profiles.push("p".into());
         config.highlights = vec![HighlightRule {
             style: HighlightStyle::default(),

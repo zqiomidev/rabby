@@ -215,7 +215,7 @@ async fn logging_binding_resolves_builtin_and_ssh_import_virtual_groups() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("global.yaml"),
-        "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    enabled: true\n",
+        "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    feature_enabled: true\n    enabled: true\n",
     )
     .unwrap();
     std::fs::write(
@@ -265,12 +265,12 @@ async fn logging_binding_resolves_builtin_and_ssh_import_virtual_groups() {
         state.store.reload().unwrap();
     };
     reload_global(
-        "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    enabled: true\n    group_defaults:\n      __builtin__: true\n      __sshconfig__: true\n",
+        "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    feature_enabled: true\n    enabled: true\n    group_defaults:\n      __builtin__: true\n      __sshconfig__: true\n",
     );
     assert!(state.resolve_session_log(Some(&builtin), false).enabled);
     assert!(state.resolve_session_log(Some(&auto_ssh), false).enabled);
     reload_global(
-        "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    enabled: false\n    profile_defaults:\n      windows-pwsh: true\n      auto-ssh-dev: true\n",
+        "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    feature_enabled: true\n    enabled: false\n    profile_defaults:\n      windows-pwsh: true\n      auto-ssh-dev: true\n",
     );
     assert!(state.resolve_session_log(Some(&builtin), false).enabled);
     assert!(state.resolve_session_log(Some(&auto_ssh), false).enabled);

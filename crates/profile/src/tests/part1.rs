@@ -824,7 +824,7 @@ mcp_server:
     #[test]
     fn mcp_server_defaults_and_bind_validation() {
         let settings = McpServerSettings::default();
-        assert!(settings.enabled);
+        assert!(!settings.enabled);
         assert!(settings.stdio_enabled());
         assert!(!settings.http_enabled());
         assert_eq!(settings.bind(), DEFAULT_MCP_HTTP_BIND);
@@ -843,7 +843,7 @@ mcp_server:
         let report = validate_text(text, Format::Yaml, "global.yaml", &ctx());
         assert!(!report.has_errors(), "{:?}", report.diagnostics);
         let settings = mcp_server_from_value(report.value.as_ref().unwrap()).unwrap();
-        assert!(settings.enabled);
+        assert!(!settings.enabled);
         assert!(settings.stdio_enabled());
         assert!(!settings.http_enabled());
         assert_eq!(settings.bind(), DEFAULT_MCP_HTTP_BIND);

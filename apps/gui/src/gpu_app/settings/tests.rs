@@ -244,10 +244,10 @@ fn mcp_start_prepares_default_global_config_before_starting() {
     };
     let base = "schema_version: 1\nid: global\nkind: global\napp:\n  locale: zh-CN\n";
     let token = "q8Z2mN5pL1xR7vT9wY3bC6dF0hJ4kM8nP2qS5uV8xZ1aB4cE7gI0jK3lM6nO9pQ2";
-    // Default UI form: MCP master switch reads enabled=true (schema default)
+    // Default UI form: MCP master switch reads enabled=false (schema default)
     // while persisted global.yaml has no mcp_server section at all.
     let default_data = parse_mcp_settings(base);
-    assert!(default_data.enabled);
+    assert!(!default_data.enabled);
     assert!(!default_data.streamable_http);
     assert!(!default_data.auto_start);
     let form = McpForm::from_data(&default_data);

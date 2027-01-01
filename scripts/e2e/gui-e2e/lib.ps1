@@ -447,7 +447,12 @@ app:
 workspace:
   default_profile: gui-local
 logging:
+  # Product defaults for the five feature modules are disabled; the shared e2e
+  # fixture explicitly enables session logging / highlights so settings,
+  # status-bar and plugin modules can exercise their controls.
+  highlights_enabled: true
   sessions:
+    feature_enabled: true
     enabled: false
     dir: '$($e.LogsNative)'
     format: text

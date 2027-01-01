@@ -6,7 +6,7 @@ use rabby_ui_kit::layout;
 
 impl GuiApp {
     /// Feature master switch for quick commands / the bottom command dock
-    /// (`quick-commands` Profile `enabled`, default `true`).
+    /// (`quick-commands` Profile `enabled`, default `false`).
     pub(crate) fn quick_commands_enabled(&self) -> bool {
         self.quick_commands_store.feature_enabled()
     }

@@ -115,6 +115,7 @@ mod tests {
     fn caches_resolution_by_profile_and_group_until_invalidated() {
         use rabby_logging::HighlightGroupConfig;
         let mut settings = GuiSettings::default();
+        settings.highlights_enabled = true;
         settings.highlight_groups.insert(
             "prod".into(),
             HighlightGroupConfig {
@@ -156,6 +157,7 @@ mod tests {
     #[test]
     fn invalidation_picks_up_changed_rules() {
         let mut settings = GuiSettings::default();
+        settings.highlights_enabled = true;
         settings.highlights = vec![rule("r1", "ERROR")];
         let mut cache = GuiHighlightCache::new();
         let before = cache.resolve(&settings, "web-app", None);

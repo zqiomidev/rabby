@@ -6,7 +6,7 @@ use serde_yaml::Value;
     fn parses_mcp_settings_with_defaults_and_values() {
         let defaults = parse_mcp_settings(GLOBAL);
         assert_eq!(defaults, McpSettingsData::default());
-        assert!(defaults.enabled);
+        assert!(!defaults.enabled);
         assert!(defaults.stdio);
         assert!(!defaults.streamable_http);
         assert_eq!(defaults.bind, DEFAULT_MCP_BIND);

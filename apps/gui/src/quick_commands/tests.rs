@@ -42,7 +42,7 @@
         assert_eq!(commands.len(), 2);
         assert_eq!(commands[0].id, "clear");
         assert_eq!(commands[1].id, "help");
-        assert!(store.feature_enabled());
+        assert!(!store.feature_enabled());
         assert!(!store.visible_for("s-1"));
         assert!(store.toggle_visible("s-1"));
         assert!(store.visible_for("s-1"));
