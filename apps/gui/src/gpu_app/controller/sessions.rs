@@ -97,6 +97,8 @@ impl GuiApp {
             history_in_flight: false,
             history_dirty: false,
             pending_history: None,
+            core_history_len: 0,
+            pending_scroll_offset: None,
             scrollback_lines,
             sent_size: None,
             selection: None,
@@ -842,6 +844,8 @@ impl GuiApp {
                 history_in_flight: false,
                 history_dirty: false,
                 pending_history: None,
+                core_history_len: 0,
+                pending_scroll_offset: None,
                 scrollback_lines,
                 sent_size: None,
                 selection: None,
@@ -983,6 +987,11 @@ impl GuiApp {
                 } else if session.grid.apply_delta(delta).is_err() {
                     need_snapshot = true;
                 } else {
+                    // Core's authoritative retained scrollback count keeps the
+                    // terminal scrollbar thumb in sync with every output frame,
+                    // even while the full local history is only captured
+                    // heuristically.
+                    session.core_history_len = delta.history_len;
                     if scroll_on_output {
                         session.grid.scroll_to_bottom();
                     }

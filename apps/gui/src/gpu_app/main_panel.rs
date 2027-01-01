@@ -97,7 +97,10 @@ impl GuiApp {
         let frame = session.grid.frame();
         let selection = session.selection;
         let scroll_offset = session.grid.scroll_offset();
-        let history_len = session.grid.history_len();
+        // Core reports the authoritative retained scrollback count on every
+        // delta; prefer it over the local heuristic capture so the scrollbar
+        // thumb stays accurate in real time.
+        let history_len = session.core_history_len.max(session.grid.history_len());
         let shape_cache = Rc::clone(&session.shape_cache);
         let row_versions = if scroll_offset == 0 {
             session.grid.row_versions().to_vec()
@@ -277,14 +280,17 @@ impl GuiApp {
             );
         }
 
-        // Lightweight vertical scrollbar over the terminal grid (only when the
-        // session has retained scrollback), matching Tabby's ~10px track width
-        // flush with the content-area right edge. Track/thumb colors and sizes
-        // come from theme tokens; click or drag seeks the local scroll offset.
+        // Lightweight vertical scrollbar floating over the terminal grid (only
+        // when the session has retained scrollback), matching Tabby's ~10px
+        // track width inset from the content-area right edge instead of flush
+        // against it. Core's authoritative history line count keeps the thumb
+        // size/position synced with output in real time; track/thumb colors,
+        // radii and sizes come from theme tokens; click or drag seeks the
+        // local scroll offset.
         let track_height = self.term_geometry.rows as f32 * self.term_geometry.line_height;
         // Wait until Core's initial scrollback snapshot is loaded before
-        // showing the thumb so local capture cannot make it jump longer then
-        // suddenly shrink once the full history replaces it.
+        // showing the thumb; after that `history_len` is Core-authoritative so
+        // it no longer jumps when a full history fetch completes.
         if session.history_loaded && history_len > 0 && track_height > 0.0 {
             let rows = session.grid.rows().max(1) as usize;
             let total = history_len.saturating_add(rows).max(1);
@@ -306,7 +312,7 @@ impl GuiApp {
                     .id("term-scrollbar")
                     .absolute()
                     .top(px(track_top_rel))
-                    .right(rp(0.0))
+                    .right(p.metric_rem(MetricsKey::SpaceMd))
                     .w(px(hit_width))
                     .h(px(track_height))
                     .flex()
@@ -338,6 +344,8 @@ impl GuiApp {
                             .relative()
                             .w(px(track_width))
                             .h(px(track_height))
+                            .rounded(p.metric_rem(MetricsKey::RadiusFull))
+                            .overflow_hidden()
                             .bg(p.border_subtle)
                             .child(
                                 div()
@@ -346,6 +354,7 @@ impl GuiApp {
                                     .top(px(thumb_top))
                                     .w_full()
                                     .h(px(thumb_height))
+                                    .rounded(p.metric_rem(MetricsKey::RadiusFull))
                                     .bg(p.border_strong),
                             ),
                     )

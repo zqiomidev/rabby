@@ -356,6 +356,7 @@ mod tests {
 
     fn delta(session: &str, seq: u64) -> TerminalDelta {
         TerminalDelta {
+            history_len: 0,
             session_id: session.into(),
             seq,
             revision: 1,
@@ -570,6 +571,7 @@ mod tests {
         snapshot.seq = 1;
         grid.apply_snapshot(&snapshot).unwrap();
         let template = TerminalDelta {
+            history_len: 0,
             session_id: "perf".into(),
             seq: 2,
             revision: 1,

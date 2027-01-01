@@ -303,6 +303,7 @@ mod tests {
 
     fn delta(session: &str, seq: u64) -> TerminalDelta {
         TerminalDelta {
+            history_len: 0,
             session_id: session.into(),
             seq,
             revision: 1,

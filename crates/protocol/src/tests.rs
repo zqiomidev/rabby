@@ -165,6 +165,7 @@ fn data_plane_messages_roundtrip_and_session_open_background() {
 #[test]
 fn roundtrip_delta() {
     let d = TerminalDelta {
+        history_len: 0,
         session_id: "s1".into(),
         seq: 42,
         revision: 7,

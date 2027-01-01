@@ -107,6 +107,7 @@ impl GuiApp {
         match session.grid.seq().cmp(&history.seq) {
             std::cmp::Ordering::Equal => {
                 if history.lines.is_empty() {
+                    session.core_history_len = history.total_lines;
                     session.history_in_flight = false;
                     session.history_dirty = false;
                     return;
@@ -133,13 +134,24 @@ pub(super) fn apply_history_snapshot(session: &mut SessionView, history: Termina
     session.history_loaded = true;
     session.history_dirty = false;
     session.pending_history = None;
+    session.core_history_len = history.total_lines;
     if history.lines.is_empty() {
+        session.pending_scroll_offset = None;
         return;
     }
+    let previous_offset = session.grid.scroll_offset();
+    let target_offset = session
+        .pending_scroll_offset
+        .take()
+        .unwrap_or(previous_offset);
     let capacity = session.scrollback_lines.max(history.lines.len()).max(1);
     session.grid.set_max_history(capacity);
     // Drop the previous scrollback before building the new draw lines so the
     // replacement peak does not hold both generations at once (PERF-06).
     session.grid.clear_history();
     let _ = session.grid.seed_history(&history);
+    // Keep the viewer anchored where it was (or at the scrollbar seek target)
+    // after the complete Core history replaces the local scrollback.
+    let max_offset = session.grid.history_len();
+    session.grid.set_scroll_offset(target_offset.min(max_offset));
 }

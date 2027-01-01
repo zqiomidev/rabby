@@ -262,6 +262,7 @@ mod tests {
 
     fn delta(seq: u64) -> TerminalDelta {
         TerminalDelta {
+            history_len: 0,
             session_id: "s1".into(),
             seq,
             revision: 1,

@@ -253,6 +253,7 @@ mod tests {
         assert!(screen.render_text().contains("READY>"));
 
         screen.apply_delta(&rabby_protocol::TerminalDelta {
+            history_len: 0,
             session_id: "s1".into(),
             seq: 8,
             revision: 2,

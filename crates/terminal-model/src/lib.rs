@@ -216,6 +216,7 @@ impl Terminal {
             cursor_column,
             modes: current_modes,
             styles,
+            history_len: self.history_size(),
         })
     }
 

@@ -244,6 +244,7 @@ async fn session_wait_wakes_on_terminal_delta_without_interval_polling() {
                                 let _ = conn
                                     .write_message(&Message::Event(Event::TerminalDelta(
                                         TerminalDelta {
+                                            history_len: 0,
                                             session_id: "s-wait".into(),
                                             seq: 3,
                                             revision: 1,

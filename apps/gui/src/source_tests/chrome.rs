@@ -370,7 +370,8 @@ fn terminal_scrollback_indicator_is_removed_and_scrollbar_is_tokenized() {
         );
     }
     // Lightweight scrollbar: themed metric tokens only, no bare colors/sizes;
-    // ~10px Tabby-width track flush right, rectangular thumb.
+    // ~10px Tabby-width track floating inset from the right edge with rounded
+    // pill ends, driven by Core's authoritative history count.
     let scrollbar_section = main_panel
         .split("// Lightweight vertical scrollbar")
         .nth(1)
@@ -383,13 +384,15 @@ fn terminal_scrollback_indicator_is_removed_and_scrollbar_is_tokenized() {
     assert!(main_panel.contains("term-scrollbar-thumb"));
     assert!(main_panel.contains("DragKind::TerminalScrollbar"));
     assert!(main_panel.contains("seek_terminal_scrollbar"));
+    assert!(main_panel.contains("session.core_history_len.max(session.grid.history_len())"));
     assert!(scrollbar_section.contains("MetricsKey::ScrollbarWidth"));
     assert!(scrollbar_section.contains("MetricsKey::SpaceMd"));
     assert!(scrollbar_section.contains("MetricsKey::SpaceLg"));
     assert!(!scrollbar_section.contains("MetricsKey::SpaceXs"));
     assert!(scrollbar_section.contains(".justify_end()"));
-    assert!(scrollbar_section.contains(".right(rp(0.0))"));
-    assert!(!scrollbar_section.contains("rounded_full"));
+    assert!(scrollbar_section.contains(".right(p.metric_rem(MetricsKey::SpaceMd))"));
+    assert!(scrollbar_section.contains("rounded(p.metric_rem(MetricsKey::RadiusFull))"));
+    assert!(!scrollbar_section.contains(".right(rp(0.0))"));
     assert!(scrollbar_section.contains(".bg(p.border_subtle)"));
     assert!(scrollbar_section.contains(".bg(p.border_strong)"));
     assert!(!main_panel.contains("rgb("));

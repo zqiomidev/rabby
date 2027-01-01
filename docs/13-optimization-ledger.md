@@ -5,7 +5,7 @@ summary: "跨任务工程、流程、文档、Skill 与架构优化项的持续�
 type: process
 status: current
 order: 13
-updated: 2027-01-01
+updated: 2027-01-02
 tags: [process, ledger, improvement]
 ---
 
@@ -20,7 +20,8 @@ tags: [process, ledger, improvement]
 > 状态：`open` / `in-progress` / `done` / `deferred` / `needs-decision`
 > 优先级：`P0` 阻塞或规范冲突（立即修） / `P1` 基础设施与验证（近期修） / `P2` 工程优化（排期修） / `P3` 需产品/架构拍板或长期项
 
-- 最后更新：2027-01-01（关闭 OPT-021 SFTP 卡死/无子系统快速失败；新增 OPT-024 断开重连提示与进度浮层真机验证缺口）
+- 最后更新：2027-01-02（五个功能服务默认改为禁用；终端滚动条改为悬浮内嵌并由 `TerminalDelta.history_len` 实时驱动；合并 `fix/ssh-sftp-hang-reconnect`；新增 OPT-025 设置侧边栏高度/分组决策）
+- 2027-01-02：会话日志/高亮/快速命令/触发器/MCP 五个功能总开关默认全部改为 `false`（Core/GUI 解析、内置 YAML、`crates/logging`/`crates/profile`/`crates/mcp-server`、测试夹具、GUI e2e 共享夹具与 docs/03/06/08/10/12 同步）；终端滚动条改为距右缘 `metrics.space.md` 悬浮圆角胶囊样式，新增 `TerminalDelta.history_len`（Core `history_size()` 权威历史行数）驱动滑块尺寸/位置实时刷新，完整历史加载后保留滚动偏移与拖动目标；合并 `fix/ssh-sftp-hang-reconnect`（SSH/SFTP 卡死修复 + 仅 SSH/串口/Telnet 的任意键重连/进度浮层，本地终端与 WSL 无重连入口）；按 Tabby 源码确认仅 connectable tab 提供重连；新增 OPT-025 记录侧边栏不进一步分组与矮窗口溢出决策。
 - 2027-01-01：修复 SFTP 卡死阻塞 SSH 主链路（5s 通道超时/毒化、Core IPC SFTP 请求并发派发、SftpManager generation 清理，`c223ced`；WSL 同连接探针 input/list/reconnect 从阻塞 ~8s 降至 ~1ms），并实现 Tabby 风格「会话已关闭 / 按任意键重新连接」与重连进度浮层（`session.connectProgress`、SSH/串口/Telnet、SSH host key/私钥尝试/失败原因；见 docs/02/05/12/15）；新增 OPT-024 记录真机 GUI/串口验证缺口。
 - 2026-12-31：停用共享 Cargo target，各 worktree 独立使用本地 `target/`（不提交 `.cargo/config.toml`，`CARGO_HOME` 下载缓存保持共享）；dev profile 对第三方依赖关闭 debuginfo 压缩体积，新本地 target 实测约 3.2G（旧共享目录 49G 已清理）；`cargo-parallel.sh` 移除共享锁/跨 worktree 刷新并改为本地包装；关闭 OPT-019、更新 OPT-008，见 §4。
 - 2026-12-31：在 PR #26~#31 合并基线（`4521887`，树内容等价远端 `07b6cc5`）完成统一集成复跑（无头全量、GUI lib/bin、真机 GUI 5 模块、core/mcp-server/sdk e2e 全通过），修复有界事件队列溢出后 `TerminalResync` 空闲不补发回归并补回归测试（`6ed04e1`）；OPT-022 保留 `needs-decision` 待用户拍板；见 §4。
@@ -59,6 +60,7 @@ tags: [process, ledger, improvement]
 | OPT-022 | P3 | 文档/UI 控件 | WT2 `fix/ui-status-local-cwd` | 显示名已恢复「显式别名 > Profile 名 > Profile id」且 OSC 标题仅作 `terminal.titleChanged` 观察事件后，Profile `disable_dynamic_title` 字段与编辑弹窗开关（`ui-modal-disable-dynamic` / `connections_ui.modal.disable_dynamic_title*`）失去可见效果（校验依赖 `crates/profile/src/model.rs`、`apps/gui/src/gpu_app/connections/editor.rs`） | 拍板删除该字段与开关（同步 profile schema/校验/GUI 测试/文档/模板）或赋予其真实语义（如抑制 `terminal.titleChanged` 事件）；本轮仅做回归修复未改动该字段 | needs-decision |
 | OPT-023 | P2 | 测试验证/GUI e2e | 快速命令模块审计（`perf/quick-commands-module`） | 快速命令交互已按 issue #32 功能二升级：状态栏「快速命令」段标签/图标随展开切换、命令栏默认仅按钮行 + 可展开一次性输入区（默认 140px/96–480px）、Esc 收起输入区并还原焦点、展开状态/高度按 Profile 持久化到 quick-commands Profile `ui`、换行符设置与转义解析/串口 50ms 节奏；现有 `scripts/e2e/gui-e2e/modules/command-bar.ps1`、`settings.ps1`、`lib.ps1` 仍按旧高度 108/320、旧状态栏文案与 Esc 隐藏整栏断言，未在本次分支更新 | 独占锁下同步更新 command-bar/settings e2e 坐标与断言（新默认高度、按 Profile 展开、组切换、管理模式、一次性输入区与发送解析），并跑 `-Module command-bar/settings/status-bar` 真机验证 | open |
 | OPT-024 | P2 | 测试验证/GUI e2e | 断开重连交互与 SFTP 卡死修复（`fix/ssh-sftp-hang-reconnect`） | 已实现 SSH/串口/Telnet 的「会话已关闭 / 按任意键重新连接」提示、任意键重连、重连进度浮层（目标/host key 指纹/认证方式/私钥尝试/失败原因）与 `session.connectProgress` 事件；按任务约束仅做最小编译与定向验证，未跑真机 GUI e2e，串口设备拔出/重试失败原因展示未实机验证；`run-sftp-unsupported-e2e.sh` 与临时 WSL 同连接探针已验证 SFTP 不阻塞 SSH 请求；本地终端/WSL 已按 Tabby 行为排除全部 GUI reconnect 入口（状态栏段/右键菜单/浮层/任意键/`reconnect_session`），现有 `scripts/e2e/gui-e2e/modules/reconnect.ps1` 与 `status-bar.ps1` 仍以本地 shell 会话点击 `status-reconnect`，需在集成阶段改为 SSH/串口/Telnet 场景并断言本地终端无该段 | 独占锁下补 GUI e2e（SSH 断线按任意键/按钮/状态栏重连走同一流程、进度阶段与失败原因、Connected 清除、本地 Shell/WSL 不显示状态栏/菜单/浮层/不响应任意键、不抢输入框/弹窗/菜单按键；串口断开提示）与 Core `session.connectProgress` 事件序列单测 | open |
+| OPT-025 | P3 | UI/信息架构 | 设置侧边栏分组分析（2027-01-01 提问） | 设置导航 13 项已分两段（8 常规设置 + 5 功能模块，仅空白分隔无标题）；按 13×42 + 12×4 + 24 间隔 + padding 约 650 逻辑像素，docs/12 规定导航不出现内部滚动条，矮窗口或 `ui_scale` 放大时底部项可能被裁剪（现有 `overflow_hidden`） | 结论：不进一步增加分组（维持 2 组，避免额外标题/高度与「配置和连接/配置同步/配置文件」命名混淆）；若后续出现矮窗口裁剪，再拍板是否调整导航项高度/允许导航滚动或在现有两段加入轻量组标题 | needs-decision |
 
 ## 3. 需产品/架构拍板清单
 
@@ -70,6 +72,7 @@ tags: [process, ledger, improvement]
 - OPT-004 中的：状态栏/chip 命中区例外、空态图标档位、badge 12px 例外、暗色卡片边框 token
 - OPT-006 中：`SettingsField::FontFallback` 备用字体字段去留
 - OPT-022 `disable_dynamic_title` 字段与编辑弹窗开关删除或赋予真实语义
+- OPT-025 设置侧边栏是否继续分组 / 矮窗口导航溢出处理（当前结论：不进一步分组）
 
 ## 4. 已完成记录（本轮 P0/P1 与之前）
 
@@ -122,6 +125,7 @@ tags: [process, ledger, improvement]
 | 2026-12-31 | 触发器独立模块重构（Issue #32 功能一，`refactor/triggers-standalone-module`） | 新增 `crates/trigger`（共享正则编译/8 KiB ANSI+备用屏幕扫描器/发送转义与捕获变量/16 预设/测试匹配）；`ProfileKind::Triggers` + 内置 `triggers` Profile + L3 校验，删除 `QuickCommandTrigger`/`raw` 与旧触发校验/UI/locale；Core `compile_triggers` 按总开关 + `sessions` + 规则开关编译并热重载；Session Actor 独立扫描器、异步延时步骤与规则变更/断线/备用屏幕取消、仅记录规则名与截断命中文本；GUI 新增触发器设置页（规则列表/编辑器/控制键与变量插入/测试匹配/预设下拉/会话绑定搜索与开关）及 `triggers_profile` 控制器；同步 docs/02/03/08/12；定向单测与 `rabby-docs`/`rabby-i18n`/`rabby-guard`/`check-conventions` 校验结果见任务报告 |
 | 2026-12-31 | 日志默认格式与高亮/快速命令/触发器 UI 一致性（`fix/ui-consistency-logging`） | `SessionLogFormat` 默认改 `Text`（Core/GUI 默认解析、测试断言、docs/03/08/12 同步；`raw` 仍可选）；日志「按分组存放」文案去掉括号内 ungrouped 提示（中英文 locale）；高亮方案名称卡片移除，方案/默认组改为列表行内联改名（参考 `cmd_rename_group` 输入即保存+防抖持久化，校验/清理/焦点/复制/删除联动）；高亮组对话框改用共享 `DialogWidth::Small` + `modal_field` 垂直字段布局与命令组对话框统一；新增共享 `panel_table_header`/`panel_table_row`/`panel_table_text`/`panel_table_actions`（固定名称/启用/操作列宽 + 弹性内容截断），高亮规则/快速命令/触发器规则统一表头与列宽；三处统一下移/上移功能、handler、测试断言与 locale key 全部移除并保留原列表顺序/持久化；高亮/快速命令/触发器/日志会话绑定统一使用 `panel_binding_list` 且移除搜索框/过滤状态/placeholder/key（触发与快速命令同步清理）；同步 docs/08/12/13、中英文 locale 与源码守护断言；仅编译检查（未跑测试/E2E） |
 | 2027-01-01 | SFTP 卡死阻塞 SSH 修复与断开重连交互（`fix/ssh-sftp-hang-reconnect`） | SFTP：`SftpClient` 5s 通道操作超时+毒化、`SftpSession` 握手/子系统超时与失败断开、Core IPC SFTP 并发派发（排序请求串行/close-cancel 绕过）、`SftpManager` generation 清理（提交 `c223ced`；WSL 无 subsystem 7 断言 + 同连接探针 input/list/reconnect ~1ms）。重连交互：协议 `ConnectStage`/`SessionConnectProgress`/`Event::SessionConnectProgress`（能力 `session.connect-progress`，SDK 映射同步），`adapter-ssh` `connect_with_progress` 上报 host key 指纹/认证/私钥尝试，Core SSH/Telnet/串口重连上报 target/阶段/失败原因；GUI 新增 `controller/reconnect.rs`（终端浮层、任意键重连、重复触发抑制、不抢输入/弹窗/菜单；按 Tabby 源码 `ConnectableTerminalTabComponent` 仅 SSH/串口/Telnet 提供重连，本地终端 Local 与 WSL 不显示状态栏段/右键菜单/浮层/任意键且 `reconnect_session` 拒绝）与中英文 locale；同步 docs/02/05/12/13/15；验证仅最小编译检查、`rabby-docs/i18n/guard --check`、`check-conventions --local`（未跑 GUI e2e，见 OPT-024） |
+| 2027-01-02 | 五服务默认禁用与终端滚动条悬浮/实时刷新（master） | 会话日志（`logging.sessions.feature_enabled`）、高亮（`logging.highlights_enabled`）、快速命令（`quick-commands` `enabled`）、触发器（`triggers` `enabled`，Core 要求显式 `Some(true)`）、MCP（`mcp_server.enabled`）默认全部改为 `false`，同步 `crates/logging`/`crates/profile`/`crates/mcp-server`/`crates/profile-store` 内置 YAML、GUI 解析与缓存、单元/源码测试及 docs/03/06/08/10/12，e2e 共享夹具显式开启日志/高亮以保持其它模块；终端滚动条改为距右缘 `metrics.space.md` 的悬浮圆角胶囊（Tabby 风格），`TerminalDelta.history_len` 携带 Core `history_size()` 权威历史行数，GUI 每帧用 `core_history_len.max(local)` 计算滑块尺寸/位置（不再等完整历史拉取才刷新），`session.history` 替换本地滚动历史时保留原偏移或滚动条拖动目标；`cargo check --tests -p rabby-core -p rabby-gui`、`-p rabby-protocol -p rabby-terminal-model -p rabby-sdk -p rabby-terminal-render -p rabby-ipc -p rabby-core-client`、docs/i18n/guard 通过，`check-conventions --local` 仅报 master 分支名；未跑单元测试/E2E/真机 |
 
 ## 5. 新增条目模板
 

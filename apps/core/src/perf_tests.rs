@@ -110,6 +110,7 @@ async fn perf_ipc_p0_delta_metrics_and_backpressure() {
     use crate::outbox::{ClientOutbox, DEFAULT_DELTA_QUEUE_CAPACITY};
 
     let make_delta = |seq: u64, session: &str| TerminalDelta {
+        history_len: 0,
         session_id: session.into(),
         seq,
         revision: 1,

@@ -528,6 +528,9 @@ pub struct TerminalDelta {
     pub cursor_column: u16,
     #[serde(default)]
     pub styles: StyleTableUpdate,
+    /// Scrollback lines retained by Core above the visible viewport after this delta.
+    #[serde(default)]
+    pub history_len: usize,
 }
 
 impl fmt::Debug for TerminalDelta {
@@ -553,6 +556,7 @@ impl From<rabby_protocol::TerminalDelta> for TerminalDelta {
             cursor_row: value.cursor_row,
             cursor_column: value.cursor_column,
             styles: value.styles.into(),
+            history_len: value.history_len,
         }
     }
 }

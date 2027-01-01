@@ -1,5 +1,13 @@
 # Changelog
 
+### 2027-01-02（五服务默认禁用、终端滚动条悬浮与实时刷新、SSH/SFTP 与重连交互合并）
+
+- **功能默认值**：会话日志、高亮、快速命令、触发器、MCP 五个服务总开关默认全部改为禁用（`false`）；统一 Core/GUI 解析、内置 `quick-commands`/`triggers` Profile、`McpServerSettings` 默认、`crates/logging`/`crates/profile`/`crates/mcp-server` 测试、GUI 源码守护、e2e 共享夹具（显式开启日志/高亮供其它模块使用）与 docs/03、06、08、10、12。
+- **终端滚动条**：滚动条改为距内容区右缘 `metrics.space.md` 的悬浮圆角胶囊样式（参照 Tabby）；协议 `TerminalDelta` 新增 `history_len`（Core `history_size()` 权威历史行数），GUI 每帧用 Core 总行数驱动滑块尺寸/位置，不再等待懒加载完整历史才刷新；完整历史替换本地滚动历史后保留当前偏移或滚动条拖动目标。
+- **SSH/SFTP 与断开重连**：合并 `fix/ssh-sftp-hang-reconnect`（`c223ced`/`d31a158`/`63fab61`）：SFTP 5s 通道操作/握手超时与毒化、Core IPC SFTP 并发派发、`SftpManager` generation 清理；Tabby 风格「会话已关闭 / 按任意键重新连接」与可见重连进度（`session.connectProgress`，仅 SSH/串口/Telnet；本地终端与 WSL 不显示状态栏/右键菜单/浮层且不响应任意键）。
+- **侧边栏分组分析**：设置导航 13 项维持现有两段（常规设置 8 + 功能模块 5）不再细分；矮窗口/放大模式下的高度溢出风险记录为 OPT-025 待拍板。
+- **验证**：`cargo check --tests -p rabby-core -p rabby-gui`、`cargo check --tests -p rabby-protocol -p rabby-terminal-model -p rabby-sdk -p rabby-terminal-render -p rabby-ipc -p rabby-core-client` 通过；`rabby-docs --check`、`rabby-i18n --check`、`rabby-guard --check` 通过；`check-conventions.mjs --local` 仅因 master 分支名规则报错（其余项通过）；未运行全量单元测试、GUI E2E 与真机验证（测试由用户手动执行）。
+
 ### 2026-12-31（合并 PR #26~#31 性能/界面/E2E 批次并完成集成复跑）
 
 - **性能优化（PR #26~#28）**：IPC 单缓冲帧编解码、有界事件队列与溢出 delta 合并 `TerminalResync`；会话 Delta 广播与历史 ring 共享 `Arc` 减少深拷贝；i18n/主题调色板、全局配置解析/命令快照缓存与设置输入懒加载（PERF-07/08/10/11/15）；触发器/中间件/日志热路径、SFTP 8×64 KiB 有界 READ 窗口流水线、WebDAV 4 并发批量读与清单 hex 查表、滚动增量行签名检测与搜索/CJK 缓存、`system.metrics` 编解码分位/队列深度/SHM 回退分解及无头热路径回归脚本（PERF-14/16/17）；终端 Frame `Rc` 共享与脏行重建、高亮规则/行缓存、可见变化通知门控、GUI scrollback 12 MiB 估算字节预算、主题字体度量缓存、稀疏 StyleTable 与 `FrameCoalescer` 条数/字节上限（PERF-03/04/05/06/08/12）。
