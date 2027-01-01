@@ -189,7 +189,16 @@ bottom:
   save_as_quick: "Save as quick command"
 
 search:
-  placeholder: "Search terminal…"
+  placeholder: "Find"
+  match_case: "Match Case"
+  whole_word: "Match Whole Word"
+  regex: "Use Regular Expression"
+  no_results: "No results"
+  searching: "Searching…"
+  invalid_regex: "Invalid regex"
+  prev: "Previous Match"
+  next: "Next Match"
+  close: "Close Find"
 
 main:
   terminal_label: "Terminal: %{name}"

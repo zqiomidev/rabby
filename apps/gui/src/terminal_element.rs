@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::time::Instant;
 use rabby_logging::HighlightRuleSet;
 use rabby_terminal_render::{
-    highlighted_line, DrawLine, Frame, HighlightOverlay, SearchMatch, Selection,
+    highlighted_line, DrawLine, Frame, HighlightOverlay, HighlightSpan, Selection,
 };
 use rabby_theme::{Color, ResolvedTheme, TokenKey};
 
@@ -403,8 +403,10 @@ pub struct TerminalElement {
     theme: ResolvedTheme,
     metrics: TerminalMetrics,
     selection: Option<Selection>,
-    search_matches: Vec<SearchMatch>,
-    current_match: Option<SearchMatch>,
+    /// Visible-row highlight spans for all non-current search matches.
+    search_highlights: Vec<HighlightSpan>,
+    /// Visible-row highlight spans for the current search match.
+    current_search_highlights: Vec<HighlightSpan>,
     cursor_visible: bool,
     cursor_shape: CursorShapePref,
     /// Precompiled `terminal_output` log highlight rules (display overlay only).
@@ -430,8 +432,8 @@ impl TerminalElement {
             theme,
             metrics,
             selection: None,
-            search_matches: Vec::new(),
-            current_match: None,
+            search_highlights: Vec::new(),
+            current_search_highlights: Vec::new(),
             cursor_visible: true,
             cursor_shape: CursorShapePref::Block,
             highlight_rules: None,
@@ -526,9 +528,15 @@ impl TerminalElement {
         self
     }
 
-    pub fn with_search(mut self, matches: Vec<SearchMatch>, current: Option<SearchMatch>) -> Self {
-        self.search_matches = matches;
-        self.current_match = current;
+    /// Attach visible-row search highlight spans already mapped through the
+    /// terminal scroll offset (normal matches + current match).
+    pub fn with_search_highlights(
+        mut self,
+        normal: Vec<HighlightSpan>,
+        current: Vec<HighlightSpan>,
+    ) -> Self {
+        self.search_highlights = normal;
+        self.current_search_highlights = current;
         self
     }
 
@@ -667,13 +675,13 @@ impl Element for TerminalElement {
             let spans = rabby_terminal_render::selection_highlights(&self.frame, &selection);
             push_spans(&mut selection_quads, &spans, selection_color, 0.55);
         }
-        let (normal_hits, current_hits) = rabby_terminal_render::search_highlights(
-            &self.frame,
-            &self.search_matches,
-            self.current_match,
+        push_spans(&mut search_quads, &self.search_highlights, search_color, 0.28);
+        push_spans(
+            &mut current_search_quads,
+            &self.current_search_highlights,
+            current_color,
+            0.5,
         );
-        push_spans(&mut search_quads, &normal_hits, search_color, 0.28);
-        push_spans(&mut current_search_quads, &current_hits, current_color, 0.45);
 
         let cache_enabled = self.shape_cache.is_some() && !self.row_versions.is_empty();
         if let Some(cache) = &self.shape_cache {

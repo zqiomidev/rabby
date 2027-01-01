@@ -10,5 +10,6 @@ repository.workspace = true
 [dependencies]
 rabby-protocol = { workspace = true }
 rabby-logging = { workspace = true }
+regex = { workspace = true }
 thiserror = { workspace = true }
 unicode-width = { workspace = true }

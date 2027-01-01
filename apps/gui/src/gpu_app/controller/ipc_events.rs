@@ -406,7 +406,12 @@ impl GuiApp {
                 }
                 self.apply_snapshot(&snapshot);
             }
-            Response::History(history) => self.apply_history(history),
+            Response::History(history) => {
+                self.apply_history(history);
+                if self.term_search_needs_history_retry() {
+                    self.schedule_term_search_history_retry(cx);
+                }
+            }
             Response::McpHttpStatus { servers } => {
                 self.apply_mcp_status_response(servers, pending, cx);
             }
@@ -840,6 +845,9 @@ impl GuiApp {
                 if let Some(session) = self.sessions.get_mut(&session_id) {
                     session.history_in_flight = false;
                     session.history_loaded = true;
+                }
+                if self.active_session_id().as_deref() == Some(session_id.as_str()) {
+                    self.refresh_term_search_keep_query();
                 }
             }
             Pending::SessionReconnect { session_id } => {

@@ -4,10 +4,11 @@ use std::rc::Rc;
 
 use rabby_theme::MetricsKey;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    div, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
 use gpui_kit::base::Button as BaseButton;
+use gpui_kit::TestSupportExt as _;
 
 use super::super::icons::ui_icon_inline;
 use super::super::util::{tip, Palette};
@@ -90,6 +91,67 @@ pub(in crate::gpu_app) fn compact_button(
         el = el.child(ui_icon_inline(icon_name, p, fg));
     }
     el = el.child(SharedString::from(label));
+    match tooltip {
+        Some(text) => tip(el, text, p).into_any_element(),
+        None => el.into_any_element(),
+    }
+}
+
+/// Compact inline text toggle (terminal search `Aa` / `ab` / `.*`): ≥32px hit
+/// target, active state uses `bg.active` + accent text + strong border, and
+/// exposes `aria_selected`, tooltip and a stable accessibility id.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::gpu_app) fn compact_toggle_button(
+    p: &Palette,
+    id: impl Into<SharedString>,
+    label: impl Into<String>,
+    aria_label: impl Into<String>,
+    active: bool,
+    tooltip: Option<String>,
+    cx: &mut Context<GuiApp>,
+    on_click: impl Fn(&mut GuiApp, &mut Window, &mut Context<GuiApp>) + 'static,
+) -> AnyElement {
+    let id: SharedString = id.into();
+    let label: String = label.into();
+    let aria: String = aria_label.into();
+    let palette = *p;
+    let el = div()
+        .id(id.clone())
+        .accessibility_id(id)
+        .test_support()
+        .role(Role::Button)
+        .aria_label(aria)
+        .aria_selected(active)
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(p.metric_rem(MetricsKey::IconButtonSizeSmall))
+        .min_w(p.metric_rem(MetricsKey::IconButtonSizeSmall))
+        .px(p.metric_rem(MetricsKey::SpaceXs))
+        .flex_shrink_0()
+        .rounded(p.metric_rem(MetricsKey::RadiusSm))
+        .border(border_w(p))
+        .border_color(if active { p.border_strong } else { p.border_default })
+        .bg(if active { p.bg_active } else { p.bg_surface })
+        .text_size(p.text_metric(MetricsKey::TextDesc))
+        .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+        .text_color(if active { p.accent } else { p.text_secondary })
+        .cursor_pointer()
+        .hover(move |style| {
+            if active {
+                style.bg(palette.bg_active).border_color(palette.border_strong)
+            } else {
+                style
+                    .bg(palette.bg_hover)
+                    .border_color(palette.border_strong)
+                    .text_color(palette.text_primary)
+            }
+        })
+        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+            on_click(this, window, cx);
+            cx.notify();
+        }))
+        .child(SharedString::from(label));
     match tooltip {
         Some(text) => tip(el, text, p).into_any_element(),
         None => el.into_any_element(),

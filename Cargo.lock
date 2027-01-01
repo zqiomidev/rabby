@@ -7680,6 +7680,7 @@ version = "0.1.0"
 dependencies = [
  "rabby-logging",
  "rabby-protocol",
+ "regex",
  "thiserror 2.0.23",
  "unicode-width 0.2.3",
 ]

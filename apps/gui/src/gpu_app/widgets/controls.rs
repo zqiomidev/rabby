@@ -39,6 +39,8 @@ pub(in crate::gpu_app) struct InputBoxStyle {
     pub mono: bool,
     /// `false` renders a borderless inline input embedded in a framed bar.
     pub framed: bool,
+    /// Optional accessible name for the input (`aria-label`).
+    pub aria_label: Option<String>,
     /// Optional widget rendered inside the framed control on the right
     /// (e.g. reveal/regenerate icons for token inputs).
     pub end_slot: Option<AnyElement>,
@@ -55,6 +57,7 @@ impl Default for InputBoxStyle {
             accent: false,
             mono: false,
             framed: true,
+            aria_label: None,
             end_slot: None,
         }
     }
@@ -82,6 +85,7 @@ pub(in crate::gpu_app) fn input_box_styled(
         accent,
         mono,
         framed,
+        aria_label,
         end_slot,
     } = style;
     let height = if height > 0.0 {
@@ -130,12 +134,17 @@ pub(in crate::gpu_app) fn input_box_styled(
         base = base.child(slot);
     }
     match accessibility_id {
-        Some(id) => base
-            .id(id.clone())
-            .accessibility_id(id)
-            .role(Role::TextInput)
-            .test_support()
-            .into_any_element(),
+        Some(id) => {
+            let node = base
+                .id(id.clone())
+                .accessibility_id(id)
+                .role(Role::TextInput)
+                .test_support();
+            match aria_label {
+                Some(label) => node.aria_label(label).into_any_element(),
+                None => node.into_any_element(),
+            }
+        }
         None => base.into_any_element(),
     }
 }
@@ -172,6 +181,7 @@ pub(in crate::gpu_app) fn textarea_box(
         accent,
         mono,
         framed,
+        aria_label: _,
         end_slot: _,
     } = style;
     let height = if height > 0.0 {
