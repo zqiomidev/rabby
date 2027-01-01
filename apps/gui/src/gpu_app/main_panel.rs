@@ -478,20 +478,51 @@ impl GuiApp {
         container.child(content).children(overlays).into_any_element()
     }
 
-    fn empty_icon(&self, p: &Palette, name: &str, color: gpui::Rgba, tint: gpui::Rgba) -> AnyElement {
-        let box_size = p.metric(MetricsKey::IconButtonSizeLarge) + p.metric(MetricsKey::SpaceSm);
-        div()
+    fn empty_brand(p: &Palette, subtitle: Option<String>) -> AnyElement {
+        let mut brand = div()
             .flex()
+            .flex_col()
             .items_center()
-            .justify_center()
-            .w(rp(box_size))
-            .h(rp(box_size))
-            .rounded(p.metric_rem(MetricsKey::RadiusLg))
-            .bg(tint)
-            .border(p.metric_rem(MetricsKey::BorderWidth))
-            .border_color(color)
-            .child(ui_icon_nav(name, p, color))
+            .gap(p.metric_rem(MetricsKey::SpaceXs))
+            .child(ui_icon_nav("terminal", p, p.text_secondary))
+            .child(
+                div()
+                    .text_size(p.text_metric(MetricsKey::TextTitle))
+                    .line_height(p.text_metric(MetricsKey::LineHeightTitle))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(p.text_primary)
+                    .child(SharedString::from(rabby_brand::DISPLAY_NAME)),
+            );
+        if let Some(subtitle) = subtitle {
+            brand = brand.child(
+                div()
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                    .text_color(p.text_muted)
+                    .child(SharedString::from(subtitle)),
+            );
+        }
+        brand.into_any_element()
+    }
+
+    fn empty_panel(p: &Palette, rows: Vec<AnyElement>) -> AnyElement {
+        menu_panel(p, "empty-actions")
+            .w(p.metric_rem(MetricsKey::ControlWidth))
+            .children(rows)
             .into_any_element()
+    }
+
+    fn empty_launcher(p: &Palette, subtitle: Option<String>, rows: Vec<AnyElement>) -> AnyElement {
+        center_card(
+            *p,
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(p.metric_rem(MetricsKey::SpaceLg))
+                .child(Self::empty_brand(p, subtitle))
+                .child(Self::empty_panel(p, rows)),
+        )
     }
 
     fn render_empty_state(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -499,148 +530,135 @@ impl GuiApp {
 
         if let Some((profile_id, message)) = self.failed_open.clone() {
             let retry_id = profile_id.clone();
-            let card = div()
+            let error = div()
                 .flex()
                 .flex_col()
-                .items_center()
-                .gap(p.metric_rem(MetricsKey::EmptyStateGap))
-                .child(self.empty_icon(&p, "alert", p.danger, p.danger_tint))
-                .child(
-                    div()
-                        .text_size(p.text_metric(MetricsKey::TextHeading))
-                        .line_height(p.text_metric(MetricsKey::LineHeightHeading))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(p.text_primary)
-                        .child(SharedString::from(t("main.cannot_open_profile"))),
-                )
-                .child(
-                    div()
-                        .max_w(p.metric_rem(MetricsKey::EmptyStateMaxWidth))
-                        .text_size(p.text_metric(MetricsKey::TextDesc))
-                        .line_height(p.text_metric(MetricsKey::LineHeightDesc))
-                        .text_color(p.text_secondary)
-                        .child(SharedString::from(format!("{profile_id}：{message}"))),
-                )
+                .gap(p.metric_rem(MetricsKey::SpaceXs))
+                .px(p.metric_rem(MetricsKey::SpaceSm))
+                .py(p.metric_rem(MetricsKey::SpaceSm))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(p.metric_rem(MetricsKey::SpaceSm))
-                        .mt(p.metric_rem(MetricsKey::SpaceSm))
-                        .child(button(
-                            &p,
-                            "failed-retry",
-                            t("common.retry"),
-                            ButtonOptions {
-                                variant: ButtonVariant::Primary,
-                                ..Default::default()
-                            },
-                            cx,
-                            move |this, _window, cx| {
-                                this.open_session_for_profile(&retry_id.clone(), cx);
-                            },
-                        ))
-                        .child(button(
-                            &p,
-                            "failed-open-connections",
-                            t("settings.open_connections"),
-                            ButtonOptions::default(),
-                            cx,
-                            move |this, window, cx| {
-                                this.open_section(SettingsPage::Connections, window, cx);
-                            },
-                        )),
-                );
-            return center_card(p, card);
+                        .text_size(p.text_metric(MetricsKey::TextBody))
+                        .line_height(p.text_metric(MetricsKey::LineHeightBody))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(p.text_primary)
+                        .child(ui_icon_inline("alert", &p, p.text_muted))
+                        .child(SharedString::from(t("main.cannot_open_profile"))),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .text_size(p.text_metric(MetricsKey::TextDesc))
+                        .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                        .text_color(p.text_secondary)
+                        .child(SharedString::from(format!("{profile_id}：{message}"))),
+                )
+                .into_any_element();
+            let rows = vec![
+                error,
+                menu_row(
+                    &p,
+                    MenuRow::new("failed-retry", t("common.retry"))
+                        .icon("refresh")
+                        .on_click(move |this, _window, cx| {
+                            this.open_session_for_profile(&retry_id.clone(), cx);
+                        }),
+                    cx,
+                ),
+                menu_row(
+                    &p,
+                    MenuRow::new("failed-open-connections", t("settings.nav.connections"))
+                        .icon("browsers")
+                        .on_click(|this, window, cx| {
+                            this.open_section(SettingsPage::Connections, window, cx);
+                        }),
+                    cx,
+                ),
+            ];
+            return Self::empty_launcher(&p, None, rows);
         }
 
-        {
-            {
-                if self.profile_summaries.is_empty() {
-                    let card = div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(p.metric_rem(MetricsKey::EmptyStateGap))
-                        .child(self.empty_icon(&p, "terminal", p.accent, p.accent_tint))
-                        .child(
-                            div()
-                                .text_size(p.text_metric(MetricsKey::TextHeading))
-                                .line_height(p.text_metric(MetricsKey::LineHeightHeading))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(p.text_primary)
-                                .child(SharedString::from(t("main.no_profiles"))),
-                        )
-                        .child(
-                            div()
-                                .mt(p.metric_rem(MetricsKey::SpaceSm))
-                                .child(
-                                    OpenFolderField::new(
-                                        "first-folder",
-                                        rabby_paths::profiles_dir().to_string_lossy().to_string(),
-                                        "",
-                                        t("main.open_folder"),
-                                    )
-                                    .width(p.metric(MetricsKey::ControlWidth))
-                                    .render(&p, cx, |this, cx| {
-                                        this.open_profiles_folder(cx);
-                                    }),
-                                ),
-                        );
-                    return center_card(p, card);
-                }
-
-                let card = div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(p.metric_rem(MetricsKey::EmptyStateGap))
-                    .child(self.empty_icon(&p, "terminal", p.accent, p.accent_tint))
-                    .child(
-                        div()
-                            .text_size(p.text_metric(MetricsKey::TextHeading))
-                            .line_height(p.text_metric(MetricsKey::LineHeightHeading))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(p.text_primary)
-                            .child(SharedString::from(t("main.no_open_sessions"))),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(p.metric_rem(MetricsKey::SpaceSm))
-                            .mt(p.metric_rem(MetricsKey::SpaceSm))
-                            .child(button(
-                                &p,
-                                "empty-picker",
-                                t("main.open_connection"),
-                                ButtonOptions {
-                                    variant: ButtonVariant::Primary,
-                                    tooltip: Some(t("main.connect_or_new")),
-                                    ..Default::default()
-                                },
-                                cx,
-                                |this, window, cx| {
-                                    this.open_profile_picker(window, cx);
-                                },
-                            ))
-                            .child(button(
-                                &p,
-                                "empty-local",
-                                t("main.new_terminal"),
-                                ButtonOptions {
-                                    tooltip: Some(t("main.new_local_terminal")),
-                                    ..Default::default()
-                                },
-                                cx,
-                                |this, window, cx| {
-                                    this.open_default_terminal(window, cx);
-                                },
-                            )),
-                    );
-                center_card(p, card)
-            }
+        if self.profile_summaries.is_empty() {
+            let dir = rabby_paths::profiles_dir().to_string_lossy().to_string();
+            let rows = vec![
+                menu_row(
+                    &p,
+                    MenuRow::new("empty-open-folder", t("main.open_folder"))
+                        .icon("folder-open")
+                        .tooltip(dir)
+                        .on_click(|this, _window, cx| this.open_profiles_folder(cx)),
+                    cx,
+                ),
+                menu_row(
+                    &p,
+                    MenuRow::new("empty-settings", t("topbar.global_config"))
+                        .icon("gear")
+                        .on_click(|this, window, cx| {
+                            this.open_section(SettingsPage::General, window, cx);
+                        }),
+                    cx,
+                ),
+            ];
+            return Self::empty_launcher(&p, Some(t("main.no_profiles")), rows);
         }
+
+        let recent: Vec<(String, String)> = self
+            .recent_profiles
+            .iter()
+            .filter_map(|id| {
+                let summary = self.profile_summaries.iter().find(|s| s.id == *id)?;
+                let name = if summary.name.trim().is_empty() {
+                    summary.id.clone()
+                } else {
+                    summary.name.clone()
+                };
+                Some((id.clone(), name))
+            })
+            .take(3)
+            .collect();
+        let mut rows = vec![
+            menu_row(
+                &p,
+                MenuRow::new("empty-local", t("main.new_terminal"))
+                    .icon("plus")
+                    .on_click(|this, window, cx| this.open_default_terminal(window, cx)),
+                cx,
+            ),
+            menu_row(
+                &p,
+                MenuRow::new("empty-connections", t("settings.nav.connections"))
+                    .icon("browsers")
+                    .on_click(|this, window, cx| {
+                        this.open_section(SettingsPage::Connections, window, cx);
+                    }),
+                cx,
+            ),
+        ];
+        for (id, name) in recent {
+            let open_id = id.clone();
+            rows.push(menu_row(
+                &p,
+                MenuRow::new(format!("empty-recent-{id}"), name)
+                    .icon("history")
+                    .on_click(move |this, _window, cx| {
+                        this.open_session_for_profile(&open_id, cx);
+                    }),
+                cx,
+            ));
+        }
+        rows.push(menu_row(
+            &p,
+            MenuRow::new("empty-settings", t("topbar.global_config"))
+                .icon("gear")
+                .on_click(|this, window, cx| {
+                    this.open_section(SettingsPage::General, window, cx);
+                }),
+            cx,
+        ));
+        Self::empty_launcher(&p, None, rows)
     }
 
     pub(super) fn render_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

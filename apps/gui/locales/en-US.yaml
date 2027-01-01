@@ -237,12 +237,8 @@ main:
   cannot_open_profile: "Cannot open config"
   no_profiles: "No configs yet"
   open_folder: "Open config folder"
-  no_open_sessions: "No open sessions"
   starting: "Starting…"
-  open_connection: "Open connection"
-  connect_or_new: "Connect / New"
   new_terminal: "New terminal"
-  new_local_terminal: "New local terminal (Ctrl+Shift+T)"
 
 paste:
   confirm_title: "Paste multiple lines?"
@@ -484,7 +480,6 @@ settings:
   daemon_offline_read: "configuration has not loaded yet; try again"
   shell_integration: "Shell integration"
   shell_integration_desc: "Allows quickly opening a terminal in the selected folder"
-  open_connections: "Open Connections"
   common:
     ungrouped: "Ungrouped"
     follow_group: "Follow group"

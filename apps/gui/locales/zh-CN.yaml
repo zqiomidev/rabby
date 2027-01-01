@@ -237,12 +237,8 @@ main:
   cannot_open_profile: "无法打开配置"
   no_profiles: "还没有配置"
   open_folder: "打开配置文件夹"
-  no_open_sessions: "未打开会话"
   starting: "正在启动…"
-  open_connection: "打开连接"
-  connect_or_new: "连接 / 新建"
   new_terminal: "新建终端"
-  new_local_terminal: "新建本地终端 (Ctrl+Shift+T)"
 
 paste:
   confirm_title: "粘贴多行内容？"
@@ -484,7 +480,6 @@ settings:
   daemon_offline_read: "尚未读取配置，请稍后重试"
   shell_integration: "Shell 集成"
   shell_integration_desc: "允许从资源管理器文件夹快速打开终端"
-  open_connections: "打开配置和连接"
   common:
     ungrouped: "未分组"
     follow_group: "跟随分组"
