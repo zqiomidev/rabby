@@ -171,25 +171,13 @@ impl GuiApp {
             PanelDropdown::CmdNewline => {
                 let current = self.quick_commands_store.newline();
                 [
-                    (
-                        QuickCommandNewline::Auto,
-                        t("settings.quick_commands.newline_option.auto"),
-                    ),
-                    (
-                        QuickCommandNewline::Cr,
-                        t("settings.quick_commands.newline_option.cr"),
-                    ),
-                    (
-                        QuickCommandNewline::Crlf,
-                        t("settings.quick_commands.newline_option.crlf"),
-                    ),
-                    (
-                        QuickCommandNewline::Lf,
-                        t("settings.quick_commands.newline_option.lf"),
-                    ),
+                    QuickCommandNewline::Auto,
+                    QuickCommandNewline::Cr,
+                    QuickCommandNewline::Crlf,
+                    QuickCommandNewline::Lf,
                 ]
                 .into_iter()
-                .map(|(value, label)| item(label, value == current))
+                .map(|value| item(quick_newline_label(value), value == current))
                 .collect()
             }
             PanelDropdown::HlSession(profile_id) => {

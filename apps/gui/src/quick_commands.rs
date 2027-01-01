@@ -25,9 +25,7 @@ use serde::{Deserialize, Serialize};
 /// Singleton Profile id/kind holding all quick-command settings.
 pub const QUICK_COMMANDS_PROFILE_ID: &str = "quick-commands";
 pub const QUICK_COMMANDS_PROFILE_KIND: &str = "quick-commands";
-pub const QUICK_COMMANDS_PROFILE_NAME: &str = "快速命令";
 pub const QUICK_COMMANDS_SCHEMA_VERSION: u32 = 1;
-pub const DEFAULT_PLACEHOLDER: &str = "输入命令，回车发送，Shift+Enter 换行";
 pub const MAX_QUICK_COMMAND_ID_CHARS: usize = 128;
 pub const MAX_QUICK_COMMAND_CHARS: usize = 8192;
 pub const DEFAULT_GROUP_ID: &str = "default";
@@ -98,7 +96,7 @@ impl Default for QuickCommandGroup {
     fn default() -> Self {
         Self {
             id: DEFAULT_GROUP_ID.to_string(),
-            name: "默认".to_string(),
+            name: crate::i18n::t("quick_commands.default_group"),
             sessions: Vec::new(),
             groups: Vec::new(),
             commands: Vec::new(),
@@ -181,7 +179,7 @@ struct ProfileDoc<'a> {
     schema_version: u32,
     id: &'static str,
     kind: &'static str,
-    name: &'static str,
+    name: String,
     enabled: bool,
     #[serde(skip_serializing_if = "is_auto_newline")]
     newline: &'a QuickCommandNewline,
@@ -211,7 +209,7 @@ impl QuickCommandsProfile {
             ui: QuickCommandsUiConfig::default(),
             groups: vec![QuickCommandGroup {
                 id: DEFAULT_GROUP_ID.to_string(),
-                name: "默认".to_string(),
+                name: crate::i18n::t("quick_commands.default_group"),
                 sessions: Vec::new(),
                 groups: Vec::new(),
                 commands: QuickCommandsStore::default_quick_commands(),
@@ -363,7 +361,7 @@ impl QuickCommandsProfile {
             schema_version: QUICK_COMMANDS_SCHEMA_VERSION,
             id: QUICK_COMMANDS_PROFILE_ID,
             kind: QUICK_COMMANDS_PROFILE_KIND,
-            name: QUICK_COMMANDS_PROFILE_NAME,
+            name: crate::i18n::t("quick_commands.profile_name"),
             enabled: self.enabled,
             newline: &self.newline,
             default_group: &self.default_group,
@@ -450,15 +448,15 @@ impl QuickCommandsStore {
         }
     }
 
-    pub fn placeholder(&self) -> &'static str {
-        DEFAULT_PLACEHOLDER
+    pub fn placeholder(&self) -> String {
+        crate::i18n::t("quick_commands.placeholder")
     }
 
     pub fn default_quick_commands() -> Vec<QuickCommandItem> {
         vec![
             QuickCommandItem {
                 id: "clear".into(),
-                name: Some("清屏".into()),
+                name: Some(crate::i18n::t("quick_commands.default_clear")),
                 command: "clear".into(),
                 description: None,
                 enabled: true,
@@ -467,7 +465,7 @@ impl QuickCommandsStore {
             },
             QuickCommandItem {
                 id: "help".into(),
-                name: Some("帮助".into()),
+                name: Some(crate::i18n::t("quick_commands.default_help")),
                 command: "help".into(),
                 description: None,
                 enabled: true,

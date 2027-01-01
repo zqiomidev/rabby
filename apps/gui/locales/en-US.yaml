@@ -68,6 +68,8 @@ statusbar:
   recording_start_aria: "Start recording"
 
   sftp_unsupported_tip: "Remote server does not support SFTP; use rabby scp to transfer files"
+  plugin_more: "More"
+  plugin_actions: "Plugin actions"
 term_menu:
   copy: "Copy"
   paste: "Paste"
@@ -111,6 +113,13 @@ sftp:
   download_prompt: "Choose download destination folder"
   unsupported: "Remote server does not support the SFTP subsystem; use rabby scp to transfer files"
   error: "SFTP error: %{message}"
+
+quick_commands:
+  placeholder: "Type a command · Enter to send · Shift+Enter for a newline"
+  default_group: "Default"
+  default_clear: "Clear"
+  default_help: "Help"
+  profile_name: "Quick commands"
 
 quick:
   connect_to: "Connect to \"%{query}\"..."
@@ -425,7 +434,6 @@ settings:
     follow_group: "Follow group"
     default_group: "Default group"
     set_default_group: "Set as default group"
-    highlight_off: "Highlight off"
   nav:
     general: "General"
     appearance: "Appearance"
@@ -626,6 +634,7 @@ settings:
     allow_non_loopback: "Allow non-loopback bind"
     allow_non_loopback_desc: "Allow LAN or external access (requires a token)"
     token_secret: "Auth token"
+    token_placeholder: "secret://mcp/server/token or a generated token"
     token:
       generate: "Regenerate"
       eye: "Show / hide token"
@@ -941,9 +950,9 @@ settings:
     invalid_unsafe_regex: "Unsafe regex (nested quantifiers can cause catastrophic backtracking, e.g. (a+)+)"
     move_up: "Move up"
     move_down: "Move down"
-    search_profiles: "Search profiles"
+    search_profiles: "Search configs"
     binding_column: "Scheme / Enabled"
-    no_bound_profiles: "No matching profiles"
+    no_bound_profiles: "No matching configs"
     rename_group: "Rename group"
     rename_default_group: "Rename default group"
     default_name_invalid: "Invalid default group name: %{message}"

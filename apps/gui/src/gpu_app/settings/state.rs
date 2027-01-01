@@ -87,7 +87,7 @@ impl SettingsField {
             Self::UiSize => literal("13"),
             Self::McpBind => literal("127.0.0.1"),
             Self::McpBindPort => literal("8787"),
-            Self::McpTokenSecret => literal("secret://mcp/server/token 或自动生成的 Token"),
+            Self::McpTokenSecret => t("settings.mcp.token_placeholder"),
             Self::McpAccessAllow => literal("127.0.0.1/32, ::1/128"),
             Self::McpAccessDeny => String::new(),
             Self::McpAllowedHosts => literal("127.0.0.1, localhost"),

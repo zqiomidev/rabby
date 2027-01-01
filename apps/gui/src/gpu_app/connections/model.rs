@@ -22,6 +22,11 @@ pub(in crate::gpu_app) const BUILTIN_TELNET_TEMPLATE_ID: &str = "builtin-templat
 pub(in crate::gpu_app) const BUILTIN_SERIAL_TEMPLATE_ID: &str = "builtin-template:serial";
 pub(in crate::gpu_app) const BUILTIN_RAW_TEMPLATE_ID: &str = "builtin-template:raw";
 
+/// Persisted default colour for connection/group icon badges. This is user
+/// data stored in Profile YAML (an empty value means unset and falls back to
+/// the theme icon colour at render time), not a UI style token.
+pub(in crate::gpu_app) const DEFAULT_ICON_COLOR: &str = "#000000";
+
 /// Built-in "template" entries shown in the Configs list and profile selector,
 /// mirroring Tabby `getBuiltinProfiles()` (SSH / Telnet / Serial / Raw socket).
 pub(in crate::gpu_app) struct BuiltinTemplate {
@@ -821,7 +826,7 @@ pub(in crate::gpu_app) fn default_modal(kind: UiKind) -> UiModal {
         name: String::new(),
         group: String::new(),
         icon: "fas fa-terminal".to_string(),
-        color: "#000000".to_string(),
+        color: DEFAULT_ICON_COLOR.to_string(),
         disable_dynamic_title: false,
         session_end: UiSessionEnd::Auto,
         clear_terminal: matches!(kind, UiKind::Ssh),

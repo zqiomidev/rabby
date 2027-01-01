@@ -4,7 +4,9 @@ use super::*;
 use super::super::icons::IconTier;
 use rabby_profile::model::QuickCommandNewline;
 
-fn newline_label(mode: QuickCommandNewline) -> String {
+/// Localized label for a quick-command newline mode (shared with the
+/// newline dropdown so both use the same option keys).
+pub(in crate::gpu_app) fn quick_newline_label(mode: QuickCommandNewline) -> String {
     match mode {
         QuickCommandNewline::Auto => t("settings.quick_commands.newline_option.auto"),
         QuickCommandNewline::Cr => t("settings.quick_commands.newline_option.cr"),
@@ -106,7 +108,7 @@ impl GuiApp {
         let newline_select = self.panel_select(
             p,
             "settings-quick-commands-newline",
-            newline_label(file.newline),
+            quick_newline_label(file.newline),
             newline_kind.clone(),
             open_kind.as_ref() == Some(&newline_kind),
             cx,

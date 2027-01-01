@@ -581,7 +581,7 @@ fn perf_hot_path_caches_and_notify_gating_stay_wired() {
     // PERF-05: blink/stats/delta/IPC notify gating.
     let app = source("gpu_app");
     assert!(app.contains("cursor_blink_should_animate"));
-    assert!(app.contains("if active_changed || non_active_state_changed"));
+    assert!(app.contains("delta_flush_requires_repaint(active_changed, non_active_state_changed)"));
     assert!(app.contains("delta_event"));
     assert!(app.contains("notify = self"));
     // PERF-12: preview metrics cache replaces per-render measurement.

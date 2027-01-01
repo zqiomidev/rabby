@@ -68,6 +68,8 @@ statusbar:
   recording_start_aria: "开始录制"
 
   sftp_unsupported_tip: "远程服务器不支持 SFTP；可使用 rabby scp 传输文件"
+  plugin_more: "更多"
+  plugin_actions: "插件动作"
 term_menu:
   copy: "复制"
   paste: "粘贴"
@@ -111,6 +113,13 @@ sftp:
   download_prompt: "选择下载目标文件夹"
   unsupported: "远程服务器不支持 SFTP 子系统；可使用 rabby scp 传输文件"
   error: "SFTP 错误：%{message}"
+
+quick_commands:
+  placeholder: "输入命令，回车发送，Shift+Enter 换行"
+  default_group: "默认"
+  default_clear: "清屏"
+  default_help: "帮助"
+  profile_name: "快速命令"
 
 quick:
   connect_to: "连接到 \"%{query}\"..."
@@ -425,7 +434,6 @@ settings:
     follow_group: "跟随分组"
     default_group: "默认组"
     set_default_group: "设为默认组"
-    highlight_off: "关闭高亮"
   nav:
     general: "常规"
     appearance: "外观"
@@ -626,6 +634,7 @@ settings:
     allow_non_loopback: "允许绑定非回环地址"
     allow_non_loopback_desc: "允许局域网或外部访问（需同时配置 Token）"
     token_secret: "认证 Token"
+    token_placeholder: "secret://mcp/server/token 或自动生成的 Token"
     token:
       generate: "重新生成"
       eye: "显示 / 隐藏 Token"

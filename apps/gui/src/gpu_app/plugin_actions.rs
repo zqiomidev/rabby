@@ -111,11 +111,11 @@ impl GuiApp {
 
         let more_button = status_segment(
             &p,
-            StatusSegment::new("status-plugin-more", "更多")
+            StatusSegment::new("status-plugin-more", t("statusbar.plugin_more"))
                 .icon("chevron-down")
                 .color(p.text_secondary)
-                .aria_label("插件动作")
-                .tooltip("插件动作")
+                .aria_label(t("statusbar.plugin_actions"))
+                .tooltip(t("statusbar.plugin_actions"))
                 .background(open.then_some(p.bg_hover))
                 .on_click(|this, _window, cx| this.toggle_plugin_menu(cx)),
             cx,

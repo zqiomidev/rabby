@@ -274,7 +274,7 @@ fn config_panels_use_dropdowns_switches_default_highlights_and_scope_bindings() 
     let settings_view = source("gpu_app/settings_view");
     let about = source("gpu_app/about.rs");
     let config = source("settings_config");
-    let defaults = source("highlight_defaults.rs");
+    let defaults = file("../../crates/logging/src/highlights/defaults.rs");
     let workspace = source("workspace_config.rs");
     let profile = file("../../crates/profile/src/model.rs");
     let mcp_server = file("../../crates/mcp-server/src/server.rs");
@@ -338,7 +338,8 @@ fn config_panels_use_dropdowns_switches_default_highlights_and_scope_bindings() 
     assert!(defaults.contains("pub fn default_highlight_rules"));
     assert!(defaults.contains("\"timestamp\""));
     assert!(defaults.contains("\"ipv4\""));
-    assert!(defaults.contains("\"mac\""));
+    assert!(defaults.contains("\"version\""));
+    assert!(defaults.contains("\"hex\""));
     assert!(defaults.contains("\"info\""));
     assert!(defaults.contains("\"error\""));
     assert!(workspace.contains("highlights: default_highlight_rules()"));
@@ -346,7 +347,7 @@ fn config_panels_use_dropdowns_switches_default_highlights_and_scope_bindings() 
     assert!(!panels.contains("builtin_templates"));
     assert!(!panels.contains("highlight_templates"));
     assert!(!panels.contains("add_highlight_template"));
-    assert!(panels.contains("settings.common.highlight_off"));
+    assert!(panels.contains("settings.highlights.enabled"));
     assert!(config.contains("pub fn unique_id_from_name"));
     for removed in ["hl-d-id", "hl-g-id", "cmd-d-id", "cmd-g-id"] {
         assert!(

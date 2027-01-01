@@ -137,7 +137,7 @@ impl GuiApp {
                 out.push((
                     "modal.color".into(),
                     modal.color.clone(),
-                    "#000000".into(),
+                    DEFAULT_ICON_COLOR.into(),
                     false,
                 ));
             }
@@ -421,7 +421,7 @@ impl GuiApp {
             out.push((
                 "group.color".into(),
                 group.color.clone(),
-                "#000000".into(),
+                DEFAULT_ICON_COLOR.into(),
                 false,
             ));
         }
