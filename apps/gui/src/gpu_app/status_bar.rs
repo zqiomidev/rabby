@@ -250,12 +250,9 @@ impl GuiApp {
                 (Some(user), Some(host))
                     if connection_type == ConnectionType::Ssh && !user.trim().is_empty() =>
                 {
-                    format!("{user}@{host} · {profile_id}")
+                    format!("{user}@{host}")
                 }
-                _ => t_args(
-                    "statusbar.target_tip",
-                    &[("target", target.clone()), ("id", profile_id.clone())],
-                ),
+                _ => t_args("statusbar.target_tip", &[("target", target.clone())]),
             };
             tip(
                 div()

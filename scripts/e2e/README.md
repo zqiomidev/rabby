@@ -122,8 +122,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 ## SFTP 文件侧边栏实机验证
 
 - 状态栏右侧新增仅 SSH 会话显示的 `status-sftp`（位于 `plugin-more` 之后、`status-dock-toggle` 之前，`status-reconnect` 仍最右）；本地会话 e2e 夹具 `gui-local` 不渲染该段，现有 `status-bar` 模块顺序断言继续有效。
-- `connections` 模块在真实 SSH 会话（WSL `Ubuntu-24.04` sshd:2222，`pttest`）内检查：`status-sftp` 按钮存在并点击打开侧栏、侧栏渲染紧凑头部 `sftp-more` 与路径编辑 `sftp-edit-path`、经同一会话调用 `sftp list` 验证远端主目录条目、点击 `sftp-close` 关闭侧栏；旧工具栏 `sftp-refresh`/`sftp-mkdir` 已收纳进 `sftp-more` 菜单，不再常驻头部。
-- 行级 UIA id `sftp-row-*`/`sftp-parent-row`/`sftp-crumb-*`、更多菜单（`sftp-more-menu` / `sftp-upload-files` / `sftp-upload-folder` / `sftp-mkdir` / `sftp-refresh` / `sftp-dock-left` / `sftp-dock-right`）、行右键菜单（`sftp-row-menu` / `sftp-menu-download` / `sftp-menu-rename` / `sftp-menu-delete`）、收纳式传输条（`sftp-transfers-toggle` / `sftp-transfers-panel` / `sftp-transfers-clear`）与拖入上传/拖出下载（真实窗口鼠标/文件拖拽；拖出仅在拖拽开始时按需 staging，仅对已 staging 完成的行生效，见 docs/15 §7）尚未纳入真机 e2e 自动化；SFTP/SCP 文件传输语义由 Core 单测、GUI 源码/状态单测与真实 sshd CLI 实测覆盖。
+- `connections` 模块在真实 SSH 会话（WSL `Ubuntu-24.04` sshd:2222，`pttest`）内检查：`status-sftp` 按钮存在并点击打开侧栏、侧栏渲染紧凑头部 `sftp-more` 与路径编辑 `sftp-edit-path`、底部常用操作栏 `sftp-actions`（上传文件/新建目录/刷新 + 传输列表开关）、经同一会话调用 `sftp list` 验证远端主目录条目、点击 `sftp-close` 关闭侧栏；`sftp-more` 仅收纳上传文件夹与左右停靠。
+- 行级 UIA id `sftp-row-*`/`sftp-parent-row`/`sftp-crumb-*`、底部操作栏（`sftp-actions` / `sftp-upload-files` / `sftp-mkdir` / `sftp-refresh`）、更多菜单（`sftp-more-menu` / `sftp-upload-folder` / `sftp-dock-left` / `sftp-dock-right`）、行右键菜单（`sftp-row-menu` / `sftp-menu-download` / `sftp-menu-rename` / `sftp-menu-delete`）、传输列表与覆盖确认（`sftp-transfers-toggle` / `sftp-transfers-panel` / `sftp-transfers-empty` / `sftp-transfers-clear` / `sftp-overwrite-dialog`）与拖入上传/拖出下载（真实窗口鼠标/文件拖拽；拖出仅在拖拽开始时按需 staging，仅对已 staging 完成的行生效，见 docs/15 §7）尚未纳入真机 e2e 自动化；SFTP/SCP 文件传输语义由 Core 单测、GUI 源码/状态单测与真实 sshd CLI 实测覆盖。
 
 ## 已移除/不再测试的旧用例
 

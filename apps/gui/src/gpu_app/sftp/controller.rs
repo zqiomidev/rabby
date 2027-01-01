@@ -2,7 +2,6 @@
 //! and drag-and-drop upload/download logic (docs/15 §7).
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use gpui::{Context, Focusable, PathPromptOptions, SharedString, Window};
 use gpui_kit::base::input::InputEvent as BaseInputEvent;
@@ -21,9 +20,6 @@ use super::state::{
 use crate::gpu_app::{GuiApp, Pending};
 use crate::i18n::{t, t_args};
 use crate::workspace_config::patch_workspace_sftp_sidebar_side;
-
-/// Completed/cancelled transfers stay briefly in the收纳 panel, then prune.
-const TRANSFER_DONE_TTL: Duration = Duration::from_secs(4);
 
 impl GuiApp {
     /// Whether the active session is a real (non-placeholder) SSH session.
@@ -596,7 +592,8 @@ impl GuiApp {
     }
 
     /// Clear all finished/failed/cancelled user transfer rows; running
-    /// transfers keep running and stay listed.
+    /// transfers keep running and stay listed. Keep the panel open so the
+    /// empty list state is visible if the user was viewing it.
     pub(in crate::gpu_app) fn sftp_clear_finished_transfers(&mut self, cx: &mut Context<Self>) {
         self.sftp
             .transfers
@@ -605,26 +602,6 @@ impl GuiApp {
         self.sftp
             .transfer_ops
             .retain(|id, _| transfers.get(id).is_some_and(is_transfer_active));
-        if self.sftp.transfers.is_empty() {
-            self.sftp.transfers_open = false;
-        }
-        cx.notify();
-    }
-
-    fn sftp_prune_transfer(&mut self, transfer_id: &str, cx: &mut Context<Self>) {
-        let remove = self.sftp.transfers.get(transfer_id).is_some_and(|transfer| {
-            matches!(
-                transfer.state,
-                SftpTransferState::Done | SftpTransferState::Cancelled
-            )
-        });
-        if remove {
-            self.sftp.transfers.remove(transfer_id);
-        }
-        self.sftp.transfer_ops.remove(transfer_id);
-        if self.sftp.transfers.is_empty() {
-            self.sftp.transfers_open = false;
-        }
         cx.notify();
     }
 
@@ -1087,7 +1064,13 @@ impl GuiApp {
         let direction = transfer.direction;
         let target = transfer.target.clone();
 
-        if terminal && state == SftpTransferState::Error && transfer.error_code.as_deref() == Some("sftp_conflict") {
+        if terminal
+            && state == SftpTransferState::Error
+            && transfer.error_code.as_deref() == Some("sftp_conflict")
+        {
+            // A conflict is a confirmation flow, not a failed transfer row:
+            // close it via the overwrite dialog and let the retried transfer
+            // report its own terminal state.
             if self.sftp.dialog.is_none() {
                 if let Some(operation) = self
                     .sftp
@@ -1104,6 +1087,9 @@ impl GuiApp {
                     });
                 }
             }
+            self.sftp.transfer_ops.remove(&transfer_id);
+            cx.notify();
+            return;
         } else if terminal {
             self.sftp.transfer_ops.remove(&transfer_id);
         }
@@ -1111,14 +1097,23 @@ impl GuiApp {
         self.sftp
             .transfers
             .insert(transfer_id.clone(), transfer);
-
-        if terminal && matches!(state, SftpTransferState::Done | SftpTransferState::Cancelled) {
-            let prune_id = transfer_id.clone();
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(TRANSFER_DONE_TTL).await;
-                let _ = this.update(cx, |this, cx| this.sftp_prune_transfer(&prune_id, cx));
-            })
-            .detach();
+        // Keep completed/failed history until the user clears it, bounded so a
+        // long session cannot grow the panel without limit.
+        const MAX_TRANSFER_ROWS: usize = 200;
+        while self.sftp.transfers.len() > MAX_TRANSFER_ROWS {
+            let oldest = self
+                .sftp
+                .transfers
+                .iter()
+                .find(|(_, item)| !is_transfer_active(item))
+                .map(|(id, _)| id.clone());
+            match oldest {
+                Some(id) => {
+                    self.sftp.transfers.remove(&id);
+                    self.sftp.transfer_ops.remove(&id);
+                }
+                None => break,
+            }
         }
 
         if terminal
