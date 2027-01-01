@@ -31,6 +31,29 @@ impl GuiApp {
             && Self::connection_type_supports_reconnect(session.info.connection_type)
     }
 
+    /// Status-bar reconnect button is busy (disabled) while a manual request is
+    /// pending or a reconnect is in progress.
+    pub(crate) fn reconnect_button_busy(state: &SessionState, requested: bool) -> bool {
+        requested || matches!(state, SessionState::Reconnecting)
+    }
+
+    /// Status-bar reconnect button is enabled for connectable sessions while
+    /// connected/disconnected/failed (Tabby reconnect also works while
+    /// connected by disconnecting the old transport first); disabled while
+    /// reconnecting/pending; non-connectable Local/WSL never show it.
+    pub(crate) fn reconnect_button_enabled(
+        connection_type: ConnectionType,
+        state: &SessionState,
+        requested: bool,
+    ) -> bool {
+        Self::connection_type_supports_reconnect(connection_type)
+            && !Self::reconnect_button_busy(state, requested)
+            && matches!(
+                state,
+                SessionState::Connected | SessionState::Disconnected | SessionState::Failed
+            )
+    }
+
     /// True while the terminal owns the keyboard and the active reconnectable
     /// session is closed/failed/reconnecting (read-only guard for other key
     /// handlers such as F2 tab rename).
@@ -379,6 +402,61 @@ mod tests {
         }
         for unsupported in [ConnectionType::Local, ConnectionType::Wsl] {
             assert!(!GuiApp::connection_type_supports_reconnect(unsupported));
+        }
+    }
+
+    #[test]
+    fn status_bar_reconnect_button_state_matrix() {
+        use rabby_protocol::SessionState;
+        for supported in [
+            ConnectionType::Ssh,
+            ConnectionType::Serial,
+            ConnectionType::Telnet,
+        ] {
+            assert!(GuiApp::reconnect_button_enabled(
+                supported,
+                &SessionState::Connected,
+                false
+            ));
+            assert!(GuiApp::reconnect_button_enabled(
+                supported,
+                &SessionState::Disconnected,
+                false
+            ));
+            assert!(GuiApp::reconnect_button_enabled(
+                supported,
+                &SessionState::Failed,
+                false
+            ));
+            assert!(!GuiApp::reconnect_button_enabled(
+                supported,
+                &SessionState::Reconnecting,
+                false
+            ));
+            assert!(!GuiApp::reconnect_button_enabled(
+                supported,
+                &SessionState::Connected,
+                true
+            ));
+            assert!(GuiApp::reconnect_button_busy(
+                &SessionState::Reconnecting,
+                false
+            ));
+            assert!(GuiApp::reconnect_button_busy(&SessionState::Connected, true));
+        }
+        for unsupported in [ConnectionType::Local, ConnectionType::Wsl] {
+            for state in [
+                SessionState::Connected,
+                SessionState::Disconnected,
+                SessionState::Failed,
+                SessionState::Reconnecting,
+            ] {
+                assert!(!GuiApp::reconnect_button_enabled(
+                    unsupported,
+                    &state,
+                    false
+                ));
+            }
         }
     }
 }

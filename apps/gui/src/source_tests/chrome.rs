@@ -188,6 +188,8 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(status_bar.contains("status-recording"));
     assert!(status_bar.contains("on_click"));
     assert!(status_bar.contains("statusbar.reconnect"));
+    assert!(status_bar.contains("statusbar.reconnect_tip_busy"));
+    assert!(status_bar.contains("reconnect_button_enabled"));
     assert!(status_bar.contains("statusbar.recording_pause_tip"));
     assert!(status_bar.contains("statusbar.recording_pause"));
     assert!(status_bar.contains("font_family(mono_font())"));

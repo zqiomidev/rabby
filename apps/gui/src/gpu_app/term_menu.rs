@@ -7,7 +7,6 @@ use gpui::{
     div, px, AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
     Styled as _, Window,
 };
-use rabby_protocol::SessionState;
 use rabby_theme::MetricsKey;
 
 use super::util::{rp, Palette};
@@ -52,12 +51,12 @@ impl GuiApp {
         let session_id = self.active_session_id()?;
         let session = self.sessions.get(&session_id)?;
         let has_selection = session.selection.is_some_and(|s| !s.is_empty());
-        let can_reconnect = GuiApp::connection_type_supports_reconnect(
-            session.info.connection_type,
-        ) && matches!(
-            session.info.state,
-            SessionState::Disconnected | SessionState::Failed
-        );
+        // Tabby ConnectableTerminalTab parity: Reconnect is offered whenever
+        // the session type is connectable (including while connected — the
+        // action disconnects the old transport then rebuilds); local/WSL have
+        // no reconnect entry. Reconnecting clicks are coalesced/ignored.
+        let can_reconnect = !session.pending_open
+            && GuiApp::connection_type_supports_reconnect(session.info.connection_type);
         let p = self.palette();
 
         let mut actions: Vec<TermMenuAction> = Vec::new();
