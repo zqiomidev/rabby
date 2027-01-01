@@ -94,7 +94,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 | `apps/core` | Core daemon 组合根：Profile、会话/终端 Actor、事件总线、IPC |
 | `apps/gui` | GPUI 桌面客户端（终端、设置 UI、配置和连接、插件界面） |
 | `apps/cli` | CLI 薄客户端（默认人类可读文本 / `--json` 结构化 JSON），自动拉起 Core（`mcp`/`secret` 等本地命令除外） |
-| `crates/mcp-server` | MCP Server 共享库（28 工具、鉴权/安全守卫；Core 内嵌 HTTP 与 `rabby-daemon --mcp-stdio` 复用；HTTP 依赖为可选 feature） |
+| `crates/mcp-server` | MCP Server 共享库（34 工具、鉴权/安全守卫；Core 内嵌 HTTP 与 `rabby-daemon --mcp-stdio` 复用；HTTP 依赖为可选 feature） |
 | `apps/cli`（`rabby mcp --json`） | 薄 CLI 客户端；`rabby mcp --json` 启动 daemon `--mcp-stdio` 适配模式（不启动 Core daemon；不带 `--json` 只打印用法提示并退出非零） |
 | `crates/protocol` / `crates/ipc` | 长度前缀 JSON IPC 协议与本地传输 |
 | `crates/core-client` | CLI/MCP/GUI 共享操作层（参数校验、错误码、超时） |

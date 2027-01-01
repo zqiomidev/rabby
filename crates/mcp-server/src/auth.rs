@@ -99,6 +99,7 @@ pub fn unauthorized_response() -> Response {
         .status(StatusCode::UNAUTHORIZED)
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::WWW_AUTHENTICATE, "Bearer")
+        .header(header::CACHE_CONTROL, "no-store")
         .body(Body::from(body))
         .expect("static 401 response is valid");
     // Defensive: make sure no cached/leaky headers exist.

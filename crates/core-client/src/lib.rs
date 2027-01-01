@@ -22,6 +22,7 @@ pub mod permissions;
 pub mod snapshot;
 pub mod stream;
 pub mod target;
+pub mod wait;
 
 pub use client_async::{AsyncClient, AsyncConnection, DEFAULT_CALL_TIMEOUT, DEFAULT_CONNECT_TIMEOUT};
 pub use client_blocking::BlockingClient;
@@ -51,7 +52,8 @@ pub use params::{
     ProfileImportParams, ProfileSaveParams, ResolvedSessionRead, SessionCloseParams, SessionFocusParams,
     SessionHistoryParams, SessionInputParams, SessionLoggingParams, SessionOpenParams,
     SessionReadParams, SessionReconnectParams, SessionRenameParams, SessionResizeParams, SessionSnapshotParams,
-    SessionStatsParams, SessionWaitParams, ScpDownloadParams, ScpUploadParams, SftpCancelParams,
+    SessionStatsParams, SessionWaitParams, LogReadParams, LogSearchParams,
+    ScpDownloadParams, ScpUploadParams, SftpCancelParams,
     SftpDeleteParams, SftpDownloadParams, SftpPathParams, SftpRenameParams, SftpSessionParams,
     SftpUploadParams, SnapshotFormat, WaitOptions,
 };
@@ -60,8 +62,10 @@ pub use rabby_profile::{
     find_operation, is_hard_forbidden, is_secret_like, OperationInfo, OperationKind, OPERATIONS,
 };
 pub use snapshot::{
-    line_text, snapshot_payload, snapshot_text, CursorPosition, Screen, SessionSnapshotPayload,
+    history_lines, line_text, snapshot_lines, snapshot_payload, snapshot_text, CursorPosition, Screen,
+    SessionSnapshotPayload,
 };
+pub use wait::{find_line_match, TextMatch};
 pub use stream::{recv_event, spawn_message_reader, stream_events, StreamOutcome};
 pub use target::{parse_target, resolve_command_target, target_to_string};
 

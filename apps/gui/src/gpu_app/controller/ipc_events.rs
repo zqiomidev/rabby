@@ -441,6 +441,9 @@ impl GuiApp {
             | Response::ProfileRevision { .. }
             | Response::ProfileImport(_)
             | Response::SessionRead(_)
+            | Response::SessionLogsList(_)
+            | Response::SessionLogsRead(_)
+            | Response::SessionLogsSearch(_)
             | Response::HooksSubscribed { .. } => {}
             // P0: chunked snapshots are consumed by clients that opt into
             // `session.snapshotSlice`; the GUI currently asks for one snapshot.

@@ -761,6 +761,8 @@ settings:
       config_read_desc: "Read & validate configs"
       config_write: "Config write group"
       config_write_desc: "Save & modify configs"
+      logs: "Log reading group"
+      logs_desc: "Read scrollback history and recorded logs (requires log access enabled in config)"
     access:
       allow: "Allowed client IP/CIDR"
       allow_desc: "Comma separated; empty allows loopback only"

@@ -697,6 +697,56 @@ pub fn render_logs(v: &Value) -> String {
     lines.join("\n")
 }
 
+pub fn render_logs_read(v: &Value) -> String {
+    let data = data_of(v);
+    let file = str_of(data, "file");
+    let text = str_of(data, "text");
+    let mut out = format!("Log {file} ({} lines):", u64_of(data, "line_count"));
+    if bool_of(data, "truncated") {
+        out.push_str(&format!(
+            " [showing last {} of {} lines]",
+            u64_of(data, "line_count"),
+            u64_of(data, "total_lines")
+        ));
+    }
+    out.push('\n');
+    out.push_str(text);
+    out
+}
+
+pub fn render_logs_search(v: &Value) -> String {
+    let data = data_of(v);
+    let matches = data
+        .get("matches")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let query = str_of(data, "query");
+    let mut lines = vec![format!(
+        "{} match(es) for {query:?} in {} ({} file(s) scanned):",
+        matches.len(),
+        str_of(data, "dir"),
+        u64_of(data, "scanned_files")
+    )];
+    for m in &matches {
+        for before in m.get("before").and_then(Value::as_array).into_iter().flatten() {
+            lines.push(format!("  {:>5} | {}", u64_of(before, "line"), str_of(before, "text")));
+        }
+        lines.push(format!("  {:>5} | {}  [{}]", u64_of(m, "line"), str_of(m, "text"), str_of(m, "file")));
+        for after in m.get("after").and_then(Value::as_array).into_iter().flatten() {
+            lines.push(format!("  {:>5} | {}", u64_of(after, "line"), str_of(after, "text")));
+        }
+    }
+    if bool_of(data, "truncated") {
+        if let Some(next) = data.get("next_offset").and_then(Value::as_u64) {
+            lines.push(format!("(truncated; continue with --offset {next})"));
+        } else {
+            lines.push("(truncated; narrow the query or file filter)".to_string());
+        }
+    }
+    lines.join("\n")
+}
+
 pub fn render_secret_set(v: &Value) -> String {
     format!(
         "Stored secret {} (configured: {}).",

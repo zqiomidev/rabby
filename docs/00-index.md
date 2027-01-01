@@ -27,7 +27,7 @@ Rabby 是一个轻量、开源、以配置文件为控制面的本地终端工�
 | 03 | [Profile / 配置规范](03-profile-spec.md) | YAML 配置结构、全局/终端/主题/同步/插件字段、继承、秘密引用与校验 | 当前 | 2027-01-01 |
 | 04 | [配置系统](04-config-system.md) | YAML 加载、合并、校验、热更新、保存、乐观锁与配置同步 | 当前 | 2026-12-29 |
 | 05 | [终端适配层](05-terminal-adapters.md) | Local PTY、SSH、WSL、Serial、Telnet 适配器契约与测试边界 | 当前 | 2027-01-01 |
-| 06 | [MCP Server](06-mcp-server.md) | 对外 MCP Server 的 28 个工具、stdio 与内嵌 HTTP、安全配置与权限审计 | 当前 | 2026-12-29 |
+| 06 | [MCP Server](06-mcp-server.md) | 对外 MCP Server 的 34 个工具、stdio 与内嵌 HTTP、安全配置与权限审计 | 当前 | 2027-01-01 |
 | 07 | [主题与设计令牌](07-theme-design.md) | 主题 Profile、语义 Token、图标与 ANSI 调色板、metrics 尺寸令牌、密度与可访问性 | 当前 | 2026-12-30 |
 | 08 | [日志记录与高亮](08-logging.md) | 调试/会话日志格式、轮转保留、正则高亮与原生 logging 架构 | 当前 | 2026-12-31 |
 | 09 | [命名与安装布局](09-naming-and-packaging.md) | Rabby 命名规范、安装布局、统一数据目录与打包分发 | 当前 | 2026-12-31 |
@@ -104,7 +104,7 @@ related: [02-architecture, 04-config-system]
 | 核心形态 | 单用户本地 daemon；GUI / CLI / MCP Server 为薄客户端；CLI 与 MCP 共用 `crates/core-client` |
 | 配置 | YAML 单格式；用户界面统一称「配置 / 配置和连接 / 配置文件」；保留注释的行级补丁保存 |
 | 终端模型 | `alacritty_terminal` + `vte`；PTY `portable-pty`；SSH `russh`（含基于 channel 的最小 SFTP v3 客户端，见 docs/15）；串口 `tokio-serial`；Telnet 自研受控子集 |
-| MCP | 本产品是 **MCP Server**；28 个工具（含 SFTP/SCP 文件传输）；stdio 与 Streamable HTTP（Bearer Token）；可选内嵌 Core Streamable HTTP（`auto_start` 默认关，完整安全配置）；不做 MCP Client/管理面板；密钥读取硬禁止 |
+| MCP | 本产品是 **MCP Server**；34 个工具（含 SFTP/SCP 文件传输与可选的日志检索/读取）；stdio 与 Streamable HTTP（Bearer Token）；可选内嵌 Core Streamable HTTP（`auto_start` 默认关，完整安全配置）；不做 MCP Client/管理面板；密钥读取硬禁止 |
 | 插件体系 | **两类可安装插件**：`kind: external`（独立进程 + `rabby-sdk` + 声明式贡献）与 `kind: wasm`（单个 `.wasm`，Core 内嵌 Wasmtime 沙箱执行，无 UI 贡献、零 host 导入）；不加载 DLL；权限默认拒绝、密钥硬禁止 |
 | 原生功能 | 会话日志写盘/轮转/保留（Core 原生 `session.logging` + CLI `logs`）、底部快速命令/输入栏与状态栏录制段/命令栏显隐段（GUI 原生，快捷命令数据存于 Core 管理的 `kind: quick-commands` Profile） |
 | 秘密 | OS Keychain + `secret://` 引用；明文不进入 Profile/日志/错误/MCP/SDK/插件 |

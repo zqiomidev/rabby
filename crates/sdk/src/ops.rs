@@ -980,6 +980,7 @@ impl<'a> SessionOps<'a> {
             text: text.as_ref().to_string(),
             timeout_ms: options.timeout_ms,
             interval_ms: options.interval_ms,
+            context_lines: None,
         };
         let wait = self.client.read_call(move |inner| {
             let params = params.clone();

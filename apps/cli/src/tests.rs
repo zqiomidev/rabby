@@ -811,7 +811,7 @@ fn logs_command_parses_native_args() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("session.log"), "SECRET_LOG_BODY").unwrap();
     run_logs_command(
-        &LogsArgs { dir: Some(dir.path().to_path_buf()), limit: 10 },
+        &LogsArgs { command: None, dir: Some(dir.path().to_path_buf()), limit: 10 },
         Output::default(),
     )
     .unwrap();

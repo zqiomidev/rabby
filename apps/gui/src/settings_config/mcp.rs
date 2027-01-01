@@ -108,6 +108,9 @@ pub const MCP_TOOL_GROUPS: &[McpToolGroup] = &[
             "session_resize",
             "session_snapshot",
             "session_wait",
+            "session_read",
+            "session_history",
+            "session_stats",
             "session_logging",
         ],
     },
@@ -128,6 +131,13 @@ pub const MCP_TOOL_GROUPS: &[McpToolGroup] = &[
         label_key: "settings.mcp.groups.config_write",
         desc_key: "settings.mcp.groups.config_write_desc",
         tools: &["profile_save"],
+    },
+    McpToolGroup {
+        id: "logs",
+        label_key: "settings.mcp.groups.logs",
+        desc_key: "settings.mcp.groups.logs_desc",
+        // Additionally gated by mcp_server.log_access.enabled (default off).
+        tools: &["log_list", "log_read", "log_search"],
     },
 ];
 

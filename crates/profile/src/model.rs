@@ -1044,6 +1044,17 @@ pub struct McpSessionAccessConfig {
     pub allow_temporary: bool,
 }
 
+/// `mcp_server.log_access`: explicit opt-in for reading/searching recorded
+/// session log contents through MCP (`log_list` / `log_read` / `log_search`).
+/// Disabled by default: recorded terminals may contain sensitive output and
+/// echoed commands, so content access must be granted deliberately.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpLogAccessConfig {
+    #[serde(default)]
+    pub enabled: bool,
+}
+
 /// `kind: global` `mcp_server` section (docs/03 §5/§12, docs/06 §6.2).
 ///
 /// `transports` empty defaults to `[stdio]` only; Streamable HTTP must be
@@ -1062,6 +1073,8 @@ pub struct McpServerSettings {
     pub permissions: Option<McpServerPermissions>,
     #[serde(default)]
     pub session_access: Option<McpSessionAccessConfig>,
+    #[serde(default)]
+    pub log_access: Option<McpLogAccessConfig>,
 }
 
 impl Default for McpServerSettings {
@@ -1072,6 +1085,7 @@ impl Default for McpServerSettings {
             http: None,
             permissions: None,
             session_access: None,
+            log_access: None,
         }
     }
 }
@@ -1140,6 +1154,12 @@ impl McpServerSettings {
     /// Effective permission policy (defaults to allow-all read/write tools).
     pub fn permissions(&self) -> McpServerPermissions {
         self.permissions.clone().unwrap_or_default()
+    }
+
+    /// Whether MCP tools may read/search recorded session log contents
+    /// (`mcp_server.log_access.enabled`, default false).
+    pub fn log_content_enabled(&self) -> bool {
+        self.log_access.as_ref().map(|l| l.enabled).unwrap_or(false)
     }
 
     /// Whether Core should auto-start the embedded Streamable HTTP listener

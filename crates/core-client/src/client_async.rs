@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use rabby_protocol::{
     ClientSource, CoreMetrics, Event, McpServerStatus, PluginActionResult, PluginStatus, Request,
-    Response, SessionInfo, SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
+    Response, SessionInfo, SessionLogListResult, SessionLogReadResult, SessionLogSearchResult,
+    SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
 };
 use tokio::time::Instant;
 
@@ -25,14 +26,16 @@ use crate::dto::{
 use crate::error::{unexpected_response, ClientError};
 use crate::params::{
     CommandRunParams, PluginActionParams, PluginStatusParams, ProfileCreateParams, ProfileIdParams,
-    ProfileImportParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
-    SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReadParams,
-    SessionReconnectParams, SessionRenameParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
-    SessionWaitParams, ScpDownloadParams, ScpUploadParams, SftpCancelParams, SftpDeleteParams,
-    SftpDownloadParams, SftpPathParams, SftpRenameParams, SftpSessionParams, SftpUploadParams,
+    LogReadParams, LogSearchParams, ProfileImportParams, ProfileSaveParams, SessionCloseParams,
+    SessionFocusParams, SessionHistoryParams, SessionInputParams, SessionLoggingParams,
+    SessionOpenParams, SessionReadParams, SessionReconnectParams, SessionRenameParams,
+    SessionResizeParams, SessionSnapshotParams, SessionStatsParams, SessionWaitParams,
+    ScpDownloadParams, ScpUploadParams, SftpCancelParams, SftpDeleteParams, SftpDownloadParams,
+    SftpPathParams, SftpRenameParams, SftpSessionParams, SftpUploadParams,
 };
 use crate::async_shared::{SharedAsyncPool, SharedHandle};
-use crate::snapshot::{snapshot_payload, snapshot_text};
+use crate::snapshot::{history_lines, snapshot_lines, snapshot_payload};
+use crate::wait::find_line_match;
 use crate::target::target_to_string;
 
 /// Default per-request IPC timeout. Keeps a wedged Core from hanging MCP
@@ -41,6 +44,9 @@ use crate::target::target_to_string;
 pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// Default timeout for establishing a local IPC connection.
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Recent scrollback lines scanned by `session_wait` as a fallback when the
+/// matched text has already scrolled out of the visible grid.
+pub const WAIT_HISTORY_LINES: u32 = 1000;
 
 pub use crate::async_connection::AsyncConnection;
 
@@ -599,6 +605,56 @@ impl AsyncClient {
         }
     }
 
+    /// List recorded session log files (metadata only, `session.logs.list`).
+    pub async fn log_list(&self) -> Result<SessionLogListResult, ClientError> {
+        let mut conn = self.connect().await?;
+        match conn.call(Request::SessionLogsList).await? {
+            Response::SessionLogsList(result) => Ok(result),
+            other => Err(unexpected_response("sessionLogsList", &other)),
+        }
+    }
+
+    /// Bounded ANSI-normalized tail read of one recorded log file.
+    pub async fn log_read(&self, params: LogReadParams) -> Result<SessionLogReadResult, ClientError> {
+        params.validate()?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionLogsRead {
+                file: params.file,
+                max_lines: params.max_lines,
+                strip_ansi: params.strip_ansi,
+            })
+            .await?
+        {
+            Response::SessionLogsRead(result) => Ok(result),
+            other => Err(unexpected_response("sessionLogsRead", &other)),
+        }
+    }
+
+    /// Bounded substring search across recorded log files.
+    pub async fn log_search(
+        &self,
+        params: LogSearchParams,
+    ) -> Result<SessionLogSearchResult, ClientError> {
+        params.validate()?;
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionLogsSearch {
+                query: params.query,
+                case_sensitive: params.case_sensitive,
+                file: params.file,
+                max_matches: params.max_matches,
+                context_lines: params.context_lines,
+                offset: params.offset,
+                strip_ansi: params.strip_ansi,
+            })
+            .await?
+        {
+            Response::SessionLogsSearch(result) => Ok(result),
+            other => Err(unexpected_response("sessionLogsSearch", &other)),
+        }
+    }
+
     /// Set (`Some`) or clear (`None`) the explicit per-session display alias.
     pub async fn session_rename(
         &self,
@@ -757,9 +813,10 @@ impl AsyncClient {
         }
     }
 
-    async fn wait_snapshot_match(
+    async fn wait_screen_match(
         &self,
         params: &SessionWaitParams,
+        context_lines: usize,
     ) -> Result<Option<WaitMatch>, ClientError> {
         let mut conn = self.connect().await?;
         match conn
@@ -769,20 +826,63 @@ impl AsyncClient {
             .await?
         {
             Response::Snapshot(snapshot) => {
-                if snapshot_text(&snapshot).contains(&params.text) {
-                    Ok(Some(WaitMatch {
-                        matched: true,
-                        session_id: snapshot.session_id,
-                        seq: snapshot.seq,
-                        revision: snapshot.revision,
-                        text: params.text.clone(),
-                    }))
-                } else {
-                    Ok(None)
-                }
+                let lines = snapshot_lines(&snapshot);
+                let Some(hit) = find_line_match(&lines, &params.text, context_lines, true) else {
+                    return Ok(None);
+                };
+                Ok(Some(WaitMatch {
+                    matched: true,
+                    session_id: snapshot.session_id,
+                    seq: snapshot.seq,
+                    revision: snapshot.revision,
+                    text: params.text.clone(),
+                    matched_line: Some(hit.matched_line),
+                    context: hit.context,
+                    source: Some("screen".to_string()),
+                }))
             }
             other => Err(unexpected_response("snapshot", &other)),
         }
+    }
+
+    async fn wait_history_lines(
+        &self,
+        session_id: &str,
+    ) -> Result<(Vec<String>, u64, u64), ClientError> {
+        let mut conn = self.connect().await?;
+        match conn
+            .call(Request::SessionHistory {
+                session_id: session_id.to_string(),
+                max_lines: WAIT_HISTORY_LINES,
+            })
+            .await?
+        {
+            Response::History(history) => {
+                Ok((history_lines(&history), history.seq, history.revision))
+            }
+            other => Err(unexpected_response("history", &other)),
+        }
+    }
+
+    async fn wait_history_match(
+        &self,
+        params: &SessionWaitParams,
+        context_lines: usize,
+    ) -> Result<Option<WaitMatch>, ClientError> {
+        let (lines, seq, revision) = self.wait_history_lines(&params.session_id).await?;
+        let Some(hit) = find_line_match(&lines, &params.text, context_lines, true) else {
+            return Ok(None);
+        };
+        Ok(Some(WaitMatch {
+            matched: true,
+            session_id: params.session_id.clone(),
+            seq,
+            revision,
+            text: params.text.clone(),
+            matched_line: Some(hit.matched_line),
+            context: hit.context,
+            source: Some("history".to_string()),
+        }))
     }
 
     async fn open_wait_events(
@@ -801,25 +901,40 @@ impl AsyncClient {
         Ok(conn)
     }
 
-    /// Wait until `text` appears in the rendered snapshot (`session.wait`).
-    /// Event-driven: a dedicated visibility-filtered connection wakes the
-    /// waiter on terminal deltas/resync instead of polling the full viewport
-    /// every `interval_ms`; snapshots are taken only on wakeups (plus a final
-    /// race-free check at the deadline). `interval_ms` remains the fallback
-    /// cadence only if the event connection cannot be established.
+    /// Wait until `text` appears in the visible screen or in recent scrollback
+    /// (`session.wait`). Event-driven: a dedicated visibility-filtered
+    /// connection wakes the waiter on terminal deltas/resync instead of polling
+    /// the full viewport every `interval_ms`.
+    ///
+    /// Scrollback fallback only considers text that was **not** already present
+    /// in scrollback when the wait began, so an old line cannot satisfy a new
+    /// wait. When the match happened in scrollback the result reports
+    /// `source: "history"`.
     pub async fn session_wait(&self, params: SessionWaitParams) -> Result<WaitMatch, ClientError> {
         let options = params.resolve()?;
+        let context = options.context_lines as usize;
         let deadline = Instant::now() + Duration::from_millis(options.timeout_ms);
-        if let Some(matched) = self.wait_snapshot_match(&params).await? {
+        if let Some(matched) = self.wait_screen_match(&params, context).await? {
             return Ok(matched);
+        }
+        // Capture whether the query already exists in scrollback before the
+        // wait starts; old scrollback lines must not satisfy this wait.
+        let (baseline_lines, _, _) = self.wait_history_lines(&params.session_id).await?;
+        let history_enabled = !baseline_lines.iter().any(|line| line.contains(&params.text));
+        if history_enabled {
+            if let Some(matched) = self.wait_history_match(&params, context).await? {
+                return Ok(matched);
+            }
         }
         let mut events = self.open_wait_events(&params.session_id).await.ok();
         if events.is_some() {
             // Close the race between the first snapshot and visibility setup.
-            if let Some(matched) = self.wait_snapshot_match(&params).await? {
+            if let Some(matched) = self.wait_screen_match(&params, context).await? {
                 return Ok(matched);
             }
         }
+        let history_interval = Duration::from_millis(options.interval_ms.max(50));
+        let mut last_history_check = Instant::now();
         loop {
             let now = Instant::now();
             if now >= deadline {
@@ -831,15 +946,27 @@ impl AsyncClient {
                     Ok(Ok(Event::TerminalDelta(delta)))
                         if delta.session_id == params.session_id =>
                     {
-                        if let Some(matched) = self.wait_snapshot_match(&params).await? {
+                        if let Some(matched) = self.wait_screen_match(&params, context).await? {
                             return Ok(matched);
+                        }
+                        if history_enabled && last_history_check.elapsed() >= history_interval {
+                            last_history_check = Instant::now();
+                            if let Some(matched) = self.wait_history_match(&params, context).await? {
+                                return Ok(matched);
+                            }
                         }
                     }
                     Ok(Ok(Event::TerminalResync { session_id, .. }))
                         if session_id == params.session_id =>
                     {
-                        if let Some(matched) = self.wait_snapshot_match(&params).await? {
+                        if let Some(matched) = self.wait_screen_match(&params, context).await? {
                             return Ok(matched);
+                        }
+                        if history_enabled && last_history_check.elapsed() >= history_interval {
+                            last_history_check = Instant::now();
+                            if let Some(matched) = self.wait_history_match(&params, context).await? {
+                                return Ok(matched);
+                            }
                         }
                     }
                     Ok(Ok(_)) => {}
@@ -849,14 +976,24 @@ impl AsyncClient {
                 None => {
                     let interval = Duration::from_millis(options.interval_ms);
                     tokio::time::sleep(interval.min(remaining)).await;
-                    if let Some(matched) = self.wait_snapshot_match(&params).await? {
+                    if let Some(matched) = self.wait_screen_match(&params, context).await? {
                         return Ok(matched);
+                    }
+                    if history_enabled {
+                        if let Some(matched) = self.wait_history_match(&params, context).await? {
+                            return Ok(matched);
+                        }
                     }
                 }
             }
         }
-        if let Some(matched) = self.wait_snapshot_match(&params).await? {
+        if let Some(matched) = self.wait_screen_match(&params, context).await? {
             return Ok(matched);
+        }
+        if history_enabled {
+            if let Some(matched) = self.wait_history_match(&params, context).await? {
+                return Ok(matched);
+            }
         }
         Err(crate::client_blocking::wait_timeout_error(
             &params,
