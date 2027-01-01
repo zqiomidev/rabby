@@ -399,8 +399,8 @@ function Invoke-GuiE2EConnections {
     Write-Host "[gui-e2e][connections] SSH session SFTP status button opens file sidebar"
     Check ($null -ne (Find-E2EUiaId -Id "status-sftp" -TimeoutMs 3000)) "SSH session exposes the status-sftp button"
     Click-E2EUiaId "status-sftp" 4000 | Out-Null
-    Check ($null -ne (Wait-E2EUiaId -Id "sftp-refresh" -TimeoutMs 6000)) "SFTP sidebar opens for the SSH session"
-    Check ($null -ne (Find-E2EUiaId -Id "sftp-mkdir" -TimeoutMs 2500)) "SFTP sidebar renders mkdir control"
+    Check ($null -ne (Wait-E2EUiaId -Id "sftp-more" -TimeoutMs 6000)) "SFTP sidebar opens with compact header"
+    Check ($null -ne (Find-E2EUiaId -Id "sftp-edit-path" -TimeoutMs 2500)) "SFTP compact header exposes path editing"
     $sftpCliList = Wait-For {
       try {
         $r = Invoke-Cli @("sftp", "list", $sidSsh, "/home/pttest")
@@ -410,7 +410,7 @@ function Invoke-GuiE2EConnections {
     Check ($null -ne $sftpCliList) "SFTP sidebar/Core lists remote home entries for the GUI-opened SSH session"
     Shot "connections-ssh-sftp-sidebar"
     Click-E2EUiaId "sftp-close" 4000 | Out-Null
-    Check ($null -ne (Wait-E2EUiaAbsent -Id "sftp-refresh" -TimeoutMs 3000)) "SFTP sidebar closes via its close button"
+    Check ($null -ne (Wait-E2EUiaAbsent -Id "sftp-more" -TimeoutMs 3000)) "SFTP sidebar closes via its close button"
 
     Write-Host "[gui-e2e][connections] open real Serial session via row play"
     $sidSerial = Start-E2ESessionFromRow $serialProfile.id 15000
