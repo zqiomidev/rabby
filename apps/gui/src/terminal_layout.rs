@@ -30,7 +30,7 @@ impl Default for TerminalFontSpec {
                 "Microsoft YaHei UI".into(),
                 "Segoe UI Emoji".into(),
             ],
-            size: 13.0,
+            size: 14.0,
             line_height_ratio: 1.25,
             ligatures: true,
             font_weight: 400,

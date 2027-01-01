@@ -17,7 +17,7 @@ fn ui_default_zoom_100_and_font_size_decoupled_from_rem_layout() {
     assert!(app.contains("ui_scale: crate::settings_config::DEFAULT_UI_SCALE"));
     assert!(settings.contains("const UI_SCALE_CHOICES: &[f32] = &[1.0, 1.1, 1.15, 1.25, 1.5]"));
     // Layout rem base follows only `app.ui_scale`; text helper follows
-    // `ui_size/13 * ui_scale`.
+    // `ui_size/14 * ui_scale`.
     let factor = app
         .split("fn ui_scale_factor(")
         .nth(1)
@@ -43,7 +43,7 @@ fn ui_default_zoom_100_and_font_size_decoupled_from_rem_layout() {
         .nth(1)
         .and_then(|rest| rest.split('}').next())
         .expect("ui_text_scale body");
-    assert!(text_scale_body.contains("self.settings.ui_size.clamp(8.0, 20.0) / 13.0"));
+    assert!(text_scale_body.contains("self.settings.ui_size.clamp(8.0, 20.0) / 14.0"));
     assert!(text_scale_body.contains("self.ui_scale.clamp(1.0, 1.5)"));
     assert!(main_panel.contains("window.set_rem_size(px(13.0 * self.ui_scale_factor()))"));
     assert!(!main_panel.contains("set_rem_size(px(ui_text_size))"));

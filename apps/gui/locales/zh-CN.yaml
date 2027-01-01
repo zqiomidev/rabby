@@ -865,7 +865,7 @@ settings:
     ui_font_placeholder: "留空使用系统默认字体"
     ui_font_system: "系统默认"
     ui_size: "界面字号"
-    ui_size_desc: "仅调整界面文字与行高（8–20 px），不影响控件、图标与间距"
+    ui_size_desc: "仅调整界面文字与行高（8–20 px，默认 14 px），不影响控件、图标与间距"
     ui_scale: "放大模式"
     ui_scale_desc: "整体缩放界面、控件与操作栏（默认 100%），不影响终端字体"
     ui_scale_standard: "标准（100%）"

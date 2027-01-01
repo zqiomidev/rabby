@@ -682,8 +682,8 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
         - PingFang SC
         - Microsoft YaHei
         - Noto Sans CJK SC
-      ui_size: 13
-      mono_size: 13
+      ui_size: 14
+      mono_size: 14
       line_height: 1.25
       ligatures: true
   ```

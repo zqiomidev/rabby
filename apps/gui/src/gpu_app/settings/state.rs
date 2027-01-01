@@ -81,10 +81,10 @@ impl SettingsField {
         match self {
             Self::HotkeySearch => t("settings.hotkeys.search_placeholder"),
             Self::FontFamily => literal("JetBrains Mono"),
-            Self::FontSize => literal("13"),
+            Self::FontSize => literal("14"),
             Self::LineHeight => literal("1.25"),
             Self::UiFont => t("settings.window.ui_font_placeholder"),
-            Self::UiSize => literal("13"),
+            Self::UiSize => literal("14"),
             Self::McpBind => literal("127.0.0.1"),
             Self::McpBindPort => literal("8787"),
             Self::McpTokenSecret => literal("secret://mcp/server/token 或自动生成的 Token"),

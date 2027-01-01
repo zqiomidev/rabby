@@ -14,18 +14,18 @@ use crate::settings_config::ThemeModePref;
 
 impl GuiApp {
     /// Overall UI scale (`app.ui_scale`, default 1.0). Layout/chrome sizes are
-    /// expressed in rems relative to the 13px baseline or multiplied by this
-    /// factor; the UI font size (`app.font.ui_size`) is decoupled and only
-    /// scales text through [`util::Palette::text`].
+    /// expressed in rems relative to the 13px layout baseline or multiplied by
+    /// this factor; the UI font size (`app.font.ui_size`, default 14px) is
+    /// decoupled and only scales text through [`util::Palette::text`].
     pub(crate) fn ui_scale_factor(&self) -> f32 {
         self.ui_scale.clamp(1.0, 1.5)
     }
 
-    /// Text-only scale: `(ui_size / 13) * app.ui_scale`. Passed into
+    /// Text-only scale: `(ui_size / 14) * app.ui_scale`. Passed into
     /// [`util::Palette`] so `p.text(base_px)` scales UI text and line height without
     /// changing any rem layout size.
     pub(crate) fn ui_text_scale(&self) -> f32 {
-        (self.settings.ui_size.clamp(8.0, 20.0) / 13.0) * self.ui_scale.clamp(1.0, 1.5)
+        (self.settings.ui_size.clamp(8.0, 20.0) / 14.0) * self.ui_scale.clamp(1.0, 1.5)
     }
 
     /// Theme palette carrying the current UI text scale.

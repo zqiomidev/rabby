@@ -116,7 +116,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
   appearance:
     theme: graphite-dark
     font_family: JetBrains Mono
-    font_size: 13
+    font_size: 14
     opacity: 1.0
 
   quick_commands:
@@ -188,8 +188,8 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         - PingFang SC
         - Microsoft YaHei
         - Noto Sans CJK SC
-      ui_size: 13                 # 界面字号（8–20；仅缩放 UI 文字与行高，不影响控件/图标/间距）
-      mono_size: 13
+      ui_size: 14                 # 界面字号（8–20，默认 14；仅缩放 UI 文字与行高，不影响控件/图标/间距）
+      mono_size: 14               # 终端字号（默认 14）
       line_height: 1.25
       ligatures: true
       font_weight: 400            # 正常字体粗细（100–900，默认 400）
@@ -800,7 +800,7 @@ Profile 可以覆盖全局外观：
   appearance:
     theme: graphite-dark
     font_family: JetBrains Mono
-    font_size: 13
+    font_size: 14
     line_height: 1.2
     opacity: 1.0
     padding: 12
