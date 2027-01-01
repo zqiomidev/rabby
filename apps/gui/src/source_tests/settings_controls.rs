@@ -456,6 +456,8 @@ fn regular_settings_controls_are_wired_and_inert_ones_removed() {
     assert!(view.contains("settings-sync-auto"));
     assert!(view.contains("settings-sync-now"));
     assert!(view.contains("settings-sync-password-save"));
+    assert!(view.contains("settings.config_sync.section.password"));
+    assert!(view.contains("!password_in_flight && !password_empty"));
     assert!(view.contains("save_sync_password"));
     assert!(view.contains("sync_now"));
     assert!(view.contains("SettingsDropdownKind::SyncMode"));

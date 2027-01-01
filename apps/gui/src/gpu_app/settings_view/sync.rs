@@ -63,6 +63,7 @@ impl GuiApp {
 
         // ---- Card 2: transport (folder path or WebDAV fields) ----
         let mut transport_rows: Vec<AnyElement> = Vec::new();
+        let mut webdav_password_card: Option<AnyElement> = None;
         match form.mode {
             SyncMethod::Folder => {
                 let folder_err = field_err(SYNC_FIELD_FOLDER);
@@ -145,13 +146,21 @@ impl GuiApp {
                 }
                 transport_rows.push(remote_row.render(p));
 
-                // Write-only password: masked input + keychain save button;
-                // never echoed or stored in global.yaml.
-                let password_input = input_box(
+                // Dedicated WebDAV password block: masked write-only input +
+                // inline save button, keychain-only (never in YAML/logs).
+                let password_entity =
+                    self.settings_input(SettingsField::SyncWebdavPassword);
+                let password_empty = match &password_entity {
+                    Some(input) => input.read(cx).value().is_empty(),
+                    None => true,
+                };
+                let password_input = input_box_styled(
                     p,
-                    self.settings_input(SettingsField::SyncWebdavPassword),
-                    p.metric(MetricsKey::ControlWidth),
-                    password_err.is_some(),
+                    password_entity,
+                    InputBoxStyle {
+                        invalid: password_err.is_some(),
+                        ..Default::default()
+                    },
                 );
                 let password_save = button(
                     p,
@@ -159,8 +168,7 @@ impl GuiApp {
                     t("settings.config_sync.password_save"),
                     ButtonOptions {
                         variant: ButtonVariant::Secondary,
-                        icon: Some("check"),
-                        enabled: !password_in_flight,
+                        enabled: !password_in_flight && !password_empty,
                         ..Default::default()
                     },
                     cx,
@@ -171,17 +179,14 @@ impl GuiApp {
                     .map(|s| s.password_configured)
                     .unwrap_or(false);
                 let (password_state, password_state_color) = if configured {
-                    (
-                        t("settings.config_sync.password_configured"),
-                        p.success,
-                    )
+                    (t("settings.config_sync.password_configured"), p.success)
                 } else {
                     (
                         t("settings.config_sync.password_not_configured"),
                         p.text_muted,
                     )
                 };
-                let password_status = div()
+                let password_hint = div()
                     .flex()
                     .items_center()
                     .gap(p.metric_rem(MetricsKey::SpaceXs))
@@ -190,39 +195,62 @@ impl GuiApp {
                         div()
                             .text_size(p.text_metric(MetricsKey::TextDesc))
                             .line_height(p.text_metric(MetricsKey::LineHeightDesc))
-                            .text_color(p.text_muted)
+                            .text_color(if configured {
+                                p.text_primary
+                            } else {
+                                p.text_muted
+                            })
                             .child(SharedString::from(password_state)),
+                    )
+                    .child(
+                        div()
+                            .text_size(p.text_metric(MetricsKey::TextDesc))
+                            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                            .text_color(p.text_muted)
+                            .child(SharedString::from("·")),
+                    )
+                    .child(
+                        div()
+                            .text_size(p.text_metric(MetricsKey::TextDesc))
+                            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                            .text_color(p.text_muted)
+                            .child(SharedString::from(t("settings.config_sync.password_desc"))),
                     );
-                let password_control = div()
+                let mut password_block = div()
                     .flex()
                     .flex_col()
-                    .gap(p.metric_rem(MetricsKey::SpaceXs))
                     .w_full()
-                    .min_w(rp(0.0))
-                    .child(password_input)
-                    .child(password_status)
-                    .into_any_element();
-                let password_errors = password_err
-                    .clone()
-                    .map(|msg| vec![(msg, true)])
-                    .unwrap_or_default();
-                let mut password_row = FormRow::new(t("settings.config_sync.password"))
-                    .description(t("settings.config_sync.password_desc"))
-                    .width(p.metric(MetricsKey::ControlWidth))
-                    .control(password_control)
-                    .errors(password_errors);
-                if password_err.is_some() {
-                    password_row = password_row.align_start();
+                    .gap(p.metric_rem(MetricsKey::SpaceSm))
+                    .py(p.metric_rem(MetricsKey::RowPaddingY))
+                    .child(
+                        div()
+                            .flex()
+                            .w_full()
+                            .items_center()
+                            .gap(p.metric_rem(MetricsKey::SpaceSm))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(rp(0.0))
+                                    .child(password_input),
+                            )
+                            .child(password_save),
+                    )
+                    .child(password_hint);
+                if let Some(err) = password_err.clone() {
+                    password_block = password_block.child(
+                        div()
+                            .text_size(p.text_metric(MetricsKey::TextDesc))
+                            .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                            .text_color(p.danger)
+                            .child(SharedString::from(err)),
+                    );
                 }
-                transport_rows.push(password_row.render(p));
-                // Dedicated action row: the keychain save button gets its own
-                // aligned slot instead of sharing the compact input column.
-                let password_save_row = FormRow::new(t("settings.config_sync.password_save"))
-                    .description(t("settings.config_sync.password_save_desc"))
-                    .width(p.metric(MetricsKey::ControlWidth))
-                    .control(password_save)
-                    .render(p);
-                transport_rows.push(password_save_row);
+                webdav_password_card = Some(section_card(
+                    p,
+                    Some(&t("settings.config_sync.section.password")),
+                    vec![password_block.into_any_element()],
+                ));
             }
         }
         let transport_title = match form.mode {
@@ -370,8 +398,11 @@ impl GuiApp {
             master_card,
             general_card,
             transport_card,
-            status_card,
         ];
+        if let Some(password_card) = webdav_password_card {
+            children.push(password_card);
+        }
+        children.push(status_card);
         if !conflicts.is_empty() {
             let mut conflict_rows: Vec<AnyElement> = Vec::new();
             for conflict in conflicts {

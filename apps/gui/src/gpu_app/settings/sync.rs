@@ -181,7 +181,12 @@ impl GuiApp {
             SettingsField::SyncWebdavRemotePath => {
                 self.settings_ui.sync_form.webdav_remote_path = value;
             }
-            SettingsField::SyncWebdavPassword => return,
+            SettingsField::SyncWebdavPassword => {
+                // The save button's enabled state tracks whether the masked
+                // input is empty; repaint the parent page on every edit.
+                cx.notify();
+                return;
+            }
             _ => return,
         }
         self.settings_ui.save_error = None;
