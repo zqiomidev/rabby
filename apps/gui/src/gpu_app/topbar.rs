@@ -327,12 +327,23 @@ impl GuiApp {
             let tab_icon_color = parse_icon_color(tab_meta);
             let tab_custom_svg = tab_meta.and_then(|m| m.custom_icon_svg.clone());
             let tab_tip = name.clone();
+            let active_indicator = active.then(|| {
+                div()
+                    .absolute()
+                    .left(rp(0.0))
+                    .right(rp(0.0))
+                    .bottom(rp(0.0))
+                    .h(p.metric_rem(MetricsKey::TabUnderlineHeight))
+                    .bg(p.success)
+                    .into_any_element()
+            });
             let tab = div()
                 .id(SharedString::from(format!("tab-{session_id}")))
                 .role(Role::Tab)
                 .aria_label(tab_tip.clone())
                 .aria_selected(active)
                 .group("tab")
+                .relative()
                 .w(px(tab_w))
                 .h_full()
                 .flex_shrink_0()
@@ -340,9 +351,9 @@ impl GuiApp {
                 .items_center()
                 .gap(p.metric_rem(MetricsKey::SpaceSm))
                 .px(p.metric_rem(MetricsKey::SpaceSm))
-                // Active tab is distinguished by semantic color tokens only
-                // (no weight/size/layout/indicator change) so every built-in
-                // theme keeps enough contrast (docs/07 §2).
+                // Selected tab: soft active surface + primary/semibold label +
+                // a 2px green bottom bar (`status.success` / `tab.underline_height`)
+                // so selection stays obvious in every light/dark theme.
                 .bg(if active { p.bg_active } else { p.bg_canvas })
                 .hover(|style| style.bg(if active { p.bg_active } else { p.bg_hover }))
                 .cursor_pointer()
@@ -377,6 +388,11 @@ impl GuiApp {
                         .min_w(rp(0.0))
                         .truncate()
                         .text_size(p.text_metric(MetricsKey::TabFontSize))
+                        .font_weight(if active {
+                            gpui::FontWeight::SEMIBOLD
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
                         .text_color(if active { p.text_primary } else { p.text_secondary })
                         .child(SharedString::from(name)),
                 )
@@ -397,7 +413,8 @@ impl GuiApp {
                         cx.stop_propagation();
                         this.close_session(&close_id.clone(), window, cx);
                     },
-                ));
+                ))
+                .children(active_indicator);
             tab_elements.push(tip(tab, tab_tip, &p).into_any_element());
         }
 
@@ -629,15 +646,15 @@ mod tests {
     }
 
     #[test]
-    fn active_tab_uses_color_tokens_only_without_weight_or_indicator() {
+    fn active_tab_uses_stronger_surface_weight_and_green_bottom_indicator() {
         let source = include_str!("topbar.rs");
         let prod = source.split("#[cfg(test)]").next().unwrap_or(source);
         assert!(prod.contains(".bg(if active { p.bg_active } else { p.bg_canvas })"));
         assert!(prod.contains(".text_color(if active { p.text_primary } else { p.text_secondary })"));
-        assert!(!prod.contains("FontWeight"));
-        assert!(!prod.contains("font_weight("));
-        assert!(!prod.contains("MetricsKey::TabUnderlineHeight"));
-        assert!(!prod.contains(".bg(if active { p.accent } else { p.bg_canvas })"));
+        assert!(prod.contains("FontWeight::SEMIBOLD"));
+        assert!(prod.contains("MetricsKey::TabUnderlineHeight"));
+        assert!(prod.contains(".bg(p.success)"));
+        assert!(prod.contains(".relative()"));
         assert!(!prod.contains("short_session_id"));
         assert!(prod.contains("event.click_count() >= 2"));
         assert!(prod.contains("open_tab_rename_dialog"));
