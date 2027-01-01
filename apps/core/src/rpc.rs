@@ -47,10 +47,11 @@ use crate::sync::SyncManager;
 use crate::sftp::SftpManager;
 
 /// Emits [`Event::SessionConnectProgress`] for one session being opened or
-/// reconnected. The session id is bound after `create_session` returns; events
-/// emitted during the initial open are ignored (the GUI shows its own pending
-/// card), while subsequent reconnects report target, host key fingerprint,
-/// auth method/key attempts, stages and failure reasons.
+/// reconnected. The session id is bound after `create_session` returns;
+/// connectable sessions retained in `Failed` state on initial connection
+/// failure bind before emitting `failed`, and every reconnect attempt reports
+/// target, host key fingerprint, auth method/key attempts, stages, failure
+/// reason and stable error code (never secrets).
 struct ConnectProgressEmitter {
     events: broadcast::Sender<Event>,
     session_id: Mutex<Option<String>>,
@@ -81,6 +82,7 @@ impl ConnectProgressEmitter {
         key_path: Option<String>,
         attempt: Option<u32>,
         message: Option<String>,
+        error_code: Option<String>,
     ) {
         let Some(session_id) = self
             .session_id
@@ -101,6 +103,7 @@ impl ConnectProgressEmitter {
                 key_path,
                 attempt,
                 message,
+                error_code,
             }));
     }
 
@@ -122,16 +125,25 @@ impl ConnectProgressEmitter {
                 progress.key_path,
                 progress.attempt,
                 None,
+                None,
             );
         })
     }
 
-    fn failed(&self, message: String) {
-        self.emit(ConnectStage::Failed, None, None, None, None, Some(message));
+    fn failed(&self, error_code: &str, message: String) {
+        self.emit(
+            ConnectStage::Failed,
+            None,
+            None,
+            None,
+            None,
+            Some(message),
+            Some(error_code.to_string()),
+        );
     }
 
     fn connected(&self) {
-        self.emit(ConnectStage::Connected, None, None, None, None, None);
+        self.emit(ConnectStage::Connected, None, None, None, None, None, None);
     }
 }
 
@@ -591,6 +603,11 @@ pub struct CoreState {
 pub struct OpenSessionOptions {
     pub explicit_id: Option<String>,
     pub alias: Option<String>,
+    /// GUI-originated opens retain SSH/Serial/Telnet sessions in `Failed`
+    /// state when the initial transport connect fails, so the tab can retry
+    /// through the unified `session.reconnect` flow. CLI/MCP/SDK keep the
+    /// existing error response without creating a session.
+    pub retain_failed: bool,
 }
 
 /// Outcome of restoring persisted sessions after a Core restart.
@@ -888,6 +905,7 @@ impl CoreState {
                 OpenSessionOptions {
                     explicit_id: Some(persisted.id.clone()),
                     alias: persisted.alias.clone(),
+                    retain_failed: false,
                 },
             )
             .await
@@ -1528,10 +1546,27 @@ impl CoreState {
             Request::ProfileWatch => Response::Ok,
             Request::SessionOpen { profile_id, background } => {
                 let previous_focus = self.supervisor.focused_session();
-                let response = self.session_open(&profile_id).await;
+                let options = OpenSessionOptions {
+                    retain_failed: conn.source == Some(ClientSource::Gui),
+                    ..Default::default()
+                };
+                let response = self
+                    .session_open_with_options(&profile_id, options)
+                    .await;
                 if !background {
-                    if let Response::Session(info) = &response {
-                        self.focus_opened_session(previous_focus.as_deref(), info);
+                    match &response {
+                        Response::Session(info) => {
+                            self.focus_opened_session(previous_focus.as_deref(), info)
+                        }
+                        Response::Error {
+                            details: Some(details),
+                            ..
+                        } => {
+                            if let Some(info) = retained_session_from_details(details) {
+                                self.focus_opened_session(previous_focus.as_deref(), &info);
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 response
@@ -2025,11 +2060,6 @@ impl CoreState {
         Ok((spec, rabby_secrets::SecretResolver::default()))
     }
 
-    async fn session_open(self: &Arc<Self>, profile_id: &str) -> Response {
-        self.session_open_with_options(profile_id, OpenSessionOptions::default())
-            .await
-    }
-
     async fn session_open_with_options(
         self: &Arc<Self>,
         profile_id: &str,
@@ -2192,15 +2222,28 @@ impl CoreState {
         )
     }
 
+    /// Tabby `clearServiceMessagesOnConnect` effective default: SSH profiles
+    /// default to true (clear viewport/scrollback after a new connection is
+    /// open); Serial/Telnet/Local/WSL default to false (keep old output).
+    /// Explicit `clear_service_messages_on_connect` in the Profile wins.
+    fn effective_clear_service_messages_on_connect(profile: &rabby_profile::Profile) -> bool {
+        profile.clear_service_messages_on_connect.unwrap_or(matches!(
+            profile.connection.as_ref(),
+            Some(ConnectionConfig::Ssh { .. })
+        ))
+    }
+
     /// Build a manual-only reconnect setup (local PTY / WSL): the connect
     /// factory supports `session.reconnect`, while automatic transport retry is
     /// disabled regardless of `runtime.reconnect`.
     fn manual_reconnect_setup(
+        profile: &rabby_profile::Profile,
         make: impl Fn() -> IoConnectFuture + Send + Sync + 'static,
     ) -> ReconnectSetup {
         ReconnectSetup {
             policy: ReconnectPolicy::disabled(),
             factory: Arc::new(make),
+            clear_on_connect: Self::effective_clear_service_messages_on_connect(profile),
         }
     }
 
@@ -2215,6 +2258,7 @@ impl CoreState {
         ReconnectSetup {
             policy: ReconnectPolicy::from_config(cfg),
             factory: Arc::new(make),
+            clear_on_connect: Self::effective_clear_service_messages_on_connect(profile),
         }
     }
 
@@ -2403,7 +2447,7 @@ impl CoreState {
         let session_log = self.session_log_opener(Some(profile), false);
         let reconnect = {
             let spec = spec.clone();
-            Self::manual_reconnect_setup(move || {
+            Self::manual_reconnect_setup(profile, move || {
                 let spec = spec.clone();
                 Box::pin(async move {
                     LocalPtyAdapter::spawn(&spec)
@@ -2491,7 +2535,7 @@ impl CoreState {
         let session_log = self.session_log_opener(Some(profile), false);
         let reconnect = {
             let spec = spec.clone();
-            Self::manual_reconnect_setup(move || {
+            Self::manual_reconnect_setup(profile, move || {
                 let spec = spec.clone();
                 Box::pin(async move {
                     tokio::task::spawn_blocking(move || WslAdapter::spawn(&spec))
@@ -2553,19 +2597,6 @@ impl CoreState {
             Ok(s) => s,
             Err(e) => return ssh_error(e),
         };
-        let adapter = match SshAdapter::connect(&spec).await {
-            Ok(a) => a,
-            Err(e) => {
-                warn!(
-                    profile = %profile_id,
-                    code = e.code(),
-                    host = %spec.host,
-                    port = spec.port,
-                    "SSH session open failed: {e}"
-                );
-                return ssh_error(e);
-            }
-        };
         let revision = self.profile_revision(profile_id);
         let progress = ConnectProgressEmitter::new(
             self.events.clone(),
@@ -2591,8 +2622,9 @@ impl CoreState {
                             Ok(Box::new(adapter) as Box<dyn TerminalIo>)
                         }
                         Err(error) => {
+                            let code = error.code();
                             let message = error.to_string();
-                            emitter.failed(message.clone());
+                            emitter.failed(code, message.clone());
                             Err(std::io::Error::other(message))
                         }
                     }
@@ -2608,6 +2640,38 @@ impl CoreState {
             middleware,
             scrollback_lines,
         );
+        let adapter = match SshAdapter::connect(&spec).await {
+            Ok(a) => a,
+            Err(e) => {
+                warn!(
+                    profile = %profile_id,
+                    code = e.code(),
+                    host = %spec.host,
+                    port = spec.port,
+                    "SSH session open failed: {e}"
+                );
+                if options.retain_failed {
+                    let code = e.code();
+                    let message = e.to_string();
+                    let extra = ssh_error_details(&e);
+                    return self
+                        .retain_failed_connectable_session(
+                            profile_id,
+                            ConnectionType::Ssh,
+                            revision,
+                            &progress,
+                            reconnect,
+                            session_log,
+                            create_options,
+                            code,
+                            message,
+                            extra,
+                        )
+                        .await;
+                }
+                return ssh_error(e);
+            }
+        };
         let info = match self.supervisor.create_session(
             profile_id,
             ConnectionType::Ssh,
@@ -2640,6 +2704,66 @@ impl CoreState {
             Ok(s) => s,
             Err(e) => return serial_error(e),
         };
+        let revision = self.profile_revision(profile_id);
+        let progress = ConnectProgressEmitter::new(
+            self.events.clone(),
+            format!("{} @ {}", spec.device, spec.baud_rate),
+        );
+        let reconnect = {
+            let state = Arc::clone(self);
+            let profile_id = profile_id.to_string();
+            let fallback_spec = spec.clone();
+            let emitter = Arc::clone(&progress);
+            Self::reconnect_setup(profile, move || {
+                let state = Arc::clone(&state);
+                let profile_id = profile_id.clone();
+                let fallback_spec = fallback_spec.clone();
+                let emitter = Arc::clone(&emitter);
+                Box::pin(async move {
+                    emitter.emit(ConnectStage::Connecting, None, None, None, None, None, None);
+                    emitter.emit(ConnectStage::Opening, None, None, None, None, None, None);
+                    let spec =
+                        resolve_serial_reconnect_spec(&state.store, &profile_id, &fallback_spec);
+                    let opened = tokio::task::spawn_blocking(move || {
+                        open_with_bounded_retry(
+                            SERIAL_OPEN_MAX_ATTEMPTS,
+                            SerialAdapterError::is_retryable_open,
+                            std::thread::sleep,
+                            || SerialAdapter::open(&spec),
+                        )
+                    })
+                    .await;
+                    match opened {
+                        Ok(Ok(adapter)) => {
+                            emitter.connected();
+                            Ok(Box::new(adapter) as Box<dyn TerminalIo>)
+                        }
+                        Ok(Err((e, attempts))) => {
+                            let code = e.code();
+                            let message = format!(
+                                "serial reconnect open failed after {attempts} attempt(s): {e}"
+                            );
+                            emitter.failed(code, message.clone());
+                            Err(std::io::Error::other(message))
+                        }
+                        Err(join_err) => {
+                            let message = format!("serial open task failed: {join_err}");
+                            emitter.failed("serial_open_failed", message.clone());
+                            Err(std::io::Error::other(message))
+                        }
+                    }
+                }) as IoConnectFuture
+            })
+        };
+        let session_log = self.session_log_opener(Some(profile), false);
+        let middleware = self.session_middleware_for(profile_id, profile);
+        let scrollback_lines = self.effective_scrollback_lines(profile);
+        let create_options = Self::session_create_options_for(
+            profile,
+            options,
+            middleware,
+            scrollback_lines,
+        );
         let device = spec.device.clone();
         let open_spec = spec.clone();
         let adapter = match tokio::task::spawn_blocking(move || {
@@ -2661,74 +2785,47 @@ impl CoreState {
                     attempts,
                     "serial session open failed after {attempts} attempt(s): {e}"
                 );
+                if options.retain_failed {
+                    let code = e.code();
+                    let message = e.to_string();
+                    return self
+                        .retain_failed_connectable_session(
+                            profile_id,
+                            ConnectionType::Serial,
+                            revision,
+                            &progress,
+                            reconnect,
+                            session_log,
+                            create_options,
+                            code,
+                            message,
+                            None,
+                        )
+                        .await;
+                }
                 return serial_error(e);
             }
             Err(join_err) => {
-                return error(
-                    "serial_open_failed",
-                    format!("serial open task failed: {join_err}"),
-                );
+                let message = format!("serial open task failed: {join_err}");
+                if options.retain_failed {
+                    return self
+                        .retain_failed_connectable_session(
+                            profile_id,
+                            ConnectionType::Serial,
+                            revision,
+                            &progress,
+                            reconnect,
+                            session_log,
+                            create_options,
+                            "serial_open_failed",
+                            message,
+                            None,
+                        )
+                        .await;
+                }
+                return error("serial_open_failed", message);
             }
         };
-        let revision = self.profile_revision(profile_id);
-        let progress = ConnectProgressEmitter::new(
-            self.events.clone(),
-            format!("{} @ {}", spec.device, spec.baud_rate),
-        );
-        let reconnect = {
-            let state = Arc::clone(self);
-            let profile_id = profile_id.to_string();
-            let fallback_spec = spec.clone();
-            let emitter = Arc::clone(&progress);
-            Self::reconnect_setup(profile, move || {
-                let state = Arc::clone(&state);
-                let profile_id = profile_id.clone();
-                let fallback_spec = fallback_spec.clone();
-                let emitter = Arc::clone(&emitter);
-                Box::pin(async move {
-                    emitter.emit(ConnectStage::Connecting, None, None, None, None, None);
-                    emitter.emit(ConnectStage::Opening, None, None, None, None, None);
-                    let spec =
-                        resolve_serial_reconnect_spec(&state.store, &profile_id, &fallback_spec);
-                    let opened = tokio::task::spawn_blocking(move || {
-                        open_with_bounded_retry(
-                            SERIAL_OPEN_MAX_ATTEMPTS,
-                            SerialAdapterError::is_retryable_open,
-                            std::thread::sleep,
-                            || SerialAdapter::open(&spec),
-                        )
-                    })
-                    .await;
-                    match opened {
-                        Ok(Ok(adapter)) => {
-                            emitter.connected();
-                            Ok(Box::new(adapter) as Box<dyn TerminalIo>)
-                        }
-                        Ok(Err((e, attempts))) => {
-                            let message = format!(
-                                "serial reconnect open failed after {attempts} attempt(s): {e}"
-                            );
-                            emitter.failed(message.clone());
-                            Err(std::io::Error::other(message))
-                        }
-                        Err(join_err) => {
-                            let message = format!("serial open task failed: {join_err}");
-                            emitter.failed(message.clone());
-                            Err(std::io::Error::other(message))
-                        }
-                    }
-                }) as IoConnectFuture
-            })
-        };
-        let session_log = self.session_log_opener(Some(profile), false);
-        let middleware = self.session_middleware_for(profile_id, profile);
-        let scrollback_lines = self.effective_scrollback_lines(profile);
-        let create_options = Self::session_create_options_for(
-            profile,
-            options,
-            middleware,
-            scrollback_lines,
-        );
         let info = match self.supervisor.create_session(
             profile_id,
             ConnectionType::Serial,
@@ -2760,19 +2857,6 @@ impl CoreState {
             Ok(s) => s,
             Err(e) => return telnet_error(e),
         };
-        let adapter = match TelnetAdapter::connect(&spec).await {
-            Ok(a) => a,
-            Err(e) => {
-                warn!(
-                    profile = %profile_id,
-                    code = e.code(),
-                    host = %spec.host,
-                    port = spec.port,
-                    "telnet session open failed: {e}"
-                );
-                return telnet_error(e);
-            }
-        };
         let revision = self.profile_revision(profile_id);
         let progress = ConnectProgressEmitter::new(
             self.events.clone(),
@@ -2785,16 +2869,17 @@ impl CoreState {
                 let spec = spec.clone();
                 let emitter = Arc::clone(&emitter);
                 Box::pin(async move {
-                    emitter.emit(ConnectStage::Connecting, None, None, None, None, None);
+                    emitter.emit(ConnectStage::Connecting, None, None, None, None, None, None);
                     match TelnetAdapter::connect(&spec).await {
                         Ok(adapter) => {
-                            emitter.emit(ConnectStage::Opening, None, None, None, None, None);
+                            emitter.emit(ConnectStage::Opening, None, None, None, None, None, None);
                             emitter.connected();
                             Ok(Box::new(adapter) as Box<dyn TerminalIo>)
                         }
                         Err(error) => {
+                            let code = error.code();
                             let message = error.to_string();
-                            emitter.failed(message.clone());
+                            emitter.failed(code, message.clone());
                             Err(std::io::Error::other(message))
                         }
                     }
@@ -2810,6 +2895,37 @@ impl CoreState {
             middleware,
             scrollback_lines,
         );
+        let adapter = match TelnetAdapter::connect(&spec).await {
+            Ok(a) => a,
+            Err(e) => {
+                warn!(
+                    profile = %profile_id,
+                    code = e.code(),
+                    host = %spec.host,
+                    port = spec.port,
+                    "telnet session open failed: {e}"
+                );
+                if options.retain_failed {
+                    let code = e.code();
+                    let message = e.to_string();
+                    return self
+                        .retain_failed_connectable_session(
+                            profile_id,
+                            ConnectionType::Telnet,
+                            revision,
+                            &progress,
+                            reconnect,
+                            session_log,
+                            create_options,
+                            code,
+                            message,
+                            None,
+                        )
+                        .await;
+                }
+                return telnet_error(e);
+            }
+        };
         let info = match self.supervisor.create_session(
             profile_id,
             ConnectionType::Telnet,
@@ -2827,6 +2943,67 @@ impl CoreState {
         progress.bind(&info.id);
         self.finish_session_open(&info, profile_id);
         Response::Session(info)
+    }
+
+    /// Retain a GUI-opened connectable session in `Failed` state after its
+    /// initial transport connect failed. The session keeps its real id, log
+    /// recording and reconnect factory; GUI converts its placeholder tab in
+    /// place so any-key/status-bar/menu retries use the unified
+    /// `session.reconnect` flow. The error response carries the failed
+    /// `SessionInfo` in `details.session` (never secrets).
+    #[allow(clippy::too_many_arguments)]
+    async fn retain_failed_connectable_session(
+        self: &Arc<Self>,
+        profile_id: &str,
+        connection_type: ConnectionType,
+        revision: u64,
+        progress: &Arc<ConnectProgressEmitter>,
+        reconnect: ReconnectSetup,
+        session_log: Option<rabby_session::SessionLogOpener>,
+        create_options: SessionCreateOptions,
+        error_code: &str,
+        error_message: String,
+        extra_details: Option<serde_json::Value>,
+    ) -> Response {
+        let info = match self.supervisor.create_session(
+            profile_id,
+            connection_type,
+            revision,
+            80,
+            24,
+            Some(reconnect),
+            session_log,
+            create_options,
+            || Ok(Box::new(rabby_session::FailedTransport)),
+        ) {
+            Ok(i) => i,
+            Err(e) => return rpc_err(e),
+        };
+        progress.bind(&info.id);
+        progress.failed(error_code, error_message.clone());
+        self.forward_session_deltas(&info.id);
+        self.inject_session_triggers(&info.id);
+        self.inject_session_highlights(&info.id);
+        self.forward_session_titles(&info.id);
+        self.persist_runtime_state();
+        warn!(
+            session = %info.id,
+            profile = %profile_id,
+            connection = ?connection_type,
+            code = %error_code,
+            "session open failed; retained Failed session for reconnect"
+        );
+        let mut details = extra_details.unwrap_or_else(|| serde_json::json!({}));
+        if !details.is_object() {
+            details = serde_json::json!({});
+        }
+        if let Some(object) = details.as_object_mut() {
+            object.insert(
+                "session".to_string(),
+                serde_json::to_value(&info).unwrap_or(serde_json::Value::Null),
+            );
+        }
+        error_with_details(error_code, error_message, details)
     }
 
     fn profile_revision(&self, profile_id: &str) -> u64 {
@@ -3049,8 +3226,16 @@ fn rpc_err<E: std::fmt::Display>(e: E) -> Response {
     error(code, text)
 }
 
-fn ssh_error(e: SshAdapterError) -> Response {
-    // `ask` policy: carry structured host key details in `Response::Error.details`.
+fn retained_session_from_details(
+    details: &serde_json::Value,
+) -> Option<rabby_protocol::SessionInfo> {
+    let info: rabby_protocol::SessionInfo =
+        serde_json::from_value(details.get("session")?.clone()).ok()?;
+    (info.state == rabby_protocol::SessionState::Failed).then_some(info)
+}
+
+/// Structured error details for SSH failures (`ask` policy host key fields).
+fn ssh_error_details(e: &SshAdapterError) -> Option<serde_json::Value> {
     if let SshAdapterError::HostKeyConfirmationRequired {
         host,
         port,
@@ -3058,16 +3243,23 @@ fn ssh_error(e: SshAdapterError) -> Response {
         known_hosts_path,
         key_type,
         key_base64,
-    } = &e
+    } = e
     {
-        let details = serde_json::json!({
+        return Some(serde_json::json!({
             "host": host,
             "port": port,
             "fingerprint": fingerprint,
             "known_hosts_path": known_hosts_path,
             "key_type": key_type,
             "key_base64": key_base64,
-        });
+        }));
+    }
+    None
+}
+
+fn ssh_error(e: SshAdapterError) -> Response {
+    // `ask` policy: carry structured host key details in `Response::Error.details`.
+    if let Some(details) = ssh_error_details(&e) {
         return error_with_details(e.code(), e.to_string(), details);
     }
     error(e.code(), e.to_string())

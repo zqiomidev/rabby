@@ -324,7 +324,7 @@ GUI **不持有**：
 | --- | --- | --- | --- |
 | 客户端重连 | GUI/CLI ↔ Core | 客户端进程退出/网络断开后重启 | 按 `last_seq + 1` 补事件，落后过多则请求完整 snapshot；Session 与 PTY 不受影响 |
 | 传输重连 | Core ↔ SSH/串口/Telnet | 远端断线或设备故障 | 按 `runtime.reconnect` 指数退避重建连接；仅适用于有独立传输层的适配器 |
-| 会话重连（手动） | GUI/CLI/MCP → Core → Transport | 用户点击“重新连接” / 终端聚焦按任意键（GUI） / `session.reconnect` / `session_reconnect` | 同一 session id/actor 内重建传输连接，保留终端模型、滚动历史与 `seq`；适用于 Local/SSH/WSL/Serial/Telnet；并发/重复请求合并为一次尝试；失败进入 `Failed` 并可再次重试；重连/失败错误不含秘密。Core 在 SSH/Serial/Telnet 重连期间经 `session.connectProgress` 事件上报目标、阶段、host key fingerprint、认证方式/私钥尝试与失败原因（见 §5.4，不含秘密） |
+| 会话重连（手动） | GUI/CLI/MCP → Core → Transport | 状态栏/右键菜单「重新连接」/ 终端聚焦按任意键（GUI，仅断开/失败提示后）/ `session.reconnect` / `session_reconnect` | **Tabby 断开重连语义**：无论当前是否 Connected，均先排空缓冲输出并关闭旧传输（`io.close()`）、重置 highlight/trigger 流与终端协议模式（参考 Tabby `resetTerminalModes`，保留 `seq`），再通过 reconnect factory 建立新传输；状态按 `Connected → Disconnected → Reconnecting → Connected/Failed` 迁移；适用于 Local/SSH/WSL/Serial/Telnet 的 Core RPC；并发/重复请求在重连期间合并；失败进入 `Failed` 并可再次重试；重连/失败错误不含秘密。重连成功打开新连接后按 Tabby `clearServiceMessagesOnConnect` 默认值处理：**SSH 默认清空终端视口与滚动历史**（`reset_for_new_connection`，呈现全新登录画面），**Serial/Telnet 默认保留旧输出与历史**（Profile 显式 `clear_service_messages_on_connect` 覆盖；清理仅在新连接成功且会话打开后发生，重连中旧错误/进度仍可见；session id/标签/日志录制保留）。GUI 仅对 SSH/Serial/Telnet 展示重连入口（本地终端与 WSL 不显示状态栏按钮/右键菜单/断开提示/任意键重连）。**GUI 初次连接失败也进入同一流程**：GUI `session.open` 对 SSH/Serial/Telnet 的初始传输失败由 Core 保留真实 `Failed` 会话（占位 `FailedTransport` + reconnect factory、同一 session id/日志录制）并在 `Response::Error.details.session` 返回，GUI 将占位标签原地转为 Failed（红色状态 + 错误原因 + 「连接失败 / 按任意键重新连接」/重连按钮）；`ssh_secret_error`/`ssh_auth_failed` 仍优先密码弹窗（取消或其它失败进入 Failed 可重连状态，提交通过同一 `session.reconnect` 流程）；CLI/MCP/SDK 的 `session.open` 保持只返回错误、不保留会话。Core 在 SSH/Serial/Telnet 连接/重连期间经 `session.connectProgress` 事件上报目标、阶段、host key fingerprint、认证方式/私钥尝试、失败原因与稳定 `error_code`（见 §5.4，不含秘密） |
 
 本地 PTY 与 WSL 没有自动传输重连：进程退出进入 `Disconnected`（不再直接销毁会话），可由 `session.reconnect` 手动重建（保留历史）；`runtime.reconnect` 仅控制 SSH/Serial/Telnet 的自动退避。GUI/CLI 与 Core 之间的客户端重连仍走 `last_seq` + snapshot 路径，不得重建本地 Shell。
 
@@ -425,7 +425,7 @@ GUI **不持有**：
 | `session.history` | 查询可见视口上方的滚动历史（`max_lines: 0` 为全部配置滚动区） |
 | `session.snapshotSlice` | 分页可见网格快照切片（减少首屏大帧） |
 | `session.setVisible` | 连接级设置可见/活跃会话集合，用于 delta 推送过滤 |
-| `session.reconnect` | 同会话原地重连（保留 session id/输出/滚动历史；Local/SSH/WSL/Serial/Telnet；重复请求合并；失败可重试） |
+| `session.reconnect` | 同会话断开重连（Tabby 语义：Connected 时也先断开旧传输再经 factory 重建；保留 session id/终端模型/输出/滚动历史/`seq`；Local/SSH/WSL/Serial/Telnet；重连中重复请求合并；失败可重试） |
 | `session.stats` | 查询会话输入/输出/控制/带外计数（不含内容或秘密） |
 | `session.logging` | 查询或实时开关会话日志录制（安全日志目录；不记录秘密/默认不记录输入） |
 | `session.read` | 有界只读终端尾部读取（`max_lines`/`max_bytes` 硬上限，可选过滤，供插件/自动化使用） |
@@ -462,7 +462,7 @@ GUI **不持有**：
 | `session.created` | 会话创建（`SessionInfo` 含 `display_name`/`alias`） |
 | `session.renamed` | 会话显示名变化（显式 `session.rename` 或 Profile 改名刷新默认名；`session_id` 定位不变） |
 | `session.stateChanged` | 状态机迁移 |
-| `session.connectProgress` | SSH/Serial/Telnet 连接/重连进度（能力 `session.connect-progress`；`SessionConnectProgress`：`session_id`、`stage` ∈ `connecting/handshake/host_key/auth/auth_attempt/opening/connected/failed`、可选 `target`/`fingerprint`/`auth_method`/`key_path`/`attempt`/`message`；绝不含密钥/密码等秘密） |
+| `session.connectProgress` | SSH/Serial/Telnet 连接/重连进度（能力 `session.connect-progress`；`SessionConnectProgress`：`session_id`、`stage` ∈ `connecting/handshake/host_key/auth/auth_attempt/opening/connected/failed`、可选 `target`/`fingerprint`/`auth_method`/`key_path`/`attempt`/`message`/`error_code`（失败时的稳定适配器错误码，供密码弹窗判断重试/关闭）；绝不含密钥/密码等秘密） |
 | `terminal.delta` | 终端网格增量 |
 | `terminal.deltaShm` | 共享内存数据面通知（载荷由 `dataPlane.attach` 返回的 segment 读取；未启用时走 `terminal.delta`） |
 | `terminal.resync` | delta 队列溢出/重同步请求（客户端取新 snapshot；数据面会话转为 `data_plane_error(reason=resync)`） |

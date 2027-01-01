@@ -616,10 +616,8 @@ impl GuiApp {
         cx.notify();
     }
 
-    /// Request a reconnect. Serial sessions first refresh their Profile so
-    /// transport edits (e.g. baud rate changed in the config editor) reopen
-    /// the session; unchanged Profiles still reconnect in place and keep
-    /// their terminal history.
+    /// Request reconnect (Tabby: disconnect old transport first even while
+    /// connected, then rebuild). Serial refreshes Profile first; same session id/tab.
     pub(crate) fn reconnect_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.notice_error(t("notices.daemon_offline_reconnect"), cx);
@@ -661,9 +659,8 @@ impl GuiApp {
         self.request_in_place_reconnect(session_id, cx);
     }
 
-    /// Send `session.reconnect` without refreshing the Profile (same session
-    /// id/tab/history; used for non-serial sessions and unchanged serial
-    /// Profiles).
+    /// Send `session.reconnect` without refreshing Profile (Core disconnects
+    /// old transport then reconnects; same session id/tab/history).
     pub(crate) fn request_in_place_reconnect(&mut self, session_id: &str, cx: &mut Context<Self>) {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.notice_error(t("notices.daemon_offline_reconnect"), cx);
@@ -719,6 +716,9 @@ impl GuiApp {
             view.reconnect_requested = false;
             if !matches!(session.state, SessionState::Failed) {
                 view.last_error = None;
+            }
+            // Keep live Reconnecting progress (events may race ahead of reply).
+            if matches!(session.state, SessionState::Connected | SessionState::Disconnected | SessionState::Closed) {
                 view.connect_progress = None;
             }
         }

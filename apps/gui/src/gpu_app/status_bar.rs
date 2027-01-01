@@ -200,6 +200,7 @@ impl GuiApp {
         let connection_type = session.info.connection_type;
         let profile_id = session.info.profile_id.clone();
         let sftp_unsupported = session.sftp_unsupported;
+        let reconnect_requested = session.reconnect_requested;
         let session_name = self.session_display_name(&session.info);
         let raw_name = if session_name.trim().is_empty() {
             profile_id.clone()
@@ -411,11 +412,17 @@ impl GuiApp {
             None
         };
 
-        let can_reconnect = Self::connection_type_supports_reconnect(connection_type)
-            && matches!(state, SessionState::Disconnected | SessionState::Failed);
-        let reconnect_color = if can_reconnect { p.text_primary } else { p.text_secondary };
+        // Tabby parity: connected/disconnected/failed all offer reconnect
+        // (connected triggers disconnect-old-transport + rebuild); while a
+        // reconnect is pending/in progress the segment is disabled.
+        let reconnect_busy = Self::reconnect_button_busy(&state, reconnect_requested);
+        let reconnect_enabled =
+            Self::reconnect_button_enabled(connection_type, &state, reconnect_requested);
+        let reconnect_color = if reconnect_enabled { p.text_primary } else { p.text_muted };
         let reconnect_id = session_id.clone();
-        let reconnect_tip = if can_reconnect {
+        let reconnect_tip = if reconnect_busy {
+            t("statusbar.reconnect_tip_busy")
+        } else if matches!(state, SessionState::Disconnected | SessionState::Failed) {
             t("statusbar.reconnect_tip_can")
         } else {
             t("statusbar.reconnect_tip")
@@ -423,18 +430,17 @@ impl GuiApp {
         // Local terminals (pwsh/cmd/shell) and WSL are non-connectable
         // sessions: omit the reconnect segment entirely (no placeholder).
         let reconnect = Self::connection_type_supports_reconnect(connection_type).then(|| {
-            status_segment(
-                &p,
-                StatusSegment::new("status-reconnect", t("statusbar.reconnect"))
-                    .icon("rotate")
-                    .color(reconnect_color)
-                    .aria_label(t("statusbar.reconnect_aria"))
-                    .tooltip(reconnect_tip)
-                    .on_click(move |this, _window, cx| {
-                        this.reconnect_session(&reconnect_id, cx);
-                    }),
-                cx,
-            )
+            let mut segment = StatusSegment::new("status-reconnect", t("statusbar.reconnect"))
+                .icon("rotate")
+                .color(reconnect_color)
+                .aria_label(t("statusbar.reconnect_aria"))
+                .tooltip(reconnect_tip);
+            if reconnect_enabled {
+                segment = segment.on_click(move |this, _window, cx| {
+                    this.reconnect_session(&reconnect_id, cx);
+                });
+            }
+            status_segment(&p, segment, cx)
         });
 
         div()

@@ -147,6 +147,7 @@ async fn reconnect_updates_supervisor_state_and_events() {
                     max_backoff_ms: 40,
                 },
                 factory,
+                clear_on_connect: false,
             }),
         )
         .unwrap();
@@ -213,6 +214,7 @@ async fn input_during_reconnect_maps_to_not_connected() {
                     max_backoff_ms: 5_000,
                 },
                 factory,
+                clear_on_connect: false,
             }),
         )
         .unwrap();

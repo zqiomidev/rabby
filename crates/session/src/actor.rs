@@ -24,14 +24,12 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use rabby_logging::{SessionLogTarget, SESSION_CLOSE_TIMEOUT};
 
 use crate::{
-    io::TerminalIo,
+    io::{TerminalIo, TransportStatus},
     middleware::SessionMiddleware,
     reconnect::{IoConnectFuture, ReconnectFactory, ReconnectPolicy, ReconnectSetup, StateCallback},
     triggers::{SendStep, TriggerRuleSpec, TriggerScanner},
     SessionError, SessionState,
 };
-#[cfg(test)]
-use crate::io::TransportStatus;
 
 /// Coalescing window (docs/02 §4.3: 16-32ms) for sustained high-throughput
 /// output. Interactive output is flushed sooner: when no delta was emitted in
@@ -68,8 +66,11 @@ pub enum ActorCommand {
         last_seq: u64,
         reply: oneshot::Sender<(Vec<TerminalDelta>, bool)>,
     },
-    /// Reconnect the transport in place. Returns after the attempt has been
-    /// accepted/started (state events report the final outcome). Repeated
+    /// Tabby-style reconnect: close the current transport first (even while
+    /// Connected), reset stream/terminal-mode state, then rebuild via the
+    /// reconnect factory while keeping the same session id, terminal model and
+    /// scrollback. Returns after the attempt has been accepted/started (state
+    /// events report Disconnected/Reconnecting/Connected/Failed). Repeated
     /// requests while already reconnecting are coalesced.
     Reconnect {
         reply: oneshot::Sender<Result<(), SessionError>>,
@@ -268,8 +269,9 @@ impl ActorHandle {
         let _ = self.cmd_tx.try_send(ActorCommand::UpdateHighlights { rules, reply: tx });
     }
 
-    /// Request an in-place reconnect of this session's transport. Keeps the
-    /// same session id, terminal model, scrollback and `seq`.
+    /// Request reconnect (disconnect the current transport if connected, then
+    /// rebuild through the factory). Keeps the same session id, terminal model,
+    /// scrollback and `seq`.
     pub async fn reconnect(&self) -> Result<(), SessionError> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
@@ -769,6 +771,7 @@ enum ReconnectPhase {
 struct ReconnectRuntime {
     policy: ReconnectPolicy,
     factory: ReconnectFactory,
+    clear_on_connect: bool,
 }
 
 struct ReconnectState {
@@ -844,6 +847,9 @@ struct TerminalActor {
     /// queue; a full queue or disk error is counted and never blocks/panics.
     logger: Option<Box<dyn SessionLogTarget>>,
     last_resize: Option<(u16, u16, u16, u16)>,
+    /// Leading unconditional login scripts are sent once, the first time a
+    /// transport is active (deferred for initial-Failed reconnectable sessions).
+    startup_sends_done: bool,
     cmd_rx: mpsc::Receiver<ActorCommand>,
     coalesce: Duration,
     idle_flush: Duration,
@@ -906,6 +912,7 @@ impl TerminalActor {
         let (title_tx, _) = watch::channel(None);
         let mut terminal = Terminal::with_history(session_id.clone(), cols, rows, history_lines);
         terminal.set_revision(revision);
+        let initial_failed = io.status() == TransportStatus::Failed;
         let actor = Self {
             state: ActorState {
                 session_id: session_id.clone(),
@@ -924,16 +931,22 @@ impl TerminalActor {
                 highlight_flush_at: None,
                 title_tx: title_tx.clone(),
             },
-            io: Some(io),
-            link: LinkStatus::Active,
+            io: (!initial_failed).then_some(io),
+            link: if initial_failed {
+                LinkStatus::Failed
+            } else {
+                LinkStatus::Active
+            },
             reconnect: reconnect.map(|setup| ReconnectRuntime {
                 policy: setup.policy,
                 factory: setup.factory,
+                clear_on_connect: setup.clear_on_connect,
             }),
             reconnect_state: None,
             state_callback,
             logger,
             last_resize: None,
+            startup_sends_done: false,
             cmd_rx,
             coalesce: Duration::from_millis(coalesce_ms),
             idle_flush: Duration::from_millis(coalesce_ms.min(DELTA_IDLE_FLUSH_MS).max(1)),
@@ -955,24 +968,33 @@ impl TerminalActor {
         }
     }
 
-    async fn run(mut self) {
-        // Session start: send any leading unconditional login scripts.
+    /// Send leading unconditional login scripts once a transport is active.
+    /// For sessions created in initial `Failed` state this runs on the first
+    /// successful reconnect instead of actor startup (when no transport exists).
+    async fn send_startup_sends(&mut self) {
+        if self.startup_sends_done || self.link != LinkStatus::Active || self.io.is_none() {
+            return;
+        }
+        self.startup_sends_done = true;
         let initial_sends = self.state.middleware.start();
-        if !initial_sends.is_empty() {
-            for send in initial_sends {
-                if let Some(io) = self.io.as_mut() {
-                    match io.write_bytes(&send).await {
-                        Ok(()) => {
-                            self.state.stats.input_bytes =
-                                self.state.stats.input_bytes.saturating_add(send.len() as u64);
-                        }
-                        Err(e) => {
-                            tracing::warn!(session = %self.state.session_id, error = %e, "login script write failed");
-                        }
+        for send in initial_sends {
+            if let Some(io) = self.io.as_mut() {
+                match io.write_bytes(&send).await {
+                    Ok(()) => {
+                        self.state.stats.input_bytes =
+                            self.state.stats.input_bytes.saturating_add(send.len() as u64);
+                    }
+                    Err(e) => {
+                        tracing::warn!(session = %self.state.session_id, error = %e, "login script write failed");
                     }
                 }
             }
         }
+    }
+
+    async fn run(mut self) {
+        // Session start: send any leading unconditional login scripts.
+        self.send_startup_sends().await;
         let mut tick = tokio::time::interval(self.coalesce);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         tick.tick().await;
@@ -1249,13 +1271,38 @@ impl TerminalActor {
         }
     }
 
+    /// Reset stream-parser/highlight/trigger state and terminal protocol modes
+    /// (mouse tracking + bracketed paste, Tabby `resetTerminalModes` parity)
+    /// before a transport is replaced. Terminal content/scrollback is kept.
+    fn reset_streams_for_reconnect(&mut self) {
+        self.state.force_flush_highlights(std::time::Instant::now());
+        self.state.middleware.reset_highlight_stream();
+        self.state.refresh_highlight_deadline();
+        self.state.pending_triggers.clear();
+        self.state.triggers.reset_stream();
+        self.state.terminal.reset_protocol_modes();
+        self.state.snapshot_cache = None;
+        self.state.dirty = true;
+        self.state.flush_delta();
+    }
+
+    /// Tabby-style reconnect disconnect: drain buffered output, reset stream and
+    /// terminal-mode state, then close the old transport before the reconnect
+    /// factory opens a fresh session. History/terminal model stay intact.
+    async fn disconnect_transport_for_reconnect(&mut self) {
+        if self.link == LinkStatus::Active {
+            let _ = self.drain_if_active().await;
+        }
+        self.reset_streams_for_reconnect();
+        if let Some(mut io) = self.io.take() {
+            let _ = tokio::time::timeout(Duration::from_secs(2), io.close()).await;
+        }
+    }
+
     /// Transport EOF/error: either enter the reconnect state machine (only for
     /// adapters with an independent transport layer) or finish the session.
     async fn on_transport_lost(&mut self) {
-        self.state.force_flush_highlights(std::time::Instant::now());
-        self.state.pending_triggers.clear();
-        self.state.triggers.reset_stream();
-        self.state.flush_delta();
+        self.reset_streams_for_reconnect();
         if let Some(mut io) = self.io.take() {
             let _ = io.close().await;
         }
@@ -1314,18 +1361,34 @@ impl TerminalActor {
         }
         self.state.pending_triggers.clear();
         self.state.triggers.reset_stream();
+        self.state.terminal.reset_protocol_modes();
         self.io = Some(io);
         self.link = LinkStatus::Active;
         self.reconnect_state = None;
+        // Tabby `clearServiceMessagesOnConnect`: only after the new transport
+        // is open (success path), clear the old viewport/scrollback before
+        // notifying Connected/resyncing so the fresh session starts clean.
+        // Serial/Telnet default false keeps old output/history.
+        if self
+            .reconnect
+            .as_ref()
+            .is_some_and(|runtime| runtime.clear_on_connect)
+        {
+            self.state.terminal.reset_for_new_connection();
+            self.state.snapshot_cache = None;
+            self.state.dirty = true;
+        }
         self.notify_state(SessionState::Connected);
         // Terminal resync (docs/05 §10.1): mark the whole viewport damaged so
         // the first delta after reconnect carries the full visible grid while
-        // `seq` continues without gaps and scrollback history is preserved.
+        // `seq` continues without gaps (and scrollback history is preserved
+        // unless clearServiceMessagesOnConnect cleared it above).
         let (cols, rows) = (self.state.terminal.cols(), self.state.terminal.rows());
         self.state.terminal.resize(cols, rows);
         self.state.snapshot_cache = None;
         self.state.dirty = true;
         self.state.flush_delta();
+        self.send_startup_sends().await;
     }
 
     fn on_attempt_failed(&mut self, error: io::Error) {
@@ -1549,11 +1612,6 @@ impl TerminalActor {
                     )));
                     return false;
                 }
-                if self.link == LinkStatus::Active && self.io.is_some() {
-                    // Already connected: idempotent no-op.
-                    let _ = reply.send(Ok(()));
-                    return false;
-                }
                 if self.reconnect.is_none() {
                     let _ = reply.send(Err(SessionError::NotConnected(
                         self.state.session_id.clone(),
@@ -1570,9 +1628,23 @@ impl TerminalActor {
                     let _ = reply.send(Ok(()));
                     return false;
                 }
-                // Start one immediate manual attempt. Success -> Connected,
-                // failure -> Failed (retryable) while keeping the session,
-                // terminal model and scrollback intact.
+                if self.link == LinkStatus::Reconnecting {
+                    let _ = reply.send(Ok(()));
+                    return false;
+                }
+                // Tabby reconnect semantics: always disconnect the old transport
+                // first (even while Connected), then rebuild through the connect
+                // factory. History/model/scrollback stay intact; Tabby resets
+                // terminal mouse/bracketed-paste modes on reconnect.
+                let was_active = self.link == LinkStatus::Active;
+                if was_active {
+                    self.disconnect_transport_for_reconnect().await;
+                    self.notify_state(SessionState::Disconnected);
+                } else {
+                    // Retrying from Down/Failed: reset any stale stream/mode state
+                    // before opening a new transport.
+                    self.reset_streams_for_reconnect();
+                }
                 self.link = LinkStatus::Reconnecting;
                 self.reconnect_state = Some(ReconnectState {
                     attempts: 0,
@@ -1949,6 +2021,7 @@ pub struct MockIo {
     written_log: Option<std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>>,
     pub resizes: Vec<(u16, u16, u16, u16)>,
     pub close_calls: usize,
+    close_count: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
     status: TransportStatus,
     keep_alive: bool,
     fail_reads: bool,
@@ -1967,6 +2040,7 @@ impl MockIo {
             written_log: None,
             resizes: Vec::new(),
             close_calls: 0,
+            close_count: None,
             status: TransportStatus::Connected,
             keep_alive: true,
             fail_reads: false,
@@ -1990,6 +2064,7 @@ impl MockIo {
             written_log: None,
             resizes: Vec::new(),
             close_calls: 0,
+            close_count: None,
             status: TransportStatus::Connected,
             keep_alive: true,
             fail_reads: false,
@@ -2003,6 +2078,16 @@ impl MockIo {
         log: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
     ) -> Self {
         self.written_log = Some(log);
+        self
+    }
+
+    /// Record close() calls in a shared counter so tests can assert that a
+    /// manual reconnect closed the old transport before invoking the factory.
+    pub fn with_close_count(
+        mut self,
+        count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Self {
+        self.close_count = Some(count);
         self
     }
 
@@ -2061,6 +2146,9 @@ impl TerminalIo for MockIo {
 
     async fn close(&mut self) -> io::Result<()> {
         self.close_calls += 1;
+        if let Some(count) = self.close_count.as_ref() {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         self.status = TransportStatus::Closed;
         Ok(())
     }

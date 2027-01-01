@@ -91,6 +91,10 @@ impl ReconnectPolicy {
 pub struct ReconnectSetup {
     pub policy: ReconnectPolicy,
     pub factory: ReconnectFactory,
+    /// Tabby `clearServiceMessagesOnConnect` effective value: when true, a
+    /// successful reconnect clears the Core terminal viewport and scrollback
+    /// after the new transport is open (SSH default true; Serial/Telnet false).
+    pub clear_on_connect: bool,
 }
 
 impl std::fmt::Debug for ReconnectSetup {

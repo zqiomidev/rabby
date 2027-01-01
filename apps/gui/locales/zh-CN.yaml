@@ -56,8 +56,9 @@ statusbar:
   fps_tip: "FPS"
   reconnect: "重连"
   reconnect_aria: "重新连接"
-  reconnect_tip: "重新连接当前会话"
+  reconnect_tip: "断开并重新连接当前会话"
   reconnect_tip_can: "重新连接当前会话（保留标签与输出）"
+  reconnect_tip_busy: "正在重新连接…"
   quick_commands: "快速命令"
   quick_commands_hide: "收起快速命令"
   recording_pause_tip: "录制中：点击暂停录制"
@@ -71,6 +72,7 @@ statusbar:
 
 reconnect_overlay:
   closed_title: "会话已关闭"
+  failed_title: "连接失败"
   press_any_key: "按任意键重新连接"
   reconnecting_title: "正在重新连接…"
   target: "目标：%{target}"

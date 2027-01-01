@@ -265,6 +265,7 @@ async fn reconnect_restores_transport_keeps_history_and_seq_and_rejects_input_wh
         ReconnectSetup {
             policy: policy(3, 60, 120),
             factory,
+            clear_on_connect: false,
         },
         Some(callback),
     );
@@ -361,6 +362,7 @@ async fn reconnect_exhausts_retries_then_failed_and_keeps_snapshot() {
         ReconnectSetup {
             policy: policy(2, 10, 20),
             factory,
+            clear_on_connect: false,
         },
         Some(callback),
     );
@@ -407,6 +409,7 @@ async fn reconnect_read_error_also_triggers_backoff() {
         ReconnectSetup {
             policy: policy(2, 10, 20),
             factory,
+            clear_on_connect: false,
         },
         Some(callback),
     );
@@ -440,6 +443,7 @@ async fn close_cancels_connect_attempt_and_long_backoff() {
         ReconnectSetup {
             policy: policy(5, 5, 20),
             factory: pending_factory(),
+            clear_on_connect: false,
         },
         Some(callback),
     );
@@ -471,6 +475,7 @@ async fn close_cancels_connect_attempt_and_long_backoff() {
         ReconnectSetup {
             policy: policy(3, 60_000, 60_000),
             factory,
+            clear_on_connect: false,
         },
         Some(callback2),
     );
@@ -657,6 +662,7 @@ async fn manual_reconnect_coalesces_fails_retryably_and_keeps_history() {
         Some(ReconnectSetup {
             policy: ReconnectPolicy::disabled(),
             factory,
+            clear_on_connect: false,
         }),
         Some(callback),
     );
@@ -696,11 +702,198 @@ async fn manual_reconnect_coalesces_fails_retryably_and_keeps_history() {
     assert!(text.contains("start-banner"), "history lost: {text}");
     assert!(text.contains("back-online"), "new output missing: {text}");
     assert_eq!(calls.load(Ordering::SeqCst), 2, "duplicate clicks must not spawn extra attempts");
-    // While connected, reconnect is an idempotent no-op.
-    handle.reconnect().await.unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert!(handle.input(b"ok\r".to_vec()).await.is_ok());
     handle.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn manual_reconnect_while_connected_closes_old_transport_then_rebuilds() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let states: Arc<Mutex<Vec<SessionState>>> = Arc::new(Mutex::new(Vec::new()));
+    let cb_states = Arc::clone(&states);
+    let callback: StateCallback = Arc::new(move |s| cb_states.lock().unwrap().push(s));
+    let close_count = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let factory_close_snapshot = Arc::new(Mutex::new(Vec::<usize>::new()));
+    let factory: ReconnectFactory = {
+        let calls = Arc::clone(&calls);
+        let close_count = Arc::clone(&close_count);
+        let snapshot = Arc::clone(&factory_close_snapshot);
+        Arc::new(move || {
+            let attempt = calls.fetch_add(1, Ordering::SeqCst);
+            snapshot.lock().unwrap().push(close_count.load(Ordering::SeqCst));
+            Box::pin(async move {
+                if attempt == 0 {
+                    // Keep the manual attempt in flight so the duplicate click
+                    // arrives while reconnecting and is coalesced.
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                }
+                Ok(Box::new(MockIo::new(vec![b"fresh-after-reconnect\r\n".to_vec()]))
+                    as Box<dyn TerminalIo>)
+            }) as IoConnectFuture
+        })
+    };
+    let handle = spawn_actor_with_hooks(
+        "s-active-reconnect".into(),
+        1,
+        Box::new(
+            MockIo::new(vec![b"before-reconnect\r\n".to_vec()])
+                .with_close_count(Arc::clone(&close_count)),
+        ),
+        40,
+        8,
+        Some(ReconnectSetup {
+            policy: ReconnectPolicy::disabled(),
+            factory,
+            clear_on_connect: false,
+        }),
+        Some(callback),
+    );
+    let mut rx = handle.subscribe();
+    recv_until(&mut rx, "before-reconnect").await;
+    assert_eq!(close_count.load(Ordering::SeqCst), 0);
+
+    // Connected + explicit reconnect follows Tabby semantics: disconnect the
+    // old transport first, then rebuild through the factory (not a no-op).
+    handle.reconnect().await.unwrap();
+    handle.reconnect().await.unwrap();
+    wait_for_state(&states, SessionState::Connected, Duration::from_secs(3)).await;
+    wait_for_snapshot_text(&handle, "fresh-after-reconnect").await;
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "duplicate triggers must coalesce");
+    assert_eq!(
+        close_count.load(Ordering::SeqCst),
+        1,
+        "old transport must be closed exactly once"
+    );
+    assert_eq!(
+        *factory_close_snapshot.lock().unwrap(),
+        vec![1],
+        "factory must run only after the old transport was closed"
+    );
+    assert_eq!(
+        *states.lock().unwrap(),
+        vec![
+            SessionState::Disconnected,
+            SessionState::Reconnecting,
+            SessionState::Connected
+        ]
+    );
+    let snap = handle.snapshot().await.unwrap();
+    let text = snapshot_text(&snap);
+    assert!(text.contains("before-reconnect"), "history lost: {text}");
+    assert!(text.contains("fresh-after-reconnect"), "new output missing: {text}");
+    // Fresh transport accepts input after the rebuild.
+    handle.input(b"ok\r".to_vec()).await.unwrap();
+    handle.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn initial_failed_transport_retries_through_reconnect_and_clears_on_connect() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let states: Arc<Mutex<Vec<SessionState>>> = Arc::new(Mutex::new(Vec::new()));
+    let cb_states = Arc::clone(&states);
+    let callback: StateCallback = Arc::new(move |s| cb_states.lock().unwrap().push(s));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let factory: ReconnectFactory = {
+        let calls = Arc::clone(&calls);
+        Arc::new(move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                Ok(Box::new(MockIo::new(vec![b"fresh-login\r\n".to_vec()]))
+                    as Box<dyn TerminalIo>)
+            }) as IoConnectFuture
+        })
+    };
+    let handle = spawn_actor_with_hooks(
+        "s-initial-failed".into(),
+        1,
+        Box::new(crate::FailedTransport),
+        40,
+        8,
+        Some(ReconnectSetup {
+            policy: ReconnectPolicy::disabled(),
+            factory,
+            clear_on_connect: true,
+        }),
+        Some(callback),
+    );
+    // Initial Failed session rejects input until the user triggers reconnect.
+    assert!(matches!(
+        handle.input(b"x".to_vec()).await,
+        Err(SessionError::NotConnected(_))
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "initial failure must not auto-connect");
+    handle.reconnect().await.unwrap();
+    wait_for_state(&states, SessionState::Connected, Duration::from_secs(2)).await;
+    wait_for_snapshot_text(&handle, "fresh-login").await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        *states.lock().unwrap(),
+        vec![SessionState::Reconnecting, SessionState::Connected]
+    );
+    assert!(handle.input(b"ok\r".to_vec()).await.is_ok());
+    handle.close().await.unwrap();
+
+    // clear_on_connect=true (SSH default) clears old viewport/scrollback after
+    // the new transport opens; false (Serial/Telnet default) keeps old output.
+    for (clear, expect_old) in [(true, false), (false, true)] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let factory: ReconnectFactory = {
+            let calls = Arc::clone(&calls);
+            Arc::new(move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    Ok(Box::new(MockIo::new(vec![b"new-prompt\r\n".to_vec()]))
+                        as Box<dyn TerminalIo>)
+                }) as IoConnectFuture
+            })
+        };
+        let states: Arc<Mutex<Vec<SessionState>>> = Arc::new(Mutex::new(Vec::new()));
+        let cb_states = Arc::clone(&states);
+        let callback: StateCallback = Arc::new(move |s| cb_states.lock().unwrap().push(s));
+        let handle = spawn_actor_with_hooks(
+            format!("s-clear-on-connect-{clear}"),
+            1,
+            Box::new(MockIo::new(vec![b"old-banner\r\n".to_vec()]).with_eof()),
+            40,
+            8,
+            Some(ReconnectSetup {
+                policy: ReconnectPolicy::disabled(),
+                factory,
+                clear_on_connect: clear,
+            }),
+            Some(callback),
+        );
+        wait_for_state(&states, SessionState::Disconnected, Duration::from_secs(2)).await;
+        wait_for_snapshot_text(&handle, "old-banner").await;
+        handle.reconnect().await.unwrap();
+        wait_for_state(&states, SessionState::Connected, Duration::from_secs(2)).await;
+        wait_for_snapshot_text(&handle, "new-prompt").await;
+        let snap = handle.snapshot().await.unwrap();
+        let text = snapshot_text(&snap);
+        assert_eq!(
+            text.contains("old-banner"),
+            expect_old,
+            "clear={clear} unexpected text: {text}"
+        );
+        handle.close().await.unwrap();
+    }
+}
+
+async fn wait_for_snapshot_text(handle: &ActorHandle, needle: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let snap = handle.snapshot().await.unwrap();
+        if snapshot_text(&snap).contains(needle) {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for snapshot text '{needle}'"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 #[tokio::test]
