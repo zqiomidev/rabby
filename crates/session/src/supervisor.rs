@@ -788,10 +788,12 @@ impl SessionSupervisor {
         Ok(actor.subscribe())
     }
 
-    /// Reconnect a session's transport in place, preserving the same session
-    /// id, terminal model, scrollback history and `seq`. Returns the latest
-    /// `SessionInfo` after the attempt has been accepted/started; state events
-    /// report Connected/Failed. Repeated calls while reconnecting coalesce.
+    /// Reconnect a session's transport (Tabby semantics: disconnect the old
+    /// transport first even when Connected, then rebuild via the factory),
+    /// preserving the same session id, terminal model, scrollback history and
+    /// `seq`. Returns the latest `SessionInfo` after the attempt has been
+    /// accepted/started; state events report Disconnected/Reconnecting/
+    /// Connected/Failed. Repeated calls while reconnecting coalesce.
     pub async fn reconnect(&self, session_id: &str) -> Result<SessionInfo, SessionError> {
         let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
         actor.reconnect().await?;

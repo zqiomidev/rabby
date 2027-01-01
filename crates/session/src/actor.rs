@@ -68,8 +68,11 @@ pub enum ActorCommand {
         last_seq: u64,
         reply: oneshot::Sender<(Vec<TerminalDelta>, bool)>,
     },
-    /// Reconnect the transport in place. Returns after the attempt has been
-    /// accepted/started (state events report the final outcome). Repeated
+    /// Tabby-style reconnect: close the current transport first (even while
+    /// Connected), reset stream/terminal-mode state, then rebuild via the
+    /// reconnect factory while keeping the same session id, terminal model and
+    /// scrollback. Returns after the attempt has been accepted/started (state
+    /// events report Disconnected/Reconnecting/Connected/Failed). Repeated
     /// requests while already reconnecting are coalesced.
     Reconnect {
         reply: oneshot::Sender<Result<(), SessionError>>,
@@ -263,8 +266,9 @@ impl ActorHandle {
         let _ = self.cmd_tx.try_send(ActorCommand::UpdateHighlights { rules, reply: tx });
     }
 
-    /// Request an in-place reconnect of this session's transport. Keeps the
-    /// same session id, terminal model, scrollback and `seq`.
+    /// Request reconnect (disconnect the current transport if connected, then
+    /// rebuild through the factory). Keeps the same session id, terminal model,
+    /// scrollback and `seq`.
     pub async fn reconnect(&self) -> Result<(), SessionError> {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
@@ -1233,13 +1237,38 @@ impl TerminalActor {
         }
     }
 
+    /// Reset stream-parser/highlight/trigger state and terminal protocol modes
+    /// (mouse tracking + bracketed paste, Tabby `resetTerminalModes` parity)
+    /// before a transport is replaced. Terminal content/scrollback is kept.
+    fn reset_streams_for_reconnect(&mut self) {
+        self.state.force_flush_highlights(std::time::Instant::now());
+        self.state.middleware.reset_highlight_stream();
+        self.state.refresh_highlight_deadline();
+        self.state.pending_triggers.clear();
+        self.state.triggers.reset_stream();
+        self.state.terminal.reset_protocol_modes();
+        self.state.snapshot_cache = None;
+        self.state.dirty = true;
+        self.state.flush_delta();
+    }
+
+    /// Tabby-style reconnect disconnect: drain buffered output, reset stream and
+    /// terminal-mode state, then close the old transport before the reconnect
+    /// factory opens a fresh session. History/terminal model stay intact.
+    async fn disconnect_transport_for_reconnect(&mut self) {
+        if self.link == LinkStatus::Active {
+            let _ = self.drain_if_active().await;
+        }
+        self.reset_streams_for_reconnect();
+        if let Some(mut io) = self.io.take() {
+            let _ = tokio::time::timeout(Duration::from_secs(2), io.close()).await;
+        }
+    }
+
     /// Transport EOF/error: either enter the reconnect state machine (only for
     /// adapters with an independent transport layer) or finish the session.
     async fn on_transport_lost(&mut self) {
-        self.state.force_flush_highlights(std::time::Instant::now());
-        self.state.pending_triggers.clear();
-        self.state.triggers.reset_stream();
-        self.state.flush_delta();
+        self.reset_streams_for_reconnect();
         if let Some(mut io) = self.io.take() {
             let _ = io.close().await;
         }
@@ -1298,6 +1327,7 @@ impl TerminalActor {
         }
         self.state.pending_triggers.clear();
         self.state.triggers.reset_stream();
+        self.state.terminal.reset_protocol_modes();
         self.io = Some(io);
         self.link = LinkStatus::Active;
         self.reconnect_state = None;
@@ -1519,11 +1549,6 @@ impl TerminalActor {
                     )));
                     return false;
                 }
-                if self.link == LinkStatus::Active && self.io.is_some() {
-                    // Already connected: idempotent no-op.
-                    let _ = reply.send(Ok(()));
-                    return false;
-                }
                 if self.reconnect.is_none() {
                     let _ = reply.send(Err(SessionError::NotConnected(
                         self.state.session_id.clone(),
@@ -1540,9 +1565,23 @@ impl TerminalActor {
                     let _ = reply.send(Ok(()));
                     return false;
                 }
-                // Start one immediate manual attempt. Success -> Connected,
-                // failure -> Failed (retryable) while keeping the session,
-                // terminal model and scrollback intact.
+                if self.link == LinkStatus::Reconnecting {
+                    let _ = reply.send(Ok(()));
+                    return false;
+                }
+                // Tabby reconnect semantics: always disconnect the old transport
+                // first (even while Connected), then rebuild through the connect
+                // factory. History/model/scrollback stay intact; Tabby resets
+                // terminal mouse/bracketed-paste modes on reconnect.
+                let was_active = self.link == LinkStatus::Active;
+                if was_active {
+                    self.disconnect_transport_for_reconnect().await;
+                    self.notify_state(SessionState::Disconnected);
+                } else {
+                    // Retrying from Down/Failed: reset any stale stream/mode state
+                    // before opening a new transport.
+                    self.reset_streams_for_reconnect();
+                }
                 self.link = LinkStatus::Reconnecting;
                 self.reconnect_state = Some(ReconnectState {
                     attempts: 0,
@@ -1919,6 +1958,7 @@ pub struct MockIo {
     written_log: Option<std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>>,
     pub resizes: Vec<(u16, u16, u16, u16)>,
     pub close_calls: usize,
+    close_count: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
     status: TransportStatus,
     keep_alive: bool,
     fail_reads: bool,
@@ -1937,6 +1977,7 @@ impl MockIo {
             written_log: None,
             resizes: Vec::new(),
             close_calls: 0,
+            close_count: None,
             status: TransportStatus::Connected,
             keep_alive: true,
             fail_reads: false,
@@ -1960,6 +2001,7 @@ impl MockIo {
             written_log: None,
             resizes: Vec::new(),
             close_calls: 0,
+            close_count: None,
             status: TransportStatus::Connected,
             keep_alive: true,
             fail_reads: false,
@@ -1973,6 +2015,16 @@ impl MockIo {
         log: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
     ) -> Self {
         self.written_log = Some(log);
+        self
+    }
+
+    /// Record close() calls in a shared counter so tests can assert that a
+    /// manual reconnect closed the old transport before invoking the factory.
+    pub fn with_close_count(
+        mut self,
+        count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Self {
+        self.close_count = Some(count);
         self
     }
 
@@ -2031,6 +2083,9 @@ impl TerminalIo for MockIo {
 
     async fn close(&mut self) -> io::Result<()> {
         self.close_calls += 1;
+        if let Some(count) = self.close_count.as_ref() {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         self.status = TransportStatus::Closed;
         Ok(())
     }

@@ -170,6 +170,14 @@ impl Terminal {
         }
     }
 
+    /// Tabby `resetTerminalModes` parity: disable mouse tracking
+    /// (1000/1002/1003/1006) and bracketed paste (2004) so stale modes from the
+    /// previous transport do not leak input escape sequences after reconnect.
+    /// Terminal content/scrollback are untouched.
+    pub fn reset_protocol_modes(&mut self) {
+        self.feed(b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l");
+    }
+
     /// Resize the grid to `cols` x `rows`. Marks the whole viewport damaged.
     pub fn resize(&mut self, cols: u16, rows: u16) {
         self.term.resize(Size { columns: cols.max(2) as usize, screen_lines: rows.max(1) as usize });
@@ -565,6 +573,27 @@ mod tests {
         let snap = t.snapshot();
         assert!(!snap.modes.application_cursor_keys);
         assert!(snap.modes.bracketed_paste);
+    }
+
+    #[test]
+    fn reset_protocol_modes_disables_bracketed_paste_without_repainting() {
+        let mut t = Terminal::new("s1", 12, 2);
+        t.feed(b"hello\x1b[?2004h\x1b[?1h");
+        let before = t.snapshot();
+        assert!(before.modes.bracketed_paste);
+        assert!(before.modes.application_cursor_keys);
+        t.reset_protocol_modes();
+        let delta = t.delta().expect("mode reset delta");
+        assert!(!delta.modes.bracketed_paste);
+        // Tabby resetTerminalModes resets mouse/bracketed-paste modes only;
+        // application cursor keys are left untouched.
+        assert!(delta.modes.application_cursor_keys);
+        assert!(
+            delta.lines.iter().all(|line| line_text(line).is_empty()),
+            "mode reset must not repaint content: {:?}",
+            delta.lines
+        );
+        assert_eq!(render(&mut t)[0], "hello");
     }
 
     #[test]

@@ -346,7 +346,7 @@ Windows 上通过：
 
 - 打开设备遇到瞬时占用/拒绝访问（Windows `ERROR_ACCESS_DENIED`、共享冲突等，旧句柄尚未被驱动释放）时，Core 在阻塞线程有界重试（最多 5 次，线性退避 60/120/180/240 ms，总等待 600 ms），最终失败返回 `serial_open_failed` 并记录尝试次数与错误。
 
-- 重连 factory 每次重连都重新解析最新 Profile 的串口参数（baud、帧格式、`slow_send` 等）；若串口传输参数在 Active 会话期间被修改，GUI 在「重新连接」时关闭旧会话并在同标签重开（见 docs/03 §6.8），未变化时保持原地重连与历史。
+- 重连 factory 每次重连都重新解析最新 Profile 的串口参数（baud、帧格式、`slow_send` 等）；若串口传输参数在 Active 会话期间被修改，GUI 在「重新连接」时关闭旧会话并在同标签重开（见 docs/03 §6.8），未变化时保持同一会话断开重连（先关闭旧串口句柄再经 factory 重新打开）并保留历史。
 
 - 换行转换统一由会话流处理中间件执行一次：`connection.input_newlines`（终端→设备）与 `connection.output_newlines`（设备→显示），默认均为 `keep`（字节流原样）；串口适配器不再做第二次转换。`connection.line_ending` 与 `terminal.line_ending` 已删除，不做旧字段兼容；`terminal.local_echo` 已删除，本地回显统一通过 `connection.input_mode: local-echo` 配置。
 
@@ -439,6 +439,8 @@ Windows 上通过：
 - 重连成功后请求 terminal resync。
 
 - 保留输出快照，避免用户丢失上下文。
+
+- **手动重连（`session.reconnect`）采用 Tabby 断开重连语义**：即使当前仍为 `Connected`，也会先排空缓冲输出并关闭旧传输（`TerminalIo::close()`），重置 highlight/trigger 流与终端协议模式（对应 Tabby `resetTerminalModes`：关闭鼠标跟踪 1000/1002/1003/1006 与括号粘贴 2004，避免旧连接模式泄漏输入转义序列），随后通过 `ReconnectFactory` 建立新传输并重新应用尺寸；保留同一 session id、终端模型、滚动历史与 `seq`，不清空历史。状态迁移为 `Connected → Disconnected → Reconnecting → Connected/Failed`；重连中重复请求合并；失败进入 `Failed` 可再次重试。
 
 - 重连进度（SSH/Serial/Telnet）：`SshAdapter::connect_with_progress` 通过回调上报 `connecting/handshake/host_key/auth/auth_attempt/opening` 阶段及已校验 host key fingerprint、认证方式、尝试的私钥路径与序号（不包含密钥/口令）；Core 将其映射为 `session.connectProgress` 事件并补充目标（SSH `user@host:port`、串口 `device @ baud`、Telnet `host:port`）、`connected` 与失败原因（`message` 为适配器错误文本，不含秘密）。本地 PTY/WSL 不产生该进度事件。
 
