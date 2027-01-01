@@ -178,6 +178,17 @@ impl Terminal {
         self.feed(b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l");
     }
 
+    /// Tabby `clearServiceMessagesOnConnect` parity: after a new connection is
+    /// established, clear the visible viewport and retained scrollback, drop
+    /// alternate-screen state and reset terminal modes/cursor so the new
+    /// session starts from a clean login screen. `seq`/`revision` continue so
+    /// delta/snapshot resume stays monotonic.
+    pub fn reset_for_new_connection(&mut self) {
+        use alacritty_terminal::vte::ansi::Handler as _;
+        self.term.reset_state();
+        self.parser = Processor::new();
+    }
+
     /// Resize the grid to `cols` x `rows`. Marks the whole viewport damaged.
     pub fn resize(&mut self, cols: u16, rows: u16) {
         self.term.resize(Size { columns: cols.max(2) as usize, screen_lines: rows.max(1) as usize });
@@ -594,6 +605,32 @@ mod tests {
             delta.lines
         );
         assert_eq!(render(&mut t)[0], "hello");
+    }
+
+    #[test]
+    fn reset_for_new_connection_clears_viewport_history_and_modes() {
+        let mut t = Terminal::with_history("s1", 12, 2, 50);
+        t.feed(b"old-line-1\r\nold-line-2\r\nold-line-3\x1b[?2004h\x1b[?1h");
+        assert!(t.history_size() > 0, "old output should spill into history");
+        assert!(t.modes().bracketed_paste);
+        let _ = t.delta();
+        t.reset_for_new_connection();
+        let delta = t.delta().expect("clear emits full-damage delta");
+        assert!(delta.lines.iter().all(|line| line_text(line).is_empty()));
+        assert!(!delta.modes.bracketed_paste);
+        assert!(!delta.modes.application_cursor_keys);
+        assert_eq!(t.history_size(), 0);
+        assert_eq!(delta.history_len, 0);
+        assert_eq!(t.cursor(), (0, 0));
+        // New login output starts on a clean screen while seq stays monotonic.
+        let seq_before = delta.seq;
+        t.feed(b"fresh-login");
+        let next = t.delta().expect("new output delta");
+        assert!(next.seq > seq_before);
+        let snap = t.snapshot();
+        let lines: Vec<String> = snap.lines.iter().map(line_text).collect();
+        assert_eq!(lines[0], "fresh-login");
+        assert!(lines[1..].iter().all(|line| line.is_empty()));
     }
 
     #[test]

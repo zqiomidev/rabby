@@ -881,3 +881,117 @@ async fn local_session_process_exit_disconnects_and_reconnects_in_place() {
     assert!(matches!(response, Response::Ok));
     assert_eq!(state.supervisor.session_count(), 0);
 }
+
+#[tokio::test]
+async fn gui_session_open_retains_failed_telnet_session_for_reconnect() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let yaml = format!(
+        "schema_version: 1\nid: telnet-gui-fail\nkind: terminal\nconnection:\n  type: telnet\n  host: 127.0.0.1\n  port: {port}\n  connect_timeout_seconds: 1\n"
+    );
+    let (_dir, state) = core_state(&[("telnet-gui-fail.yaml", yaml.as_str())]);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+
+    // GUI-originated initial connection failure retains a real Failed session.
+    let mut gui = ClientConnection {
+        source: Some(ClientSource::Gui),
+        ..Default::default()
+    };
+    let response = state
+        .handle_client(
+            1,
+            Request::SessionOpen {
+                profile_id: "telnet-gui-fail".into(),
+                background: false,
+            },
+            &tx,
+            &mut gui,
+        )
+        .await;
+    let info = match response {
+        Response::Error {
+            code,
+            message,
+            details,
+        } => {
+            assert_eq!(code, "telnet_connect_failed");
+            assert!(message.contains(&port.to_string()), "unexpected message: {message}");
+            retained_session_from_details(details.as_ref().expect("details"))
+                .expect("retained failed session info")
+        }
+        other => panic!("expected retained failed error response, got {other:?}"),
+    };
+    assert_eq!(info.state, rabby_protocol::SessionState::Failed);
+    assert_eq!(info.connection_type, ConnectionType::Telnet);
+    assert_eq!(state.supervisor.session_count(), 1);
+    assert_eq!(
+        state.supervisor.get_info(&info.id).unwrap().state,
+        rabby_protocol::SessionState::Failed
+    );
+
+    // CLI/MCP/SDK keep error-only semantics and create no session.
+    let mut cli = ClientConnection {
+        source: Some(ClientSource::Cli),
+        ..Default::default()
+    };
+    let cli_response = state
+        .handle_client(
+            2,
+            Request::SessionOpen {
+                profile_id: "telnet-gui-fail".into(),
+                background: false,
+            },
+            &tx,
+            &mut cli,
+        )
+        .await;
+    match cli_response {
+        Response::Error {
+            code, details, ..
+        } => {
+            assert_eq!(code, "telnet_connect_failed");
+            assert!(
+                details.is_none(),
+                "CLI open must not retain a failed session: {details:?}"
+            );
+        }
+        other => panic!("expected CLI error response, got {other:?}"),
+    }
+    assert_eq!(state.supervisor.session_count(), 1);
+
+    // Reconnect targets the same retained session id; the closed port fails
+    // again and leaves it retryable in Failed state.
+    match call(
+        &state,
+        Request::SessionReconnect {
+            session_id: info.id.clone(),
+        },
+    )
+    .await
+    {
+        Response::SessionReconnect { accepted, session } => {
+            assert!(accepted);
+            assert_eq!(session.id, info.id);
+        }
+        other => panic!("unexpected reconnect response: {other:?}"),
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let current = state.supervisor.get_info(&info.id).unwrap().state;
+        if current == rabby_protocol::SessionState::Failed {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "retained failed session did not settle back to Failed (state={current:?})"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(state.supervisor.session_count(), 1);
+    assert!(matches!(
+        call(&state, Request::SessionClose { session_id: info.id }).await,
+        Response::Ok
+    ));
+    assert_eq!(state.supervisor.session_count(), 0);
+}

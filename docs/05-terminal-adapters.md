@@ -440,11 +440,13 @@ Windows 上通过：
 
 - 保留输出快照，避免用户丢失上下文。
 
-- **手动重连（`session.reconnect`）采用 Tabby 断开重连语义**：即使当前仍为 `Connected`，也会先排空缓冲输出并关闭旧传输（`TerminalIo::close()`），重置 highlight/trigger 流与终端协议模式（对应 Tabby `resetTerminalModes`：关闭鼠标跟踪 1000/1002/1003/1006 与括号粘贴 2004，避免旧连接模式泄漏输入转义序列），随后通过 `ReconnectFactory` 建立新传输并重新应用尺寸；保留同一 session id、终端模型、滚动历史与 `seq`，不清空历史。状态迁移为 `Connected → Disconnected → Reconnecting → Connected/Failed`；重连中重复请求合并；失败进入 `Failed` 可再次重试。
+- **手动重连（`session.reconnect`）采用 Tabby 断开重连语义**：即使当前仍为 `Connected`，也会先排空缓冲输出并关闭旧传输（`TerminalIo::close()`），重置 highlight/trigger 流与终端协议模式（对应 Tabby `resetTerminalModes`：关闭鼠标跟踪 1000/1002/1003/1006 与括号粘贴 2004，避免旧连接模式泄漏输入转义序列），随后通过 `ReconnectFactory` 建立新传输并重新应用尺寸；保留同一 session id 与 `seq`。状态迁移为 `Connected → Disconnected → Reconnecting → Connected/Failed`；重连中重复请求合并；失败进入 `Failed` 可再次重试。重连成功且新连接打开后按 Tabby `clearServiceMessagesOnConnect` 默认值处理：SSH 默认 `true`，调用 `Terminal::reset_for_new_connection()` 清空视口与滚动历史（全新登录画面）；Serial/Telnet 默认 `false`，保留旧输出与历史；Profile 显式 `clear_service_messages_on_connect` 覆盖。清屏只发生在成功路径，重连过程中旧错误/进度/输出仍可见；标签、session id、日志录制状态不变。
 
-- 重连进度（SSH/Serial/Telnet）：`SshAdapter::connect_with_progress` 通过回调上报 `connecting/handshake/host_key/auth/auth_attempt/opening` 阶段及已校验 host key fingerprint、认证方式、尝试的私钥路径与序号（不包含密钥/口令）；Core 将其映射为 `session.connectProgress` 事件并补充目标（SSH `user@host:port`、串口 `device @ baud`、Telnet `host:port`）、`connected` 与失败原因（`message` 为适配器错误文本，不含秘密）。本地 PTY/WSL 不产生该进度事件。
+- **GUI 初次连接失败保留可重连会话**：对 GUI 来源（`ClientSource::Gui`）的 SSH/Serial/Telnet `session.open`，初始传输连接失败时 Core 以 `FailedTransport` 占位与同一 reconnect factory 创建真实 `Failed` 会话（保留 session id/日志录制），在 `Response::Error.details.session` 返回 `SessionInfo` 并上报带 `error_code` 的 `failed` 进度；GUI 将占位标签原地转为 Failed，任意键/状态栏按钮/右键菜单统一走 `session.reconnect`（先清理旧/失败连接再重建）。`ssh_secret_error`/`ssh_auth_failed` 仍优先密码弹窗：提交写入钥匙串后经 `session.reconnect` 重试，认证失败重新提示，取消或其它失败进入 Failed 可重连状态。CLI/MCP/SDK 的 `session.open` 不保留会话，仍只返回错误（`details` 可携带 host key confirmation 字段）。
 
-- 本地 PTY 与 WSL 无自动传输重连：进程退出进入 `Disconnected`（会话/终端模型/滚动历史保留，CLI/MCP 仍可显式调用 `session.reconnect` 原地重连并保留同一 session id/标签/输出）。**GUI reconnect 入口按连接类型区分（对齐 Tabby：仅 ConnectableTerminalTab 类型提供）**：SSH / Serial / Telnet 显示状态栏「重新连接」段、终端右键菜单「重新连接」、断开浮层「会话已关闭 / 按任意键重新连接」与任意键重连，并显示重连进度；本地终端（Local：pwsh/cmd/shell 等）与 WSL 不渲染上述任何重连入口/按钮/提示与任意键触发（见 [12 UI 设计规范](12-ui-design.md) §4）。
+- 重连进度（SSH/Serial/Telnet）：`SshAdapter::connect_with_progress` 通过回调上报 `connecting/handshake/host_key/auth/auth_attempt/opening` 阶段及已校验 host key fingerprint、认证方式、尝试的私钥路径与序号（不包含密钥/口令）；Core 将其映射为 `session.connectProgress` 事件并补充目标（SSH `user@host:port`、串口 `device @ baud`、Telnet `host:port`）、`connected`、失败原因（`message` 为适配器错误文本，不含秘密）与稳定 `error_code`（`ssh_auth_failed`/`ssh_secret_error`/`ssh_connect_failed`/`serial_open_failed`/`telnet_connect_failed` 等）。本地 PTY/WSL 不产生该进度事件。
+
+- 本地 PTY 与 WSL 无自动传输重连：进程退出进入 `Disconnected`（会话/终端模型/滚动历史保留，CLI/MCP 仍可显式调用 `session.reconnect` 原地重连并保留同一 session id/标签/输出）。**GUI reconnect 入口按连接类型区分（对齐 Tabby：仅 ConnectableTerminalTab 类型提供）**：SSH / Serial / Telnet 显示状态栏「重新连接」段、终端右键菜单「重新连接」、断开/失败浮层「会话已关闭或连接失败 / 按任意键重新连接」与任意键重连，并显示重连进度；本地终端（Local：pwsh/cmd/shell 等）与 WSL 不渲染上述任何重连入口/按钮/提示与任意键触发（见 [12 UI 设计规范](12-ui-design.md) §4）。
 
 ### 10.2 清理
 

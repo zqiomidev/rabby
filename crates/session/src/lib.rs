@@ -26,7 +26,7 @@ pub use highlight::{
     TerminalHighlighter, HIGHLIGHT_BUDGET_MS, HIGHLIGHT_BYPASS_MS, HIGHLIGHT_CARRY_MAX_BYTES,
     HIGHLIGHT_ESCAPE_FLUSH_MS, HIGHLIGHT_TEXT_FLUSH_MS,
 };
-pub use io::{TerminalIo, TransportStatus};
+pub use io::{FailedTransport, TerminalIo, TransportStatus};
 pub use middleware::{
     decode_hex_tokens, hex_dump, map_backspace, replace_newlines, unescape_tabby,
     SessionMiddleware, SessionMiddlewareConfig,

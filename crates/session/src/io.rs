@@ -48,3 +48,44 @@ pub trait TerminalIo: Send {
     /// Current transport status.
     fn status(&self) -> TransportStatus;
 }
+
+/// Placeholder transport for a connectable session whose initial connection
+/// attempt failed. The supervisor creates the session in `Failed` state so the
+/// GUI can retry through the same `session.reconnect` flow; the actor starts
+/// with `io: None` / `link: Failed` and never reads from this placeholder.
+pub struct FailedTransport;
+
+#[async_trait]
+impl TerminalIo for FailedTransport {
+    async fn read_bytes(&mut self) -> io::Result<Option<Vec<u8>>> {
+        Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "initial session connection failed",
+        ))
+    }
+
+    async fn write_bytes(&mut self, _data: &[u8]) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "initial session connection failed",
+        ))
+    }
+
+    async fn resize(
+        &mut self,
+        _cols: u16,
+        _rows: u16,
+        _pixel_width: u16,
+        _pixel_height: u16,
+    ) -> io::Result<()> {
+        Ok(())
+    }
+
+    async fn close(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn status(&self) -> TransportStatus {
+        TransportStatus::Failed
+    }
+}

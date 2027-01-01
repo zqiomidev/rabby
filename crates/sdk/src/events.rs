@@ -60,6 +60,7 @@ pub enum Event {
         key_path: Option<String>,
         attempt: Option<u32>,
         message: Option<String>,
+        error_code: Option<String>,
     },
     TerminalDelta(TerminalDelta),
     /// Bounded queue overflowed; intermediate deltas were dropped. Request a
@@ -135,6 +136,7 @@ impl std::fmt::Debug for Event {
                 key_path,
                 attempt,
                 message,
+                error_code,
             } => f
                 .debug_struct("SessionConnectProgress")
                 .field("session_id", session_id)
@@ -145,6 +147,7 @@ impl std::fmt::Debug for Event {
                 .field("key_path", key_path)
                 .field("attempt", attempt)
                 .field("message", message)
+                .field("error_code", error_code)
                 .finish(),
             Self::TerminalDelta(delta) => f.debug_tuple("TerminalDelta").field(delta).finish(),
             Self::TerminalResync {
@@ -303,6 +306,7 @@ impl From<rabby_protocol::Event> for Event {
                 key_path: progress.key_path,
                 attempt: progress.attempt,
                 message: progress.message,
+                error_code: progress.error_code,
             },
             P::TerminalDelta(delta) => Self::TerminalDelta(delta.into()),
             P::TerminalResync {

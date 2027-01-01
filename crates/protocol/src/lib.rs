@@ -1488,6 +1488,11 @@ pub struct SessionConnectProgress {
     pub attempt: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// Stable adapter error code on `failed` progress (e.g.
+    /// `ssh_auth_failed`, `ssh_secret_error`, `ssh_connect_failed`,
+    /// `serial_open_failed`, `telnet_connect_failed`; never secrets).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
 }
 
 /// Core -> Client asynchronous events.
