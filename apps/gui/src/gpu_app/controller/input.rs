@@ -705,12 +705,6 @@ impl GuiApp {
                 if !already_visible {
                     self.set_session_bottom_bar_visible(&active_id, true, cx);
                 }
-                let profile_id = self.quick_profile_id().unwrap_or_default();
-                if !self.quick_commands_store.send_input_visible_for(&profile_id) {
-                    self.quick_commands_store
-                        .set_send_input_visible(&profile_id, true);
-                    self.persist_quick_commands_ui_change(cx);
-                }
                 self.bottom_menu_open = false;
                 self.sync_command_rows(cx);
                 self.focus_command_input(window, cx);

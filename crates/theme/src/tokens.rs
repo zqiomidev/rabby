@@ -56,6 +56,8 @@ pub enum TokenKey {
     StatusDanger,
     #[serde(rename = "status.info")]
     StatusInfo,
+    #[serde(rename = "tab.selected_indicator")]
+    TabSelectedIndicator,
 
     #[serde(rename = "syntax.key")]
     SyntaxKey,
@@ -75,7 +77,7 @@ pub enum TokenKey {
 
 impl TokenKey {
     /// Every required semantic token, in documented order.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::BgCanvas,
         Self::BgSurface,
         Self::BgElevated,
@@ -99,6 +101,7 @@ impl TokenKey {
         Self::StatusWarning,
         Self::StatusDanger,
         Self::StatusInfo,
+        Self::TabSelectedIndicator,
         Self::SyntaxKey,
         Self::SyntaxString,
         Self::SyntaxNumber,
@@ -133,6 +136,7 @@ impl TokenKey {
             Self::StatusWarning => "status.warning",
             Self::StatusDanger => "status.danger",
             Self::StatusInfo => "status.info",
+            Self::TabSelectedIndicator => "tab.selected_indicator",
             Self::SyntaxKey => "syntax.key",
             Self::SyntaxString => "syntax.string",
             Self::SyntaxNumber => "syntax.number",
@@ -238,7 +242,7 @@ mod tests {
 
     #[test]
     fn token_count_and_lookup() {
-        assert_eq!(TokenKey::ALL.len(), 30);
+        assert_eq!(TokenKey::ALL.len(), 31);
         for key in TokenKey::ALL {
             assert_eq!(TokenKey::from_name(key.as_str()), Some(key));
         }

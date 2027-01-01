@@ -343,13 +343,13 @@ impl GuiApp {
         self.settings_apply_patch(cx, true, move |yaml| patch_app_show_fps(yaml, enabled));
     }
 
-    pub(in crate::gpu_app) fn set_show_tab_icons(
+    pub(in crate::gpu_app) fn set_show_traffic(
         &mut self,
         enabled: bool,
         cx: &mut Context<Self>,
     ) {
         self.settings_apply_patch(cx, true, move |yaml| {
-            patch_app_show_tab_icons(yaml, enabled)
+            patch_app_show_traffic(yaml, enabled)
         });
     }
 

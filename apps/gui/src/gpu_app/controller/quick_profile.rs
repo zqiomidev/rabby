@@ -319,13 +319,10 @@ impl GuiApp {
                         // Saving from the dock returns to run mode.
                         self.quick_manage_mode = false;
                     }
-                    let profile_id = self.quick_profile_id().unwrap_or_default();
                     self.pending_focus = Some(
                         if origin == QuickDialogOrigin::Settings || self.settings_ui.is_open() {
                             FocusTarget::Root
-                        } else if self.bottom_bar_visible()
-                            && self.quick_commands_store.send_input_visible_for(&profile_id)
-                        {
+                        } else if self.bottom_bar_visible() {
                             FocusTarget::Command
                         } else {
                             FocusTarget::Terminal

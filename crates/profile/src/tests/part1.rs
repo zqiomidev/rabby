@@ -408,7 +408,6 @@ newline: crlf
 default_group: default
 ui:
   expanded_profiles: [gui-local]
-  send_input_expanded_profiles: [prod-ssh]
   input_heights:
     gui-local: 220
 groups:

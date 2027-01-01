@@ -96,6 +96,61 @@ pub(super) fn status_action_segments(
     }
 }
 
+/// Whether the bottom status bar has any visible segment. Remote sessions
+/// always show connection identity/target; local sessions (Local/WSL) only
+/// show enabled indicators/actions. Keep this in sync with the render path.
+pub(super) fn status_bar_has_visible_content(
+    connection_type: ConnectionType,
+    show_traffic: bool,
+    show_fps: bool,
+    has_plugin_more: bool,
+    has_plugin_status_item: bool,
+    segments: StatusActionSegments,
+) -> bool {
+    matches!(
+        connection_type,
+        ConnectionType::Ssh | ConnectionType::Serial | ConnectionType::Telnet
+    ) || show_traffic
+        || show_fps
+        || has_plugin_more
+        || has_plugin_status_item
+        || segments.command_bar
+        || segments.recording
+}
+
+impl GuiApp {
+    /// Single visibility predicate shared by layout and rendering: hide the
+    /// status bar entirely when no segment would be visible.
+    pub(crate) fn status_bar_has_content(&self) -> bool {
+        let Some(session_id) = self.active_session_id() else {
+            return false;
+        };
+        let Some(session) = self.sessions.get(&session_id) else {
+            return false;
+        };
+        let has_plugin_more = !self.plugin_toolbar_items().is_empty();
+        let has_plugin_status_item = self.plugins.iter().any(|plugin| {
+            plugin
+                .contributions
+                .status_bar
+                .iter()
+                .any(|item| item.slot == STATUS_BAR_SLOT_RIGHT)
+        });
+        let segments = status_action_segments(
+            self.quick_commands_enabled(),
+            self.settings.session_logging_enabled,
+        );
+        status_bar_has_visible_content(
+            session.info.connection_type,
+            self.show_traffic,
+            self.show_fps,
+            has_plugin_more,
+            has_plugin_status_item,
+            segments,
+        )
+    }
+}
+
 pub(super) fn format_rate(bytes_per_sec: f64) -> String {
     let rounded = if bytes_per_sec.is_finite() && bytes_per_sec > 0.0 {
         bytes_per_sec.round() as u64
@@ -139,8 +194,8 @@ fn format_endpoint(host: &str, port: u16) -> String {
 }
 
 /// Optional target summary shown next to the session state: SSH/Telnet
-/// `host:port`, Serial baud rate only, WSL distribution/type, and no target at
-/// all for local terminals (`None` hides `status-target` entirely).
+/// `host:port`, Serial baud rate only, and no target for local terminals
+/// (Local/WSL; `None` hides `status-target` entirely).
 fn connection_summary(
     connection_type: ConnectionType,
     meta: Option<&ProfileMeta>,
@@ -175,13 +230,7 @@ fn connection_summary(
             .and_then(|m| m.baud_rate)
             .or_else(|| conn.and_then(|c| c.baud_rate))
             .map(|baud| baud.to_string()),
-        ConnectionType::Wsl => Some(
-            meta.and_then(|m| m.distro.clone())
-                .map(|distro| distro.trim().to_string())
-                .filter(|distro| !distro.is_empty())
-                .unwrap_or_else(|| "WSL".to_string()),
-        ),
-        ConnectionType::Local => None,
+        ConnectionType::Wsl | ConnectionType::Local => None,
     }
 }
 
@@ -215,32 +264,37 @@ impl GuiApp {
             SessionState::Closed => (p.bg_active, p.text_muted),
         };
 
+        let show_connection = Self::connection_type_supports_reconnect(connection_type);
         let meta = self.profile_meta.get(&profile_id);
         let conn = self.connection_info.get(&profile_id);
-        let target = connection_summary(connection_type, meta, conn, &profile_id, &raw_name)
+        let target = show_connection
+            .then(|| connection_summary(connection_type, meta, conn, &profile_id, &raw_name))
+            .flatten()
             .map(|target| shorten(&target, 36));
 
-        let identity = tip(
-            div()
-                .id("status-identity")
-                .flex()
-                .items_center()
-                .gap(p.metric_rem(MetricsKey::SpaceSm))
-                .h_full()
-                .px(p.metric_rem(MetricsKey::ListRowPaddingX))
-                .flex_shrink_0()
-                .bg(block_bg)
-                .child(status_dot(state_color, p.metric(MetricsKey::TabDot)))
-                .child(
-                    div()
-                        .text_size(p.text_metric(MetricsKey::TextDesc))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(state_color)
-                        .child(SharedString::from(label.clone())),
-                ),
-            raw_name.clone(),
-            &p,
-        );
+        let identity = show_connection.then(|| {
+            tip(
+                div()
+                    .id("status-identity")
+                    .flex()
+                    .items_center()
+                    .gap(p.metric_rem(MetricsKey::SpaceSm))
+                    .h_full()
+                    .px(p.metric_rem(MetricsKey::ListRowPaddingX))
+                    .flex_shrink_0()
+                    .bg(block_bg)
+                    .child(status_dot(state_color, p.metric(MetricsKey::TabDot)))
+                    .child(
+                        div()
+                            .text_size(p.text_metric(MetricsKey::TextDesc))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(state_color)
+                            .child(SharedString::from(label.clone())),
+                    ),
+                raw_name.clone(),
+                &p,
+            )
+        });
 
         let target_seg = target.map(|target| {
             let target_tip = match (
@@ -278,21 +332,23 @@ impl GuiApp {
         let in_rate = view.map(|v| v.input_rate).unwrap_or(0.0);
         let out_rate = view.map(|v| v.output_rate).unwrap_or(0.0);
         let stats_line = format!("↑ {}  ↓ {}", format_rate(in_rate), format_rate(out_rate));
-        let stats_group = tip(
-            div()
-                .id("status-stats")
-                .flex()
-                .items_center()
-                .gap(p.metric_rem(MetricsKey::SpaceSm))
-                .h_full()
-                .px(p.metric_rem(MetricsKey::ListRowPaddingX))
-                .flex_shrink_0()
-                .text_size(p.text_metric(MetricsKey::TextDesc))
-                .text_color(p.text_secondary)
-                .child(SharedString::from(stats_line)),
-            t("statusbar.stats_tip"),
-            &p,
-        );
+        let stats_group = self.show_traffic.then(|| {
+            tip(
+                div()
+                    .id("status-stats")
+                    .flex()
+                    .items_center()
+                    .gap(p.metric_rem(MetricsKey::SpaceSm))
+                    .h_full()
+                    .px(p.metric_rem(MetricsKey::ListRowPaddingX))
+                    .flex_shrink_0()
+                    .text_size(p.text_metric(MetricsKey::TextDesc))
+                    .text_color(p.text_secondary)
+                    .child(SharedString::from(stats_line)),
+                t("statusbar.stats_tip"),
+                &p,
+            )
+        });
 
         // Optional FPS readout (`app.show_fps`) sits next to the traffic rates;
         // it is a read-only indicator and never requests repaints itself.
@@ -451,10 +507,10 @@ impl GuiApp {
             .border_t(p.metric_rem(MetricsKey::BorderWidth))
             .border_color(p.border_subtle)
             .font_family(mono_font())
-            .child(identity)
+            .children(identity)
             .children(target_seg)
             .child(div().flex_1().min_w(p.metric_rem(MetricsKey::SpaceXs)))
-            .child(stats_group)
+            .children(stats_group)
             .children(fps_segment)
             .children(plugin_more)
             .children(plugin_segments)
@@ -464,28 +520,20 @@ impl GuiApp {
     }
 
     /// Native status-bar quick-command bar visibility toggle (stable segment
-    /// id `status-dock-toggle`). Expanded state switches the label/icon to the
-    /// hide state and highlights the segment.
+    /// id `status-dock-toggle`). The label/icon stay fixed; visibility is shown
+    /// only through the neutral selected background + primary text.
     fn render_command_bar_segment(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let visible = self.bottom_bar_visible();
-        let (label, tooltip, icon) = if visible {
-            (
-                t("statusbar.quick_commands_hide"),
-                t("topbar.hide_quick_commands"),
-                "bolt-fill",
-            )
+        let tooltip = if visible {
+            t("topbar.hide_quick_commands")
         } else {
-            (
-                t("statusbar.quick_commands"),
-                t("topbar.show_quick_commands"),
-                "bolt",
-            )
+            t("topbar.show_quick_commands")
         };
         let color = if visible { p.text_primary } else { p.text_secondary };
         status_segment(
             p,
-            StatusSegment::new("status-dock-toggle", label)
-                .icon(icon)
+            StatusSegment::new("status-dock-toggle", t("statusbar.quick_commands"))
+                .icon("bolt")
                 .color(color)
                 .aria_label(tooltip.clone())
                 .tooltip(tooltip)
@@ -660,6 +708,37 @@ mod tests {
     }
 
     #[test]
+    fn status_bar_visibility_predicate_hides_empty_local_chrome() {
+        let off = StatusActionSegments { command_bar: false, recording: false };
+        for local in [ConnectionType::Local, ConnectionType::Wsl] {
+            assert!(!status_bar_has_visible_content(local, false, false, false, false, off));
+            assert!(status_bar_has_visible_content(local, true, false, false, false, off));
+            assert!(status_bar_has_visible_content(local, false, true, false, false, off));
+            assert!(status_bar_has_visible_content(local, false, false, true, false, off));
+            assert!(status_bar_has_visible_content(local, false, false, false, true, off));
+            assert!(status_bar_has_visible_content(
+                local,
+                false,
+                false,
+                false,
+                false,
+                StatusActionSegments { command_bar: true, recording: false },
+            ));
+            assert!(status_bar_has_visible_content(
+                local,
+                false,
+                false,
+                false,
+                false,
+                StatusActionSegments { command_bar: false, recording: true },
+            ));
+        }
+        for remote in [ConnectionType::Ssh, ConnectionType::Serial, ConnectionType::Telnet] {
+            assert!(status_bar_has_visible_content(remote, false, false, false, false, off));
+        }
+    }
+
+    #[test]
     fn state_labels_cover_all_session_states() {
         let _guard = crate::i18n::test_locale_guard();
         crate::i18n::apply_locale(Some("zh-CN"));
@@ -781,11 +860,11 @@ mod tests {
         );
         assert_eq!(
             connection_summary(ConnectionType::Wsl, Some(&wsl), None, "auto-wsl", "WSL"),
-            Some("Ubuntu-24.04".to_string())
+            None
         );
         assert_eq!(
             connection_summary(ConnectionType::Wsl, None, None, "auto-wsl", "WSL"),
-            Some("WSL".to_string())
+            None
         );
         assert_eq!(format_endpoint("2001:db8::1", 22), "[2001:db8::1]:22");
     }

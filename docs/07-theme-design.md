@@ -29,7 +29,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `bg.terminal` | 终端默认背景 |
 | `bg.selection` | 文本选区 |
 | `bg.hover` | 列表 hover |
-| `bg.active` | 当前项/激活标签背景（顶部标签选中态配合 `text.primary` 半粗体文本与底部 `status.success` 绿色高亮条，保证所有主题下对比度） |
+| `bg.active` | 当前项/激活标签背景（顶部标签选中态配合 `text.primary` 半粗体文本与底部 `tab.selected_indicator` 高亮条，保证所有主题下对比度） |
 
 ### 2.2 文本
 
@@ -60,6 +60,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
 | `status.warning` | 警告、重连中 |
 | `status.danger` | 错误、失败 |
 | `status.info` | 信息 |
+| `tab.selected_indicator` | 顶部选中标签底部指示条（亮色深绿，暗色低饱和柔和绿） |
 
 ### 2.5 语法
 
@@ -279,41 +280,42 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
   mode: dark
 
   tokens:
-    # Tabby-style neutral dark chrome (docs/07 §3).
-    bg.canvas: "#0D0D0D"
-    bg.surface: "#121212"
-    bg.elevated: "#1F1F1F"
-    bg.card: "#1F1F1F"
-    bg.terminal: "#171717"
-    bg.selection: "#0954A0"
-    bg.hover: "#242424"
-    bg.active: "#2D2D2D"
+    # Soft neutral graphite chrome (docs/07 §3).
+    bg.canvas: "#16181C"
+    bg.surface: "#1B1E23"
+    bg.elevated: "#22262D"
+    bg.card: "#22262D"
+    bg.terminal: "#131518"
+    bg.selection: "#2B4A73"
+    bg.hover: "#2A2E35"
+    bg.active: "#2F343D"
 
-    text.primary: "#D6D6D6"
-    text.secondary: "#A0A0A0"
-    text.muted: "#6E6E6E"
+    text.primary: "#E1E4E8"
+    text.secondary: "#AAB1BC"
+    text.muted: "#7B838F"
     text.inverse: "#FFFFFF"
-    text.link: "#3794FF"
+    text.link: "#6EA8F7"
 
-    border.subtle: "#1E1E1E"
-    border.default: "#2E2E2E"
-    border.strong: "#454545"
-    focus.ring: "#3794FF"
+    border.subtle: "#262A31"
+    border.default: "#353B45"
+    border.strong: "#4A5361"
+    focus.ring: "#5B8FE6"
 
-    accent.primary: "#3794FF"
-    accent.secondary: "#C586C0"
-    status.success: "#3FB950"
-    status.warning: "#D29922"
-    status.danger: "#F85149"
-    status.info: "#3794FF"
+    accent.primary: "#5B8FE6"
+    accent.secondary: "#B48BC4"
+    status.success: "#5FA97A"
+    status.warning: "#D0A157"
+    status.danger: "#E06C75"
+    status.info: "#6EA8F7"
+    tab.selected_indicator: "#528F70"
 
-    syntax.key: "#3794FF"
-    syntax.string: "#98C379"
-    syntax.number: "#D19A66"
-    syntax.comment: "#6A737D"
-    syntax.punctuation: "#D6D6D6"
-    syntax.invalid: "#F85149"
-    syntax.secret: "#D19A66"
+    syntax.key: "#6EA8F7"
+    syntax.string: "#8FBF8A"
+    syntax.number: "#D2A374"
+    syntax.comment: "#7B838F"
+    syntax.punctuation: "#C4C9D1"
+    syntax.invalid: "#E06C75"
+    syntax.secret: "#D2A374"
 
   ansi:
     black: "#15161E"
@@ -502,6 +504,7 @@ GUI 只消费**语义 Token**，不直接写死颜色。终端 ANSI 调色板与
     status.warning: "#9A6700"
     status.danger: "#C0344C"
     status.info: "#0969A8"
+    tab.selected_indicator: "#2F7D4F"
 
     syntax.key: "#2F66C7"
     syntax.string: "#2F7D4F"

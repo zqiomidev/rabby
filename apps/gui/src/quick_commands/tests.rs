@@ -361,7 +361,6 @@ newline: crlf
 default_group: default
 ui:
   expanded_profiles: [gui-local, gui-local, " "]
-  send_input_expanded_profiles: [prod-ssh]
   input_heights:
     gui-local: 200
     tiny: 10
@@ -386,10 +385,6 @@ groups:
             profile.ui.expanded_profiles,
             vec!["gui-local".to_string()]
         );
-        assert_eq!(
-            profile.ui.send_input_expanded_profiles,
-            vec!["prod-ssh".to_string()]
-        );
         assert_eq!(profile.ui.input_heights["gui-local"], 200);
         assert_eq!(profile.ui.input_heights["tiny"], MIN_INPUT_HEIGHT);
         assert_eq!(profile.ui.input_heights["huge"], MAX_INPUT_HEIGHT);
@@ -406,12 +401,9 @@ groups:
         let store = QuickCommandsStore::new();
         assert_eq!(store.input_height_for("gui-local"), DEFAULT_INPUT_HEIGHT);
         assert!(!store.visible_for("gui-local"));
-        assert!(!store.send_input_visible_for("gui-local"));
         assert!(store.toggle_visible("gui-local"));
         assert!(store.visible_for("gui-local"));
         assert!(!store.visible_for("prod-ssh"));
-        assert!(store.toggle_send_input_visible("gui-local"));
-        assert!(store.send_input_visible_for("gui-local"));
         store.set_input_height("gui-local", 10);
         assert_eq!(store.input_height_for("gui-local"), MIN_INPUT_HEIGHT);
         store.set_input_height("gui-local", 900);
@@ -422,6 +414,6 @@ groups:
         assert_eq!(store.newline(), QuickCommandNewline::Auto);
         let yaml = store.profile_yaml().unwrap();
         assert!(yaml.contains("expanded_profiles:"), "{yaml}");
-        assert!(yaml.contains("send_input_expanded_profiles:"), "{yaml}");
+        assert!(!yaml.contains("send_input_expanded_profiles:"), "{yaml}");
         assert!(yaml.contains("gui-local: 220"), "{yaml}");
     }

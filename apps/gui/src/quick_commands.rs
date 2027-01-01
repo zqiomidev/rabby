@@ -409,7 +409,6 @@ fn sanitize_ui(ui: QuickCommandsUiConfig) -> QuickCommandsUiConfig {
     }
     QuickCommandsUiConfig {
         expanded_profiles: clean_list(ui.expanded_profiles),
-        send_input_expanded_profiles: clean_list(ui.send_input_expanded_profiles),
         input_heights,
     }
 }
@@ -636,34 +635,6 @@ impl QuickCommandsStore {
     pub fn toggle_visible(&self, profile_id: &str) -> bool {
         let next = !self.visible_for(profile_id);
         self.set_visible(profile_id, next);
-        next
-    }
-
-    /// Whether the one-shot "send command" input area is expanded.
-    pub fn send_input_visible_for(&self, profile_id: &str) -> bool {
-        let key = profile_key(profile_id);
-        read_or_recover(&self.state)
-            .profile
-            .ui
-            .send_input_expanded_profiles
-            .iter()
-            .any(|id| id == key)
-    }
-
-    pub fn set_send_input_visible(&self, profile_id: &str, visible: bool) {
-        if self.send_input_visible_for(profile_id) == visible {
-            return;
-        }
-        self.set_profile_in_list(
-            |ui| &mut ui.send_input_expanded_profiles,
-            profile_id,
-            visible,
-        );
-    }
-
-    pub fn toggle_send_input_visible(&self, profile_id: &str) -> bool {
-        let next = !self.send_input_visible_for(profile_id);
-        self.set_send_input_visible(profile_id, next);
         next
     }
 

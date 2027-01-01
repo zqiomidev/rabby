@@ -779,9 +779,6 @@ pub struct QuickCommandsUiConfig {
     /// Terminal Profile ids whose command bar is expanded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expanded_profiles: Vec<String>,
-    /// Terminal Profile ids whose one-shot "send command" input area is open.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub send_input_expanded_profiles: Vec<String>,
     /// Input-area heights (px, 96–480) remembered per terminal Profile id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub input_heights: BTreeMap<String, u32>,
@@ -1606,10 +1603,10 @@ pub struct AppConfig {
     /// default false).
     #[serde(default)]
     pub show_fps: bool,
-    /// Show profile/shell icons in the top session tab bar (`app.show_tab_icons`,
-    /// default false).
+    /// Show upload/download traffic rates in the status bar
+    /// (`app.show_traffic`, default false).
     #[serde(default)]
-    pub show_tab_icons: bool,
+    pub show_traffic: bool,
     /// Check GitHub Releases for updates automatically after GUI startup
     /// (`app.auto_update`, default false; throttled to once per 24 hours).
     #[serde(default)]
