@@ -7,13 +7,16 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use rabby_adapter_pty::{LocalPtyAdapter, PtySpawnSpec};
 use rabby_adapter_serial::{AdapterError as SerialAdapterError, SerialAdapter, SerialSpawnSpec};
-use rabby_adapter_ssh::{AdapterError as SshAdapterError, SshAdapter, SshSpawnSpec};
+use rabby_adapter_ssh::{
+    AdapterError as SshAdapterError, SshAdapter, SshConnectProgress, SshConnectStage,
+    SshSpawnSpec,
+};
 use rabby_adapter_telnet::{AdapterError as TelnetAdapterError, TelnetAdapter, TelnetSpawnSpec};
 use rabby_adapter_wsl::{AdapterError as WslAdapterError, WslAdapter, WslSpawnSpec};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
@@ -22,9 +25,10 @@ use rabby_profile::{
 };
 use rabby_profile_store::ProfileStore;
 use rabby_protocol::{
-    ClientSource, ConnectionType, Event, Message, Request, Response, SessionReadResult, Target,
-    PLUGIN_API_MAJOR, PROTOCOL_VERSION, SESSION_READ_DEFAULT_BYTES, SESSION_READ_DEFAULT_LINES,
-    SESSION_READ_MAX_BYTES, SESSION_READ_MAX_LINES,
+    ClientSource, ConnectStage, ConnectionType, Event, Message, Request, Response,
+    SessionConnectProgress, SessionReadResult, Target, PLUGIN_API_MAJOR, PROTOCOL_VERSION,
+    SESSION_READ_DEFAULT_BYTES, SESSION_READ_DEFAULT_LINES, SESSION_READ_MAX_BYTES,
+    SESSION_READ_MAX_LINES,
 };
 use rabby_session::{
     IoConnectFuture, PersistedRuntimeState, PersistedScrollback, PersistedSession, ReconnectPolicy,
@@ -41,6 +45,95 @@ use crate::outbox::ClientOutbox;
 use crate::plugins::PluginManager;
 use crate::sync::SyncManager;
 use crate::sftp::SftpManager;
+
+/// Emits [`Event::SessionConnectProgress`] for one session being opened or
+/// reconnected. The session id is bound after `create_session` returns; events
+/// emitted during the initial open are ignored (the GUI shows its own pending
+/// card), while subsequent reconnects report target, host key fingerprint,
+/// auth method/key attempts, stages and failure reasons.
+struct ConnectProgressEmitter {
+    events: broadcast::Sender<Event>,
+    session_id: Mutex<Option<String>>,
+    target: String,
+}
+
+impl ConnectProgressEmitter {
+    fn new(events: broadcast::Sender<Event>, target: String) -> Arc<Self> {
+        Arc::new(Self {
+            events,
+            session_id: Mutex::new(None),
+            target,
+        })
+    }
+
+    fn bind(&self, session_id: &str) {
+        *self
+            .session_id
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(session_id.to_string());
+    }
+
+    fn emit(
+        &self,
+        stage: ConnectStage,
+        fingerprint: Option<String>,
+        auth_method: Option<String>,
+        key_path: Option<String>,
+        attempt: Option<u32>,
+        message: Option<String>,
+    ) {
+        let Some(session_id) = self
+            .session_id
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+        else {
+            return;
+        };
+        let _ = self
+            .events
+            .send(Event::SessionConnectProgress(SessionConnectProgress {
+                session_id,
+                stage,
+                target: Some(self.target.clone()),
+                fingerprint,
+                auth_method,
+                key_path,
+                attempt,
+                message,
+            }));
+    }
+
+    fn ssh_callback(self: &Arc<Self>) -> rabby_adapter_ssh::SshConnectProgressCallback {
+        let emitter = Arc::clone(self);
+        Arc::new(move |progress: SshConnectProgress| {
+            let stage = match progress.stage {
+                SshConnectStage::Connecting => ConnectStage::Connecting,
+                SshConnectStage::Handshake => ConnectStage::Handshake,
+                SshConnectStage::HostKey => ConnectStage::HostKey,
+                SshConnectStage::Auth => ConnectStage::Auth,
+                SshConnectStage::AuthAttempt => ConnectStage::AuthAttempt,
+                SshConnectStage::Opening => ConnectStage::Opening,
+            };
+            emitter.emit(
+                stage,
+                progress.fingerprint,
+                progress.auth_method,
+                progress.key_path,
+                progress.attempt,
+                None,
+            );
+        })
+    }
+
+    fn failed(&self, message: String) {
+        self.emit(ConnectStage::Failed, None, None, None, None, Some(message));
+    }
+
+    fn connected(&self) {
+        self.emit(ConnectStage::Connected, None, None, None, None, None);
+    }
+}
 
 /// Shell escaping dialect for `command.run` (docs/03 §9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,6 +274,7 @@ pub const CAPABILITIES: &[&str] = &[
     "session.focus",
     "session.background",
     "session.reconnect",
+    "session.connect-progress",
     "session.rename",
     "session.stats",
     "session.logging",
@@ -224,13 +318,78 @@ pub struct PluginBinding {
 
 /// Per-connection state tracked by `serve_client` and passed to
 /// [`CoreState::handle_client`].
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct ClientConnection {
     pub conn_id: u64,
     pub source: Option<ClientSource>,
     pub plugin: Option<PluginBinding>,
     /// Outbox used by bounded hook delivery (set for IPC connections).
     pub outbox: Option<Arc<ClientOutbox>>,
+}
+
+/// SFTP/SCP requests may wait on a remote subsystem (connect, handshake,
+/// channel I/O) and must never serialize terminal/SSH requests sharing the
+/// same IPC connection (the GUI uses one multiplexed connection).
+pub(crate) fn is_sftp_request(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::SftpOpen { .. }
+            | Request::SftpClose { .. }
+            | Request::SftpList { .. }
+            | Request::SftpMkdir { .. }
+            | Request::SftpRename { .. }
+            | Request::SftpDelete { .. }
+            | Request::SftpUpload { .. }
+            | Request::SftpDownload { .. }
+            | Request::SftpStageDownload { .. }
+            | Request::SftpCancel { .. }
+            | Request::SftpTransfers { .. }
+            | Request::ScpUpload { .. }
+            | Request::ScpDownload { .. }
+    )
+}
+
+/// Ordering-sensitive SFTP requests are serialized within one client
+/// connection (preserving open → list/rename/delete/transfer order), while
+/// `close`/`cancel`/`transfers` bypass the queue so cancellation and cleanup
+/// are never stuck behind a slow operation. Lifecycle isolation from
+/// concurrent SSH/terminal requests is guaranteed by Core's SFTP generations.
+fn sftp_request_serialized(request: &Request) -> bool {
+    !matches!(
+        request,
+        Request::SftpClose { .. } | Request::SftpCancel { .. } | Request::SftpTransfers { .. }
+    )
+}
+
+/// Dispatch one SFTP/SCP request off the connection read loop so a slow or
+/// stalled SFTP operation cannot block SSH terminal input/reconnect on the
+/// same connection.
+pub(crate) fn spawn_sftp_request(
+    state: &Arc<CoreState>,
+    outbox: &Arc<ClientOutbox>,
+    conn: &ClientConnection,
+    serial: &Arc<tokio::sync::Mutex<()>>,
+    id: u64,
+    request: Request,
+) {
+    let state = Arc::clone(state);
+    let outbox = Arc::clone(outbox);
+    let mut conn = conn.clone();
+    let serialized = sftp_request_serialized(&request);
+    let serial = Arc::clone(serial);
+    tokio::spawn(async move {
+        let _guard = if serialized {
+            Some(serial.lock().await)
+        } else {
+            None
+        };
+        let (side_tx, mut side_rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
+        let response = state.handle_client(id, request, &side_tx, &mut conn).await;
+        while let Ok(sidecar) = side_rx.try_recv() {
+            outbox.push_control(sidecar);
+        }
+        outbox.push_control(Message::Response { id, body: response });
+    });
 }
 
 enum PluginDecision {
@@ -2400,15 +2559,35 @@ impl CoreState {
             }
         };
         let revision = self.profile_revision(profile_id);
+        let progress = ConnectProgressEmitter::new(
+            self.events.clone(),
+            format!("{}@{}:{}", spec.username, spec.host, spec.port),
+        );
         let reconnect = {
             let spec = spec.clone();
+            let emitter = Arc::clone(&progress);
             Self::reconnect_setup(profile, move || {
                 let spec = spec.clone();
+                let emitter = Arc::clone(&emitter);
                 Box::pin(async move {
-                    SshAdapter::connect(&spec)
-                        .await
-                        .map(|a| Box::new(a) as Box<dyn TerminalIo>)
-                        .map_err(std::io::Error::other)
+                    let callback = emitter.ssh_callback();
+                    match SshAdapter::connect_with_progress(
+                        &spec,
+                        &rabby_secrets::SecretResolver::default(),
+                        Some(callback),
+                    )
+                    .await
+                    {
+                        Ok(adapter) => {
+                            emitter.connected();
+                            Ok(Box::new(adapter) as Box<dyn TerminalIo>)
+                        }
+                        Err(error) => {
+                            let message = error.to_string();
+                            emitter.failed(message.clone());
+                            Err(std::io::Error::other(message))
+                        }
+                    }
                 }) as IoConnectFuture
             })
         };
@@ -2435,6 +2614,7 @@ impl CoreState {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
         };
+        progress.bind(&info.id);
         self.finish_session_open(&info, profile_id);
         Response::Session(info)
     }
@@ -2483,18 +2663,26 @@ impl CoreState {
             }
         };
         let revision = self.profile_revision(profile_id);
+        let progress = ConnectProgressEmitter::new(
+            self.events.clone(),
+            format!("{} @ {}", spec.device, spec.baud_rate),
+        );
         let reconnect = {
             let state = Arc::clone(self);
             let profile_id = profile_id.to_string();
             let fallback_spec = spec.clone();
+            let emitter = Arc::clone(&progress);
             Self::reconnect_setup(profile, move || {
                 let state = Arc::clone(&state);
                 let profile_id = profile_id.clone();
                 let fallback_spec = fallback_spec.clone();
+                let emitter = Arc::clone(&emitter);
                 Box::pin(async move {
+                    emitter.emit(ConnectStage::Connecting, None, None, None, None, None);
+                    emitter.emit(ConnectStage::Opening, None, None, None, None, None);
                     let spec =
                         resolve_serial_reconnect_spec(&state.store, &profile_id, &fallback_spec);
-                    tokio::task::spawn_blocking(move || {
+                    let opened = tokio::task::spawn_blocking(move || {
                         open_with_bounded_retry(
                             SERIAL_OPEN_MAX_ATTEMPTS,
                             SerialAdapterError::is_retryable_open,
@@ -2502,16 +2690,25 @@ impl CoreState {
                             || SerialAdapter::open(&spec),
                         )
                     })
-                    .await
-                    .map_err(|join_err| {
-                        std::io::Error::other(format!("serial open task failed: {join_err}"))
-                    })?
-                    .map_err(|(e, attempts)| {
-                        std::io::Error::other(format!(
-                            "serial reconnect open failed after {attempts} attempt(s): {e}"
-                        ))
-                    })
-                    .map(|a| Box::new(a) as Box<dyn TerminalIo>)
+                    .await;
+                    match opened {
+                        Ok(Ok(adapter)) => {
+                            emitter.connected();
+                            Ok(Box::new(adapter) as Box<dyn TerminalIo>)
+                        }
+                        Ok(Err((e, attempts))) => {
+                            let message = format!(
+                                "serial reconnect open failed after {attempts} attempt(s): {e}"
+                            );
+                            emitter.failed(message.clone());
+                            Err(std::io::Error::other(message))
+                        }
+                        Err(join_err) => {
+                            let message = format!("serial open task failed: {join_err}");
+                            emitter.failed(message.clone());
+                            Err(std::io::Error::other(message))
+                        }
+                    }
                 }) as IoConnectFuture
             })
         };
@@ -2538,6 +2735,7 @@ impl CoreState {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
         };
+        progress.bind(&info.id);
         self.finish_session_open(&info, profile_id);
         Response::Session(info)
     }
@@ -2568,15 +2766,30 @@ impl CoreState {
             }
         };
         let revision = self.profile_revision(profile_id);
+        let progress = ConnectProgressEmitter::new(
+            self.events.clone(),
+            format!("{}:{}", spec.host, spec.port),
+        );
         let reconnect = {
             let spec = spec.clone();
+            let emitter = Arc::clone(&progress);
             Self::reconnect_setup(profile, move || {
                 let spec = spec.clone();
+                let emitter = Arc::clone(&emitter);
                 Box::pin(async move {
-                    TelnetAdapter::connect(&spec)
-                        .await
-                        .map(|a| Box::new(a) as Box<dyn TerminalIo>)
-                        .map_err(std::io::Error::other)
+                    emitter.emit(ConnectStage::Connecting, None, None, None, None, None);
+                    match TelnetAdapter::connect(&spec).await {
+                        Ok(adapter) => {
+                            emitter.emit(ConnectStage::Opening, None, None, None, None, None);
+                            emitter.connected();
+                            Ok(Box::new(adapter) as Box<dyn TerminalIo>)
+                        }
+                        Err(error) => {
+                            let message = error.to_string();
+                            emitter.failed(message.clone());
+                            Err(std::io::Error::other(message))
+                        }
+                    }
                 }) as IoConnectFuture
             })
         };
@@ -2603,6 +2816,7 @@ impl CoreState {
             Ok(i) => i,
             Err(e) => return rpc_err(e),
         };
+        progress.bind(&info.id);
         self.finish_session_open(&info, profile_id);
         Response::Session(info)
     }

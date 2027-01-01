@@ -188,6 +188,39 @@ impl AdapterError {
     }
 }
 
+/// Stage of an interactive SSH connect/reconnect attempt reported through
+/// [`SshConnectProgressCallback`] for GUI progress display (never secrets).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SshConnectStage {
+    #[default]
+    Connecting,
+    Handshake,
+    HostKey,
+    Auth,
+    AuthAttempt,
+    Opening,
+}
+
+/// One SSH connect/reconnect progress update. `fingerprint` is the verified
+/// server host key; `key_path`/`attempt` describe the private key being tried.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SshConnectProgress {
+    pub stage: SshConnectStage,
+    pub fingerprint: Option<String>,
+    pub auth_method: Option<String>,
+    pub key_path: Option<String>,
+    pub attempt: Option<u32>,
+}
+
+/// Optional callback invoked synchronously on the connect path.
+pub type SshConnectProgressCallback = Arc<dyn Fn(SshConnectProgress) + Send + Sync + 'static>;
+
+fn report_progress(progress: Option<&SshConnectProgressCallback>, event: SshConnectProgress) {
+    if let Some(callback) = progress {
+        callback(event);
+    }
+}
+
 /// Errors returned by the russh client handler (host key verification).
 #[derive(Debug, thiserror::Error)]
 enum HandlerError {
@@ -292,6 +325,7 @@ pub(crate) struct ClientHandler {
     agent_forward: bool,
     /// Accept server-opened `x11` channels and relay to the local X server.
     x11: Option<x11::X11Target>,
+    progress: Option<SshConnectProgressCallback>,
 }
 
 
@@ -309,7 +343,17 @@ impl client::Handler for ClientHandler {
                 let status = known_hosts::evaluate(&self.entries, &self.host, self.port, key)
                     .map_err(|e| HandlerError::KnownHosts(e.to_string()))?;
                 match known_hosts::decide(self.policy, status) {
-                    HostKeyDecision::Accept => Ok(true),
+                    HostKeyDecision::Accept => {
+                        report_progress(
+                            self.progress.as_ref(),
+                            SshConnectProgress {
+                                stage: SshConnectStage::HostKey,
+                                fingerprint: Some(fingerprint),
+                                ..Default::default()
+                            },
+                        );
+                        Ok(true)
+                    }
                     HostKeyDecision::AcceptAndLearn => {
                         known_hosts::learn(&self.known_hosts_path, &self.host, self.port, key)
                             .map_err(|e| HandlerError::KnownHosts(e.to_string()))?;
@@ -318,6 +362,14 @@ impl client::Handler for ClientHandler {
                             port = self.port,
                             fingerprint = %fingerprint,
                             "learned new SSH host key (known_hosts policy accept-new)"
+                        );
+                        report_progress(
+                            self.progress.as_ref(),
+                            SshConnectProgress {
+                                stage: SshConnectStage::HostKey,
+                                fingerprint: Some(fingerprint),
+                                ..Default::default()
+                            },
                         );
                         Ok(true)
                     }
@@ -368,6 +420,14 @@ impl client::Handler for ClientHandler {
                             port = self.port,
                             fingerprint = %fingerprint,
                             "accepted SSH host certificate signed by @cert-authority"
+                        );
+                        report_progress(
+                            self.progress.as_ref(),
+                            SshConnectProgress {
+                                stage: SshConnectStage::HostKey,
+                                fingerprint: Some(fingerprint),
+                                ..Default::default()
+                            },
                         );
                         Ok(true)
                     }
@@ -513,7 +573,8 @@ impl client::Handler for ClientHandler {
 enum ResolvedAuth {
     Agent,
     Password(String),
-    PrivateKey(Vec<Arc<russh::keys::PrivateKey>>),
+    /// `(configured path label, key)` pairs (path is non-secret config data).
+    PrivateKey(Vec<(String, Arc<russh::keys::PrivateKey>)>),
     KeyboardInteractive { password: Option<String> },
 }
 
@@ -605,6 +666,7 @@ pub struct SshAdapter {
     shared_session: forward::SharedSession,
     spec: SshSpawnSpec,
     resolver: SecretResolver,
+    progress: Option<SshConnectProgressCallback>,
     closed: bool,
     status: TransportStatus,
 }
@@ -640,12 +702,23 @@ impl SshAdapter {
         spec: &SshSpawnSpec,
         resolver: &SecretResolver,
     ) -> Result<Self, AdapterError> {
+        Self::connect_with_progress(spec, resolver, None).await
+    }
+
+    /// Connect with an optional progress callback invoked for handshake, host
+    /// key, authentication/key attempts and session opening stages. The
+    /// callback is also retained for internal transport reconnects.
+    pub async fn connect_with_progress(
+        spec: &SshSpawnSpec,
+        resolver: &SecretResolver,
+        progress: Option<SshConnectProgressCallback>,
+    ) -> Result<Self, AdapterError> {
         let remote_registry = forward::remote_forward_map(&spec.forwards.remote);
         let shared_session = forward::new_shared_session();
 
         let timeout = spec.connect_timeout;
         let setup = async {
-            let established = establish(spec, resolver, remote_registry.clone()).await?;
+            let established = establish(spec, resolver, remote_registry.clone(), progress.as_ref()).await?;
 
             if let Err(e) = open_remote_forwards(spec, &established.session).await {
                 return Err(e);
@@ -702,6 +775,7 @@ impl SshAdapter {
             shared_session,
             spec: spec.clone(),
             resolver: resolver.clone(),
+            progress,
             closed: false,
             status: TransportStatus::Connected,
         })
@@ -752,8 +826,13 @@ impl SshAdapter {
                 return false;
             }
             let setup = async {
-                let established =
-                    establish(&self.spec, &self.resolver, self.remote_registry.clone()).await?;
+                let established = establish(
+                    &self.spec,
+                    &self.resolver,
+                    self.remote_registry.clone(),
+                    self.progress.as_ref(),
+                )
+                .await?;
                 open_remote_forwards(&self.spec, &established.session).await?;
                 Ok::<_, AdapterError>(established)
             };
@@ -876,6 +955,22 @@ async fn establish_chain(
     resolver: &SecretResolver,
     remote_registry: forward::RemoteForwardMap,
 ) -> Result<EstablishedChain, AdapterError> {
+    establish_chain_with_progress(spec, resolver, remote_registry, None).await
+}
+
+async fn establish_chain_with_progress(
+    spec: &SshSpawnSpec,
+    resolver: &SecretResolver,
+    remote_registry: forward::RemoteForwardMap,
+    progress: Option<&SshConnectProgressCallback>,
+) -> Result<EstablishedChain, AdapterError> {
+    report_progress(
+        progress,
+        SshConnectProgress {
+            stage: SshConnectStage::Connecting,
+            ..Default::default()
+        },
+    );
     let target_endpoint = endpoint_from_spec(spec);
     let x11_spec = if spec.x11 {
         Some(x11::resolve().map_err(AdapterError::Config)?)
@@ -999,6 +1094,7 @@ async fn establish_chain(
             } else {
                 None
             },
+            progress: progress.cloned(),
         };
         let mut config = client::Config::default();
         config.keepalive_interval = hop.endpoint.keepalive.interval;
@@ -1015,6 +1111,22 @@ async fn establish_chain(
             .await
             .map_err(|e| map_connect_error(e, &host, port, label))?;
 
+        report_progress(
+            progress,
+            SshConnectProgress {
+                stage: SshConnectStage::Handshake,
+                ..Default::default()
+            },
+        );
+        report_progress(
+            progress,
+            SshConnectProgress {
+                stage: SshConnectStage::Auth,
+                auth_method: Some(hop.auth.method_name().to_string()),
+                ..Default::default()
+            },
+        );
+
         // 2c. Authenticate this hop.
         authenticate(
             &mut session,
@@ -1022,6 +1134,7 @@ async fn establish_chain(
             &host,
             port,
             &hop.auth,
+            progress,
         )
         .await?;
 
@@ -1053,13 +1166,21 @@ async fn establish(
     spec: &SshSpawnSpec,
     resolver: &SecretResolver,
     remote_registry: forward::RemoteForwardMap,
+    progress: Option<&SshConnectProgressCallback>,
 ) -> Result<Established, AdapterError> {
     let EstablishedChain {
         session,
         jumps,
         x11_spec,
-    } = establish_chain(spec, resolver, remote_registry).await?;
+    } = establish_chain_with_progress(spec, resolver, remote_registry, progress).await?;
 
+    report_progress(
+        progress,
+        SshConnectProgress {
+            stage: SshConnectStage::Opening,
+            ..Default::default()
+        },
+    );
     // 2d. Open the target session channel, request a PTY, env, and a shell.
     let channel = session.channel_open_session().await.map_err(|e| {
         AdapterError::SessionSetup(format!("opening session channel failed: {e}"))
@@ -1376,7 +1497,7 @@ async fn resolve_auth(
             let mut keys = Vec::with_capacity(paths.len());
             for path in paths {
                 let key = load_private_key(path, passphrase.as_deref())?;
-                keys.push(Arc::new(key));
+                keys.push((path.display().to_string(), Arc::new(key)));
             }
             Ok(ResolvedAuth::PrivateKey(keys))
         }
@@ -1411,6 +1532,7 @@ async fn authenticate(
     host: &str,
     port: u16,
     auth: &ResolvedAuth,
+    progress: Option<&SshConnectProgressCallback>,
 ) -> Result<(), AdapterError> {
     let auth_err = |detail: String| AdapterError::Auth {
         username: username.to_string(),
@@ -1439,7 +1561,17 @@ async fn authenticate(
             if keys.is_empty() {
                 return Err(auth_err("no private keys configured".into()));
             }
-            for key in keys {
+            for (index, (path, key)) in keys.iter().enumerate() {
+                report_progress(
+                    progress,
+                    SshConnectProgress {
+                        stage: SshConnectStage::AuthAttempt,
+                        auth_method: Some("private_key".into()),
+                        key_path: Some(path.clone()),
+                        attempt: Some((index + 1) as u32),
+                        ..Default::default()
+                    },
+                );
                 let key = PrivateKeyWithHashAlg::new(Arc::clone(key), hash_alg);
                 let result = session
                     .authenticate_publickey(username, key)
@@ -1451,7 +1583,9 @@ async fn authenticate(
             }
             Err(auth_err("server rejected the public key".into()))
         }
-        ResolvedAuth::Agent => authenticate_agent(session, username, host, port).await,
+        ResolvedAuth::Agent => {
+            authenticate_agent(session, username, host, port, progress).await
+        }
         ResolvedAuth::KeyboardInteractive { password } => {
             authenticate_keyboard_interactive(session, username, host, port, password.as_deref())
                 .await
@@ -1493,6 +1627,7 @@ async fn authenticate_agent(
     username: &str,
     host: &str,
     port: u16,
+    progress: Option<&SshConnectProgressCallback>,
 ) -> Result<(), AdapterError> {
     let auth_err = |detail: String| AdapterError::Auth {
         username: username.to_string(),
@@ -1502,17 +1637,29 @@ async fn authenticate_agent(
         detail,
     };
     let mut agent = connect_agent().await.map_err(auth_err)?;
-    authenticate_agent_with(session, username, host, port, &mut agent).await
+    authenticate_agent_with_progress(session, username, host, port, &mut agent, progress).await
 }
 
 /// Agent authentication against an already-connected agent client (injectable
 /// for tests with an in-process mock agent).
+#[cfg(test)]
 async fn authenticate_agent_with(
     session: &mut Handle<ClientHandler>,
     username: &str,
     host: &str,
     port: u16,
     agent: &mut DynAgent<'_>,
+) -> Result<(), AdapterError> {
+    authenticate_agent_with_progress(session, username, host, port, agent, None).await
+}
+
+async fn authenticate_agent_with_progress(
+    session: &mut Handle<ClientHandler>,
+    username: &str,
+    host: &str,
+    port: u16,
+    agent: &mut DynAgent<'_>,
+    progress: Option<&SshConnectProgressCallback>,
 ) -> Result<(), AdapterError> {
     let auth_err = |detail: String| AdapterError::Auth {
         username: username.to_string(),
@@ -1533,11 +1680,21 @@ async fn authenticate_agent_with(
         .await
         .map_err(|e| auth_err(format!("key algorithm negotiation failed: {e}")))?
         .flatten();
-    for identity in identities {
+    for (index, identity) in identities.into_iter().enumerate() {
         let AgentIdentity::PublicKey { key, comment } = identity else {
             // Agent-held certificates are not supported yet.
             continue;
         };
+        report_progress(
+            progress,
+            SshConnectProgress {
+                stage: SshConnectStage::AuthAttempt,
+                auth_method: Some("agent".into()),
+                key_path: if comment.is_empty() { None } else { Some(comment.clone()) },
+                attempt: Some((index + 1) as u32),
+                ..Default::default()
+            },
+        );
         match session
             .authenticate_publickey_with(username, key, hash_alg, agent)
             .await

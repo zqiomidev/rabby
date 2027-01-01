@@ -391,6 +391,78 @@ async fn sftp_subsystem_rejection_and_early_close_map_to_sftp_unsupported() {
 
 
 #[tokio::test]
+async fn sftp_silent_or_stalled_subsystem_setup_is_bounded() {
+    // A server that never answers the subsystem request, or accepts it but
+    // never sends SSH_FXP_VERSION, must fail as sftp_connect_failed within the
+    // connect timeout instead of hanging the caller forever.
+    for mode in [SubsystemMode::Silent, SubsystemMode::AcceptNoVersion] {
+        let (port, _state, server_task) = start_test_server_with_subsystem(mode).await;
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("id_ed25519");
+        std::fs::write(&key_path, CLIENT_KEY_PEM).unwrap();
+        let known = dir.path().join("known_hosts");
+        std::fs::write(
+            &known,
+            format!("[127.0.0.1]:{port} ssh-ed25519 {SERVER_PUB_B64}\n"),
+        )
+        .unwrap();
+        let profile = it_profile(port, "dev", &key_path, &known, "strict", None);
+        let mut spec = SshSpawnSpec::from_profile(&profile, 80, 24).unwrap();
+        spec.connect_timeout = Duration::from_millis(350);
+        let started = tokio::time::Instant::now();
+        let err = match crate::sftp::SftpSession::connect(&spec, &SecretResolver::default()).await
+        {
+            Ok(_) => panic!("expected bounded setup failure ({mode:?})"),
+            Err(e) => e,
+        };
+        assert_eq!(err.code(), "sftp_connect_failed", "mode {mode:?}: {err}");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "unresponsive subsystem setup must be bounded by connect_timeout ({mode:?})"
+        );
+        server_task.abort();
+    }
+}
+
+#[tokio::test]
+async fn sftp_stalled_channel_request_times_out_and_poisons_client() {
+    let (port, _state, server_task) =
+        start_test_server_with_subsystem(SubsystemMode::StallAfterHandshake).await;
+    let dir = tempfile::tempdir().unwrap();
+    let key_path = dir.path().join("id_ed25519");
+    std::fs::write(&key_path, CLIENT_KEY_PEM).unwrap();
+    let known = dir.path().join("known_hosts");
+    std::fs::write(
+        &known,
+        format!("[127.0.0.1]:{port} ssh-ed25519 {SERVER_PUB_B64}\n"),
+    )
+    .unwrap();
+    let profile = it_profile(port, "dev", &key_path, &known, "strict", None);
+    let spec = SshSpawnSpec::from_profile(&profile, 80, 24).unwrap();
+    let session = crate::sftp::SftpSession::connect_with_operation_timeout(
+        &spec,
+        &SecretResolver::default(),
+        Duration::from_millis(250),
+    )
+    .await
+    .unwrap();
+    let client = session.client();
+    let started = tokio::time::Instant::now();
+    let err = client.realpath(".").await.expect_err("stalled server must time out");
+    assert_eq!(err.code(), "sftp_connection_lost", "{err}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(client.is_closed());
+    // After poisoning, subsequent requests fail immediately instead of waiting
+    // again on the channel mutex.
+    let started = tokio::time::Instant::now();
+    let err = client.stat("/", false).await.expect_err("closed client must fail");
+    assert_eq!(err.code(), "sftp_connection_lost", "{err}");
+    assert!(started.elapsed() < Duration::from_millis(200));
+    session.disconnect().await;
+    server_task.abort();
+}
+
+#[tokio::test]
 async fn sftp_connect_failure_is_distinct_from_unsupported() {
     // Connection setup errors use sftp_connect_failed, never the
     // subsystem-rejection code `sftp_unsupported`.
