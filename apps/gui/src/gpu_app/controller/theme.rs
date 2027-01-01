@@ -168,6 +168,12 @@ impl GuiApp {
         self.show_notice(NoticeKind::Success, text.into(), cx);
     }
 
+    /// Copy confirmation toast: plain text, transparent background, no icon,
+    /// auto-dismisses in ~1.6s (Tabby-style "Copied" feedback).
+    pub(crate) fn notice_copied(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.show_notice(NoticeKind::Copied, text.into(), cx);
+    }
+
     pub(crate) fn notice_warning(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.show_notice(NoticeKind::Warning, text.into(), cx);
     }

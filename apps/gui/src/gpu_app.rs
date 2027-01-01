@@ -284,16 +284,16 @@ pub(super) struct SessionView {
 pub(super) enum NoticeKind {
     Info,
     Success,
+    Copied,
     Warning,
     Error,
 }
-
 impl NoticeKind {
-    /// Auto-dismiss delay; errors stay until dismissed or replaced.
-    /// Info/success ~2s, warning ~4s.
+    /// Auto-dismiss: copy ~1.6s, info/success ~2s, warning ~4s; errors stay.
     pub(super) fn auto_dismiss(self) -> Option<Duration> {
         match self {
             NoticeKind::Info | NoticeKind::Success => Some(Duration::from_millis(2000)),
+            NoticeKind::Copied => Some(Duration::from_millis(1600)),
             NoticeKind::Warning => Some(Duration::from_millis(4000)),
             NoticeKind::Error => None,
         }

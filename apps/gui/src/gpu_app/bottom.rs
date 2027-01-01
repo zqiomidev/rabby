@@ -609,16 +609,37 @@ impl GuiApp {
     pub(super) fn render_notice_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let notice = self.notice.as_ref()?;
         let p = self.palette();
-        let (color, icon_name) = match notice.kind {
-            NoticeKind::Info => (p.info, None),
-            NoticeKind::Success => (p.success, Some("check")),
-            NoticeKind::Warning => (p.warning, Some("alert")),
-            NoticeKind::Error => (p.danger, Some("alert")),
-        };
         let text = notice.text.clone();
         // Bottom-center, just above the tmux-style status bar (Tabby-style
         // compact toast).
         let bottom_offset = self.bottom_chrome_height() + p.metric(MetricsKey::SpaceSm);
+        if notice.kind == NoticeKind::Copied {
+            // Copy confirmation: plain centered text only — transparent
+            // background, no icon/close button (Tabby "Copied" toast).
+            let toast = div()
+                .id("notice-toast")
+                .max_w(p.metric_rem(MetricsKey::ToastMaxWidth))
+                .truncate()
+                .text_size(p.text_metric(MetricsKey::TextDesc))
+                .line_height(p.text_metric(MetricsKey::LineHeightDesc))
+                .text_color(p.text_primary)
+                .child(SharedString::from(text.clone()));
+            let centered = div()
+                .absolute()
+                .left(rp(0.0))
+                .right(rp(0.0))
+                .bottom(px(bottom_offset))
+                .flex()
+                .justify_center()
+                .child(tip(toast, text, &p));
+            return Some(centered.into_any_element());
+        }
+        let (color, icon_name) = match notice.kind {
+            NoticeKind::Info | NoticeKind::Copied => (p.info, None),
+            NoticeKind::Success => (p.success, Some("check")),
+            NoticeKind::Warning => (p.warning, Some("alert")),
+            NoticeKind::Error => (p.danger, Some("alert")),
+        };
         let lead = match icon_name {
             Some(name) => ui_icon_inline(name, &p, color).into_any_element(),
             None => status_dot(color, p.metric(MetricsKey::TabDot)).into_any_element(),

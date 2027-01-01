@@ -710,7 +710,7 @@ impl GuiApp {
                 }
                 match self.copy_active_selection(true, cx) {
                     Some(true) => {
-                        self.notice_success(t("notices.copy_done"), cx);
+                        self.notice_copied(t("notices.copy_done"), cx);
                         cx.notify();
                     }
                     Some(false) | None => {
