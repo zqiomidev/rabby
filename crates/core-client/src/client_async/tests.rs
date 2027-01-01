@@ -233,6 +233,23 @@ async fn session_wait_wakes_on_terminal_delta_without_interval_polling() {
                                     })
                                     .await;
                             }
+                            Request::SessionHistory { .. } => {
+                                let _ = conn
+                                    .write_message(&Message::Response {
+                                        id,
+                                        body: Response::History(rabby_protocol::TerminalHistory {
+                                            session_id: "s-wait".into(),
+                                            seq: 1,
+                                            revision: 1,
+                                            cols: 80,
+                                            lines: vec![],
+                                            styles: Default::default(),
+                                            total_lines: 0,
+                                            truncated: false,
+                                        }),
+                                    })
+                                    .await;
+                            }
                             Request::SessionSetVisible { .. } => {
                                 let _ = conn
                                     .write_message(&Message::Response { id, body: Response::Ok })
@@ -284,6 +301,7 @@ async fn session_wait_wakes_on_terminal_delta_without_interval_polling() {
             text: "READY".into(),
             timeout_ms: Some(1500),
             interval_ms: Some(10_000),
+            context_lines: None,
         }),
     )
     .await

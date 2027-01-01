@@ -31,16 +31,20 @@ use crate::terminal_style::{resolve_highlight_overlay, resolve_paint};
 /// Pick the first installed monospace family from the configured chain.
 ///
 /// GPUI resolves a missing family to its global system fallback (which may be
-/// a proportional UI font), ignoring `Font.fallbacks` for the primary face.
-/// Rendering proportional glyphs in a fixed cell grid causes huge gaps and a
-/// misaligned cursor, so validate candidates by advance equality first.
+/// a proportional UI font), ignoring `Font.fallbacks` for the primary face,
+/// and logs a "failed to load font" warning for every missing family probed.
+/// Filter candidates against the installed font set first so we neither render
+/// proportional glyphs nor emit spurious warnings (e.g. when JetBrains Mono is
+/// not installed), then validate by advance equality to keep the cell grid
+/// aligned.
 fn resolve_mono_family(window: &Window, spec: &TerminalFontSpec) -> (String, gpui::FontId) {
     let text_system = window.text_system();
     let font_size = px(spec.size);
-    let sentinel = text_system.resolve_font(&Font {
-        family: "__rabby_missing_font__".into(),
-        ..Default::default()
-    });
+    let installed: std::collections::HashSet<String> = text_system
+        .all_font_names()
+        .into_iter()
+        .map(|name| name.to_lowercase())
+        .collect();
     let mut candidates: Vec<String> = Vec::new();
     let mut push = |name: &str| {
         if !name.is_empty() && !candidates.iter().any(|c| c == name) {
@@ -54,11 +58,15 @@ fn resolve_mono_family(window: &Window, spec: &TerminalFontSpec) -> (String, gpu
     for common in ["Cascadia Code", "Cascadia Mono", "Consolas", "Courier New"] {
         push(common);
     }
+    let mut first_installed: Option<(String, gpui::FontId)> = None;
     for family in candidates {
+        if !installed.contains(&family.to_lowercase()) {
+            continue;
+        }
         let probe = Font { family: family.clone().into(), ..Default::default() };
         let id = text_system.resolve_font(&probe);
-        if id == sentinel {
-            continue;
+        if first_installed.is_none() {
+            first_installed = Some((family.clone(), id));
         }
         let wm = f32::from(text_system.layout_width(id, font_size, 'M'));
         let wi = f32::from(text_system.layout_width(id, font_size, 'i'));
@@ -67,6 +75,11 @@ fn resolve_mono_family(window: &Window, spec: &TerminalFontSpec) -> (String, gpu
         if mono {
             return (family, id);
         }
+    }
+    // Fall back to the first installed candidate instead of resolving the
+    // configured family again (which may be missing and log a warning).
+    if let Some((family, id)) = first_installed {
+        return (family, id);
     }
     let fallback = Font { family: spec.family.clone().into(), ..Default::default() };
     let id = text_system.resolve_font(&fallback);

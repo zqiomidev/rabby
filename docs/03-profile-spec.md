@@ -275,6 +275,8 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
       tools:
         allow: []             # 非空时仅允许列出的工具
         deny: []              # 永远拒绝，优先级高于 allow
+    log_access:
+      enabled: false          # 默认关闭；开启后才向 MCP 暴露 log_list/log_read/log_search
 
   sync:                       # 用户 Profile YAML 的文件夹 / WebDAV 双向同步（docs/14-config-sync.md）
     enabled: false            # 默认 false
@@ -988,6 +990,8 @@ Profile 可以覆盖全局外观：
       profiles:
         prod-ssh: true
       allow_temporary: false
+    log_access:
+      enabled: false
   ```
 
 规则：
@@ -997,6 +1001,8 @@ Profile 可以覆盖全局外观：
 - MCP Server 默认允许全部读写工具；通过 `permissions.tools.allow`（非空白名单）/`deny` 与 `default` 进一步限制，`deny` 优先。
 
 - `session_access.profiles.<profile_id>` 显式覆盖单会话是否允许 MCP 控制（优先）；否则按 `session_access.groups.<group_id>`（仅显式 `true` 的分组允许，未列出分组默认拒绝）；未分组/临时会话由 `session_access.allow_temporary` 控制（默认拒绝）。内置与 `~/.ssh/config` 导入 Profile 归入保留虚拟分组 `__builtin__`/`__sshconfig__`：在会话绑定页显示但默认拒绝，只有用户显式开启对应虚拟分组或 Profile 后才允许（`allow_temporary` 不自动放行这两类）。
+
+- `log_access.enabled` 默认 `false`：关闭时 `log_list`/`log_read`/`log_search` 从 MCP `tools/list` 隐藏且调用返回 `mcp_log_access_disabled`；开启后仍受权限策略与 Core `session.logs.*` 约束（详见 docs/06）。
 
 - **密钥读取类能力永远硬禁止**：无论权限如何配置，MCP 都不能读取 keychain/`secret://` 明文、密码、passphrase、HTTP Token；`profile_show` 只返回含 `secret://` 引用的原文。
 

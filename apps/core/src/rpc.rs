@@ -431,6 +431,9 @@ fn plugin_decision(request: &Request) -> PluginDecision {
             PluginDecision::Operation("session.snapshot")
         }
         Request::SessionRead { .. } => PluginDecision::Operation("session.read"),
+        Request::SessionLogsList
+        | Request::SessionLogsRead { .. }
+        | Request::SessionLogsSearch { .. } => PluginDecision::Denied("session.logs"),
         Request::SessionInput { .. } => PluginDecision::Operation("session.input"),
         Request::SessionLogging { .. } => PluginDecision::Operation("session.logging"),
         Request::HooksSubscribe { .. } => PluginDecision::Operation("hooks.subscribe"),
@@ -528,6 +531,9 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::PluginStatus { .. } => "plugin.status",
         Request::PluginAction { .. } => "plugin.action",
         Request::SessionRead { .. } => "session.read",
+        Request::SessionLogsList => "session.logs.list",
+        Request::SessionLogsRead { .. } => "session.logs.read",
+        Request::SessionLogsSearch { .. } => "session.logs.search",
         Request::HooksSubscribe { .. } => "hooks.subscribe",
         Request::HooksUnsubscribe => "hooks.unsubscribe",
         Request::SessionHistory { .. } => "session.history",
@@ -1794,6 +1800,41 @@ impl CoreState {
             Request::SessionRead { session_id, max_lines, max_bytes, filter } => {
                 self.session_read(&session_id, max_lines, max_bytes, filter.as_deref()).await
             }
+            Request::SessionLogsList => {
+                let dir = self.session_logs_dir();
+                Response::SessionLogsList(crate::session_logs::list_session_logs(&dir, None))
+            }
+            Request::SessionLogsRead { file, max_lines, strip_ansi } => {
+                let dir = self.session_logs_dir();
+                match crate::session_logs::read_session_log(&dir, &file, max_lines, strip_ansi) {
+                    Ok(result) => Response::SessionLogsRead(result),
+                    Err((code, message)) => error(&code, &message),
+                }
+            }
+            Request::SessionLogsSearch {
+                query,
+                case_sensitive,
+                file,
+                max_matches,
+                context_lines,
+                offset,
+                strip_ansi,
+            } => {
+                let dir = self.session_logs_dir();
+                match crate::session_logs::search_session_logs(
+                    &dir,
+                    &query,
+                    case_sensitive,
+                    file.as_deref(),
+                    max_matches,
+                    context_lines,
+                    offset,
+                    strip_ansi,
+                ) {
+                    Ok(result) => Response::SessionLogsSearch(result),
+                    Err((code, message)) => error(&code, &message),
+                }
+            }
             Request::HooksSubscribe { events, session_id, profile_id } => {
                 let Some(binding) = conn.plugin.as_ref() else {
                     return error(
@@ -2339,6 +2380,13 @@ impl CoreState {
             resolved.input = false;
         }
         resolved
+    }
+
+    /// Directory holding recorded session logs (global logging config, the
+    /// same resolution used when opening a log sink). Read-only query RPCs
+    /// only ever access files below this directory.
+    fn session_logs_dir(&self) -> std::path::PathBuf {
+        self.resolve_session_log(None, false).resolve_dir()
     }
 
     /// Build a deferred session-log sink opener for the native Core logging

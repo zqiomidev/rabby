@@ -1,11 +1,11 @@
 ---
 id: 06-mcp-server
 title: "MCP Server"
-summary: "对外 MCP Server 的 28 个工具、stdio 与内嵌 HTTP、安全配置与权限审计"
+summary: "对外 MCP Server 的 34 个工具、stdio 与内嵌 HTTP、安全配置与权限审计"
 type: spec
 status: current
 order: 6
-updated: 2026-12-29
+updated: 2027-01-01
 ---
 
 # MCP Server
@@ -165,9 +165,15 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 | `session.resize` | `session_resize` | `session resize` | 写 |
 | `session.snapshot` | `session_snapshot` | `session snapshot` | 读 |
 | `session.wait` | `session_wait` | `session wait` | 读 |
+| `session.read` | `session_read` | `session read` | 读 |
+| `session.history` | `session_history` | `session history` | 读 |
+| `session.stats` | `session_stats` | `session stats` | 读 |
+| `session.logs.list` | `log_list` | `logs` | 读 |
+| `session.logs.read` | `log_read` | `logs` | 读 |
+| `session.logs.search` | `log_search` | `logs` | 读 |
 | `command.run` | `command_run` | `command run` | 写 |
 
-上表 16 项为 CLI 与 MCP 一致的 canonical operations；CLI 另有管理/本地命令（`daemon mcp <status|start|stop|restart>`、`profile create/delete/import`、`session stats/history/read/open-dir/snapshot --format/stream`、`attach`、`plugin ...`、`logs`、`gui`、`secret ...`）不属于 MCP canonical 工具目录，其中 Core 相关命令同样经 `core-client` 固定 `source=cli`，不改变上述 16 项一致的表述。CLI 默认输出人类文本，`--json` 输出与 MCP 一致的 DTO/错误码 JSON。
+上表 22 项为 CLI 与 MCP 一致的 canonical operations；CLI 另有管理/本地命令（`daemon mcp <status|start|stop|restart>`、`profile create/delete/import`、`session open-dir/snapshot --format/stream`、`attach`、`plugin ...`、`gui`、`secret ...`）不属于 MCP canonical 工具目录，其中 Core 相关命令同样经 `core-client` 固定 `source=cli`，不改变上述 22 项一致的表述。CLI 默认输出人类文本，`--json` 输出与 MCP 一致的 DTO/错误码 JSON。
 
 公共参数约定（CLI/ MCP 相同语义）：
 
@@ -182,14 +188,16 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 
 - `terminal_status`：Core 版本、uptime、会话数。
 - `profile_*`：仅经 Core Registry；`profile_show` 返回原始 Profile 文本（其中仅含 `secret://` 引用，绝无明文秘密）；诊断含行列。
-- `session_open`：按 Profile 打开 Local PTY / SSH / WSL / Serial / Telnet 会话；成功后自动成为聚焦会话并作为本 MCP Server 的默认会话。`background: true` 时不修改 Core focused session、不激活 GUI 标签/输入焦点，也不替换本 MCP Server 本地默认会话（需显式 `session_id` 访问；`--profile --background` 启动时仍把该会话设为服务默认）。
+- `session_open`：按 Profile 打开 Local PTY / SSH / WSL / Serial / Telnet 会话；成功后自动成为 Core 聚焦会话并作为本 MCP Server 的默认会话。`background: true` 时不修改 Core focused session、不激活 GUI 标签/输入焦点，也不替换本 MCP Server 本地默认会话（需显式 `session_id` 访问，或同时传 `remember: true` 把该后台会话记为本服务默认；`--profile --background` 启动时仍把该会话设为服务默认）。
 - `session_focus`：设置/查询 Core 当前聚焦会话（`session_id` 可选；省略即查询）。未知会话返回 `not_found`。显式聚焦始终生效，不受 `background` 影响。
 - `session_reconnect`：同会话原地重连（local PTY/SSH/WSL/Serial/Telnet 均支持），保留同一 `session_id`、终端输出/滚动历史与 `seq`；已连接时幂等返回，重连中重复调用合并为一次尝试；失败进入 `Failed` 可再次重试；错误不含秘密。
 - `session_logging`：查询或实时开关会话日志录制（`enabled` 省略=查询；true=开始、false=停止），写入安全会话日志目录（复用 `rabby-logging`；默认不记录输入；任何日志/错误不出现秘密/Token）。
+- `session_read` / `session_history` / `session_stats`：有界的只读会话视图。`session_read` 只返回可见网格尾部（默认 50 行 / 8 KiB，上限 200 行 / 64 KiB；`filter` 只匹配可见屏）；`session_history` 返回可见屏之上的滚动历史（默认 200 行，上限 2000 行，支持子串 `filter`）；`session_stats` 只返回输入/输出/控制计数，不含终端内容。三者均接受 `background` 且不修改焦点。
+- `log_list` / `log_read` / `log_search`：只读查询已录制的会话日志（`session.logs.list/read/search`）。默认关闭：只有 `global.mcp_server.log_access.enabled: true` 时才在 `tools/list` 公布并允许调用，否则隐藏且返回 `mcp_log_access_disabled`。`file` 必须是 Core 解析的会话日志目录内的相对路径（仅 `.log`/`.log.gz`，禁止绝对路径、`..`、隐藏文件与符号链接逃逸）；默认剥离 ANSI/OSC 控制序列；读取/搜索受最大行数、字节数、匹配数、上下文与总扫描量上限约束。日志内容可能包含程序输出，启用方需自行评估敏感信息暴露，权限策略仍对三个工具生效。
 - `session_close`：关闭会话；关闭聚焦会话时 Core 自动回退到剩余已连接/存在会话，最后一个关闭后焦点清空。关闭非聚焦会话在 `background` 模式下不改变焦点。
 - `session_input`：写入终端字节；`source = mcp`；支持 `target` 与会话路由；省略 `session_id` 默认发往服务默认/聚焦会话。`background: true` 保证不改变 Core 焦点与 GUI 标签（输入本身从不聚焦；建议显式 `session_id`）。
 - `session_snapshot` / `session_wait` / `session_resize` / `session_list`：返回可见网格文本/元数据或等待匹配文本；只读或非聚焦操作，任何模式下都不改变 Core focused session / GUI 活动标签；相关工具接受 `background` 参数（与 CLI 全局 `--background` 一致）。`session_snapshot` 支持 `format=json` 与结构化 `lines`/`styles`；超时返回 `wait_timeout`，取消返回 `cancelled`（MCP 传输层按规范可能丢弃已取消请求的响应体）。
-- `session_wait` 采用**事件订阅等待**：先查一次 snapshot，再用独立可见性过滤连接监听 `terminalDelta`/`terminalResync`，仅在事件唤醒时重新取 snapshot 判断匹配（加 deadline 最终检查）；`interval_ms` 仅在事件连接建立失败时作为降级轮询间隔（默认 100ms），不再固定 100ms 全视口轮询。
+- `session_wait` 采用**事件订阅等待**：先查一次 snapshot，再用独立可见性过滤连接监听 `terminalDelta`/`terminalResync`，仅在事件唤醒时重新取 snapshot 判断匹配（加 deadline 最终检查）；`interval_ms` 仅在事件连接建立失败时作为降级轮询间隔（默认 100ms），不再固定 100ms 全视口轮询。除 `text` 外返回 `matched_line`、匹配位置上下各 `context_lines` 行的 `context`（默认 3，最大 20）与 `source`（`screen` 或 `history`）：当目标文本滚出可见屏但仍在最近滚动历史（约 1000 行）中、且在等待开始前的历史基线中不存在时，通过历史回退匹配（`source: "history"`）；等待开始前已存在的历史文本不会误匹配。
 - 超时/取消实现：`core-client` 每次 IPC 请求默认 60s 超时（`ipc_timeout`，附 `timeout_ms`），避免 Core 卡死拖住工具调用；`session_wait` 的等待由 rmcp `CancellationToken` 驱动协作取消（取消/超时前中止事件等待并关闭事件连接），取消只停止等待，不撤销已发送到终端的输入。
 - `command_run`：校验参数、按目标 Shell 转义、写入会话并记录审计；`source = mcp`。`background: true` 时不改变 Core 焦点 / GUI 标签（路由仍按 `target`/`session_id` 或服务默认解析）。
 - 任何工具失败不得 panic；连接 Core 失败/请求错误均转换为结构化 tool error。
@@ -203,25 +211,26 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 - 绕过 Core 直接访问文件系统、PTY、SSH 或修改 Core 内部状态。
 - 其他未登记在操作目录中的隐藏后门工具。
 
-`profile_show`/`profile_read` 返回的 Profile 原文只包含 `secret://` 引用，这是允许的；任何 secret 解析 API 不在 MCP Tool 目录中。
+`profile_show` 返回的 Profile 原文中 `secret://` 引用保留（不是秘密），任何明文秘密字段（如 `token_secret`/`password`）一律替换为 `"***REDACTED***"` 并在 `redacted_fields` 列出；任何 secret 解析 API 不在 MCP Tool 目录中。
 
 ### 5.4 完整 MCP 工具接口
 
-所有工具结果均为 JSON；失败时 `isError=true`，正文为 `{ "code": "...", "message": "...", ...extra }`。参数 `snake_case`、未知字段直接拒绝（`invalid_argument`）。共 28 个工具（含 10 个 `sftp_*` 与 2 个 `scp_*`），CLI 与 MCP 共用 `crates/core-client`。会话结果包含 Core 解析的 `display_name`（可重复，仅展示）与显式 `alias`；所有会话定位/工具参数仍只使用不可变 `session_id`（`session.rename` 为 Core RPC，供 GUI 标签重命名使用，不新增 MCP 工具）。
+所有工具结果均为 JSON；失败时 `isError=true`，正文为 `{ "code": "...", "message": "...", ...extra }`。参数 `snake_case`、未知字段直接拒绝（`invalid_argument`）。共 34 个工具（含 10 个 `sftp_*`、2 个 `scp_*` 与 3 个默认隐藏的 `log_*`；未开启日志内容访问时 `tools/list` 返回 31 个），CLI 与 MCP 共用 `crates/core-client`。所有工具都带 MCP `annotations`（`title` 与 `readOnlyHint` 等）。会话结果包含 Core 解析的 `display_name`（可重复，仅展示）与显式 `alias`；所有会话定位/工具参数仍只使用不可变 `session_id`（`session.rename` 为 Core RPC，供 GUI 标签重命名使用，不新增 MCP 工具）。
 
 #### 5.4.1 会话焦点（focus）规则
 
 "会话应该聚焦在什么地方"在 Rabby 中由 **Core 的聚焦会话（focused/active session）**统一决定，而不是由各客户端猜测：
 
-1. `session_open` 成功后，新会话自动成为 Core 聚焦会话（GUI 打开新标签、CLI `session open`、MCP `session_open` 一致）；**`background: true` 时例外：不自动聚焦、不切换 GUI 活动标签、不改变 MCP Server 本地默认会话**。
+1. `session_open` 成功后，新会话自动成为 Core 聚焦会话（GUI 打开新标签、CLI `session open`、MCP `session_open` 一致）；**`background: true` 时例外：不自动聚焦、不切换 GUI 活动标签、不改变 MCP Server 本地默认会话（除非同时传 `remember: true`，此时仅记为服务默认会话，仍不改变 Core 焦点/GUI）**。
 2. `session_focus { session_id }` 显式设置焦点；`session_list` 返回 `focused_session_id`，`session_focus {}` 查询当前焦点。显式 focus 始终生效，即使服务端/命令启用 background。
-3. 省略 `session_id` 的工具调用解析顺序：**显式 `session_id` > 本 MCP Server 默认会话（`--profile` / 最近一次 `session_open` / `session_focus`）> Core 当前聚焦会话**；都没有则 `invalid_argument`。
+3. 省略 `session_id` 的工具调用解析顺序：**显式 `session_id` > 本 MCP Server 默认会话（`--profile` / `session_open`（含 `remember: true` 的后台打开） / 显式 `session_focus`）> Core 当前聚焦会话**；都没有则 `invalid_argument`。`background: true` 时**不回退到 Core 当前聚焦会话**：必须显式提供 `session_id` 或已有服务默认会话，否则返回 `invalid_argument`（避免后台调用误写用户当前 GUI 焦点会话）。
 4. `target: "active"`（`session_input` / `command_run`）与省略 `session_id` 使用同一焦点；`target: "all-splits"` 仍发送到所有已连接会话；显式 `session:<id>` 不受焦点影响。
 5. 关闭聚焦会话时，Core 自动回退到剩余已连接会话（否则剩余第一个会话）；最后一个会话关闭后焦点清空（`focused: false, session_id: null`）。聚焦状态是运行时状态，不写入 Profile / runtime state 文件。
 6. GUI 切换活动标签时同步 Core 焦点（`session.focus`），因此外部 Agent 的 `target: active` 会跟随 GUI 当前标签；GUI 关闭标签同样触发回退。
 7. CLI：`rabby session focus [SESSION_ID]` 设置/查询；`rabby session list` 输出 `focused_session_id`；`--target active` 与 `command run` 默认目标遵循同一焦点。
-8. `session_reconnect` / `session_logging` 同样遵循“显式 `session_id` > 默认会话 > Core 聚焦会话”解析；重连不创建新会话/新标签，失败保留会话可重试。
-9. **后台/非聚焦模式（CLI/MCP 一致）**：CLI 全局 `--background`（`rabby --background session open ...` 或放在子命令后）、MCP 工具参数 `background`（默认 `false`，未知字段拒绝）以及 MCP Server `--background` 默认；`background=true` 时 `session_open`/`session_input`/`command_run`/`session_snapshot`/`session_wait`/`session_resize`/`session_close` 均不得修改 Core focused session、不得触发 GUI active tab/输入焦点切换或系统焦点变化；`session_focus` 为显式操作仍按调用生效。Core 不回显/不信任调用方 `source`。
+8. `session_reconnect` / `session_logging` / `session_read` / `session_history` / `session_stats` 同样遵循“显式 `session_id` > 默认会话 > Core 聚焦会话”解析（`background: true` 时见规则 3）；重连不创建新会话/新标签，失败保留会话可重试。
+9. **后台/非聚焦模式（CLI/MCP 一致）**：CLI 全局 `--background`（`rabby --background session open ...` 或放在子命令后）、MCP 工具参数 `background`（默认 `false`，未知字段拒绝）以及 MCP Server `--background` 默认；`background=true` 时 `session_open`/`session_input`/`command_run`/`session_snapshot`/`session_wait`/`session_read`/`session_history`/`session_stats`/`session_resize`/`session_close` 均不得修改 Core focused session、不得触发 GUI active tab/输入焦点切换或系统焦点变化；`session_focus` 为显式操作仍按调用生效。Core 不回显/不信任调用方 `source`。
+10. 本 MCP Server 的默认会话只由 `--profile`、`session_open`（前台或 `remember: true`）与显式 `session_focus { session_id }` 更新；`session_list` 与 `session_focus {}` 查询不会把 Core 聚焦会话暗中收编为默认会话，`session_close` 仅在关闭的是当前默认会话时清除默认。
 
 #### 5.4.2 工具清单与参数
 
@@ -229,10 +238,10 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 | --- | --- | --- |
 | `terminal_status` | 无 | `version`, `uptime_seconds`, `session_count`, `protocol_version`, `capabilities`, `core_socket` |
 | `profile_list` | 无 | `profiles[]`: `id`, `name`, `kind`, `favorite`, `diagnostic_error_count`, `diagnostic_warning_count` |
-| `profile_show` | `id*` | `profile`: `id`, `path`, `format`(=`yaml`), `revision`, `content`（仅含 `secret://` 引用） |
+| `profile_show` | `id*` | `profile`: `id`, `path`, `format`(=`yaml`), `revision`, `content`（`secret://` 引用保留，明文秘密值替换为 `***REDACTED***`）；有脱敏时附 `redacted_fields[]` |
 | `profile_validate` | `id*` | `diagnostics[]`: `severity`, `code`, `message`, `file`, `start_line/start_column/end_line/end_column`, `pointer` |
-| `profile_save` | `id*`, `expected_revision*`, `content*` | `saved: true`, `id`, `revision`（旧 revision 返回 `revision_conflict`） |
-| `session_open` | `profile_id*`, `background` | `session_id`, `profile_id`, `state`, `connection_type`, `profile_revision`, `display_name`, `alias` |
+| `profile_save` | `id*`, `expected_revision*`, `content*` | `saved: true`, `id`, `revision`（旧 revision 返回 `revision_conflict`；`id: global` 返回 `profile_save_forbidden`） |
+| `session_open` | `profile_id*`, `background`, `remember` | `session_id`, `profile_id`, `state`, `connection_type`, `profile_revision`, `display_name`, `alias` |
 | `session_list` | 无 | `sessions[]`: `id`, `profile_id`, `state`, `connection_type`, `profile_revision`, `recording`, `display_name`, `alias`；`focused_session_id` |
 | `session_focus` | `session_id`（省略=查询） | `focused`, `session_id`, `session`（存在时含会话信息） |
 | `session_reconnect` | `session_id`（省略=默认/聚焦） | `accepted`, `session`（含 `id`, `state`, `recording` 等；同一 id/历史保留） |
@@ -241,7 +250,13 @@ MCP Tools 与 CLI **不是两套接口**：两者都是 `crates/core-client`（�
 | `session_input` | `data` 或 `base64` 二选一；`session_id`, `target`, `append_cr`, `background` | `sent: true`, `session_id`, `target`, `bytes`, `source: "mcp"` |
 | `session_resize` | `cols*`, `rows*`；`session_id`, `pixel_width`, `pixel_height`, `background` | `resized: true`, `session_id`, `cols`, `rows`, `pixel_width`, `pixel_height` |
 | `session_snapshot` | `session_id`, `format`(`text`默认/`json`), `background` | `session_id`, `seq`, `revision`, `cols`, `rows`, `cursor{row,column}`, `text`；`format=json` 额外含 `lines`/`styles`；同时返回 second text content 便于 Agent 直接读取屏幕 |
-| `session_wait` | `text*`；`session_id`, `timeout_ms`(默认10000), `interval_ms`(默认100), `background` | `matched: true`, `session_id`, `seq`, `revision`, `text`；超时 `wait_timeout`，客户端取消 `cancelled` |
+| `session_wait` | `text*`；`session_id`, `timeout_ms`(默认10000), `interval_ms`(默认100), `context_lines`(默认3, 最大20), `background` | `matched: true`, `session_id`, `seq`, `revision`, `text`, `matched_line`, `context[]`, `source`(`screen`/`history`)；超时 `wait_timeout`，客户端取消 `cancelled` |
+| `session_read` | `session_id`, `max_lines`(默认50, 最大200), `max_bytes`(默认8192, 最大65536), `filter`(最大256字节), `background` | `session_id`, `seq`, `text`, `line_count`, `byte_len`, `truncated`（只读可见网格；`filter` 只过滤可见屏） |
+| `session_history` | `session_id`, `max_lines`(默认200, 最大2000), `filter`(最大256字节), `background` | `session_id`, `seq`, `revision`, `cols`, `total_lines`, `line_count`, `truncated`, `text`（可见屏之上的滚动历史，按最旧→最新输出） |
+| `session_stats` | `session_id`, `background` | `session_id`, `stats{input_bytes, output_bytes, control_events, oob_events, oob_bytes}`（仅计数，无终端内容） |
+| `log_list` | 无 | `dir`, `exists`, `files[]`: `name`(相对路径), `bytes`, `modified_ms`；`truncated`（只返回元数据；需开启 `log_access`） |
+| `log_read` | `file*`(相对日志路径，`.log`/`.log.gz`), `max_lines`(默认200, 最大2000), `strip_ansi`(默认true) | `file`, `lines[]`: `line`(1-based), `text`；`text`, `line_count`, `total_lines`, `truncated`；同时返回 second text content 便于 Agent 直接读取 |
+| `log_search` | `query*`(最大512字节), `case_sensitive`(默认false), `file`, `max_matches`(默认50, 最大500), `context_lines`(默认0, 最大20), `offset`, `strip_ansi`(默认true) | `dir`, `query`, `matches[]`: `file`, `line`, `text`, `before[]`, `after[]`；`scanned_files`, `scanned_bytes`, `truncated`, `next_offset`（新文件优先） |
 | `command_run` | `profile_id*`, `command_id*`；`args{k:v}`, `session_id`, `target`, `background` | `sent: true`, `profile_id`, `command_id`, `target`, `source: "mcp"` |
 | `sftp_open` | `session_id`（省略=默认/聚焦） | `session_id`, `path`, `files[]`（`name`, `path`, `is_dir`, `is_symlink`, `size`, `modified`, `mode`, `mode_string`） |
 | `sftp_close` | `session_id`（省略=默认/聚焦） | `ok: true` |
@@ -288,7 +303,8 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
 ```
 
 - 若磁盘已被其他客户端/GUI 修改，`profile_save` 返回 `revision_conflict`，不会覆盖；重新 `profile_show` 合并后再保存。
-- `profile_save` 只保存已存在的 Profile（新建请在 GUI/CLI `profile import` 完成）。
+- `profile_save` 只保存已存在的非 `global` Profile（新建请在 GUI/CLI `profile import` 完成）。`global` Profile 保存 MCP 权限、会话访问与 HTTP Token，禁止经 MCP 修改（返回 `profile_save_forbidden`），请在设置界面或 CLI 中编辑。
+- `profile_show` 返回前会脱敏明文秘密字段（`token_secret`/`password`/`passphrase`/`*_secret` 等替换为 `***REDACTED***` 并在 `redacted_fields` 列出），`secret://` 引用保持原样。
 - 保存后 Core 通过 `profile.changed` 事件让 GUI 与后续会话使用新内容；秘密字段仍只允许 `secret://` 引用，明文值不会出现在读取/保存/错误中。
 
 #### 5.4.4 一整串调用示例（打开→聚焦→编辑→输入输出→关闭）
@@ -311,13 +327,15 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
 | `code` | 触发场景 |
 | --- | --- |
 | `invalid_argument` | 缺少必填参数、未知字段、空字符串、`data`/`base64` 同时提供或都缺失、非法 `target`、无焦点且未给 `session_id` |
-| `not_found` | Profile 或 Session 不存在（含 `session_focus`/`session_reconnect`/`session_logging` 未知会话、已关闭会话） |
+| `not_found` | Profile 或 Session 不存在（含 `session_focus`/`session_reconnect`/`session_logging` 未知会话、已关闭会话），或 `log_read`/`log_search` 指定的日志文件不存在 |
 | `revision_conflict` | `profile_save` 的 `expected_revision` 过期 |
+| `profile_save_forbidden` | 试图通过 MCP `profile_save` 修改 `global` Profile |
 | `wait_timeout` | `session_wait` 在 `timeout_ms` 内未匹配到文本（附 `session_id`/`text`/`timeout_ms`） |
 | `cancelled` | 客户端通过 `notifications/cancelled` 取消 `session_wait` |
 | `session_not_connected` | 会话处于断线/重连中，输入被拒绝 |
 | `core_unavailable` | Core 未运行或不可达（MCP Server 不会自行拉起 Core） |
 | `mcp_tool_not_allowed` | 被 `global.mcp_server.permissions` 的 `deny`/白名单/`default: deny` 拒绝或秘密类工具硬禁止 |
+| `mcp_log_access_disabled` | 未开启 `global.mcp_server.log_access.enabled` 时调用 `log_list`/`log_read`/`log_search`（三个工具同时从 `tools/list` 隐藏） |
 | `mcp_server_disabled` / `mcp_transport_disabled` | 全局配置关闭 MCP Server 或当前传输未启用 |
 | `mcp_http_token_required` / `mcp_http_token_unavailable` | HTTP 缺少 `token_secret` / `secret://` 引用在 keychain 中无法解析（嵌入式状态 `failed`，不崩溃软件） |
 | `mcp_http_config_invalid` / `mcp_http_non_loopback_not_allowed` | 安全配置非法（CIDR/Host/Origin/限额越界等） / 非 loopback 绑定未显式 `allow_non_loopback: true` |
@@ -366,6 +384,8 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
         max_concurrent_requests: 32
         request_timeout_ms: 120000
         rate_limit_per_minute: 0
+    log_access:
+      enabled: false          # 默认 false；开启后 MCP 可 list/read/search 已录制的会话日志
     permissions:
       default: allow          # allow | deny；默认 allow（仅读写工具，密钥永远禁止）
       tools:
@@ -380,6 +400,7 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
 - 完整字段默认值、校验规则与诊断码见 `03-profile-spec.md` §12 / §12.1。
 
 - 权限以 MCP Tool 名（见 §5.1）配置；也接受 canonical operation 名，二者等价。
+- 日志内容访问为独立开关：`log_access.enabled` 默认 `false`，此时 `log_list`/`log_read`/`log_search` 不出现在 `tools/list` 中且调用返回 `mcp_log_access_disabled`（即使权限允许）；开启后仍受 `permissions` 与 Core 侧 `session.logs.*` 权限双重约束。日志读取只接受会话日志目录内的相对路径，拒绝绝对路径、`..`、隐藏文件、符号链接逃逸与非 `.log`/`.log.gz` 文件。
 - 会话级访问控制独立于工具权限：`session_access.profiles` 覆盖单会话，其次 `session_access.groups`（仅显式为 `true` 的分组允许，未列出默认拒绝），未分组/内置/临时会话由 `allow_temporary` 决定（默认拒绝）；被拒绝时返回 `mcp_session_not_allowed`。
 - 每次调用在 MCP Server 侧和共享操作层做双重校验（defense in depth）；Core 仍保留自身权限与审计。
 - 权限配置来自 Core 返回的 `global` Profile；`ServerContext` 按 Core Profile revision 缓存解析后的 `mcp_server` 设置与 Profile 绑定组：每次工具调用只查轻量 `profile.revision`，revision 不变则复用缓存（不传 Profile 正文、不重复 YAML 解析），revision 变化（`profile.save`/外部编辑）时立即重新读取并解析，无需重启 MCP Server。
@@ -397,12 +418,14 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
 ## 8. 验收标准
 
 1. 真实 MCP 客户端（`rmcp` 客户端或 JSON-RPC 规范握手）可完成 `initialize` → `tools/list` → `tools/call`，stdio 与 Streamable HTTP 均可工作。
-2. 28 个 canonical operations 均可经 MCP 调用并返回与 CLI 一致的结构/错误码；共享操作层测试证明参数与语义一致。
+2. 34 个 canonical operations 均可经 MCP 调用并返回与 CLI 一致的结构/错误码；共享操作层测试证明参数与语义一致。
 2.1 会话焦点：`session_open` 自动聚焦、`session_focus` 设置/查询、`session_list` 报告焦点、省略 `session_id`/`target=active` 跟随焦点、关闭聚焦会话回退、最后关闭清空；CLI、MCP、GUI（活动标签）行为一致，且有 core e2e、MCP e2e 与 GUI 实机 e2e 覆盖。
 2.2 会话重连/录制：`session_reconnect` 保留同一 `session_id`/历史、幂等合并重复调用、失败可重试；`session_logging` 实时开关真实写入安全日志且不泄露秘密；CLI/MCP/GUI 共用 Core RPC，有 core e2e、MCP e2e 与 GUI 实机 e2e 覆盖。
-2.3 后台/非聚焦模式：CLI `--background`、MCP 工具 `background` 与 `--background` 默认下，`session_open`/`session_input`/`command_run`/只读查询/关闭不改变 `focused_session_id`、不切换 GUI 活动标签/输入焦点且不抢系统焦点；`session_focus` 显式调用仍生效；CLI/MCP 参数、行为、错误码一致，Core/MCP stdio e2e 与 GUI 实机检查覆盖（GUI 探针检查 active session 保持、OS foreground 仍为 GUI 窗口）。
+2.3 后台/非聚焦模式：CLI `--background`、MCP 工具 `background` 与 `--background` 默认下，`session_open`/`session_input`/`command_run`/只读查询/关闭不改变 `focused_session_id`、不切换 GUI 活动标签/输入焦点且不抢系统焦点；`background: true` 且无显式 `session_id`/服务默认会话时不得回退到 Core 聚焦会话，直接返回 `invalid_argument`；`session_focus` 显式调用仍生效；CLI/MCP 参数、行为、错误码一致，Core/MCP stdio e2e 与 GUI 实机检查覆盖（GUI 探针检查 active session 保持、OS foreground 仍为 GUI 窗口）。
+2.4 读取与会话历史：`session_read` 只读可见网格尾部、`session_history` 返回滚动历史、`session_stats` 只返回计数；`session_wait` 返回 `matched_line`/`context`/`source`，目标文本滚出可见屏且为等待开始后新产生时经滚动历史回退匹配（`source: "history"`），基线中已存在的旧文本不误匹配。
+2.5 日志检索与安全：`log_access` 关闭时三个日志工具隐藏在 `tools/list` 外并返回 `mcp_log_access_disabled`，开启后 `log_list`/`log_read`/`log_search` 可列出、读取（默认剥离 ANSI、支持 `.log.gz`、有界尾读）和搜索（大小写开关、上下文、分页、扫描上限）且拒绝路径穿越；`profile_show` 对明文秘密脱敏并报告 `redacted_fields`，`profile_save` 拒绝修改 `global`。
 3. HTTP 无 Token/错 Token 返回 401；正确 Token 成功；Token 不出现在日志/响应/`daemon status` 中。
-3.1 嵌入式监听：`auto_start: true` 后 Core 启动/热更新即监听，真实 MCP 握手 → `tools/list`（28 工具）→ `tools/call`（含会话 I/O `source=mcp`）成功；Token 缺失/不可解析 `failed` 且 Core 不崩溃；端口占用/非法配置安全停止并记录状态；Core 退出释放端口；`--no-mcp-autostart` / `RABBY_NO_MCP_AUTOSTART` 可临时禁用；stdio 与外部 `--transport http` 不回归。
+3.1 嵌入式监听：`auto_start: true` 后 Core 启动/热更新即监听，真实 MCP 握手 → `tools/list`（34 工具；未开启 `log_access` 时 31 个）→ `tools/call`（含会话 I/O `source=mcp`）成功；Token 缺失/不可解析 `failed` 且 Core 不崩溃；端口占用/非法配置安全停止并记录状态；Core 退出释放端口；`--no-mcp-autostart` / `RABBY_NO_MCP_AUTOSTART` 可临时禁用；stdio 与外部 `--transport http` 不回归。
 3.2 HTTP 安全：IP 默认仅 loopback、CIDR allow/deny 与 deny 优先、可信代理默认不信任 XFF、Host/Origin 拒绝（400/403 不泄露策略）、请求体超限 413、并发 503、超时 408、限速 429、权限 deny 热更新生效、禁配/非法配置热停止；修改 `global.yaml` 后热启停/重绑端口/刷新规则无需重启 Core。
 4. 权限测试：默认允许读写；`deny` 覆盖 `allow`；`allow` 白名单生效；`default: deny` 生效；任何配置都无法读取密钥值。
 5. 输入工具审计 `source=mcp`，`session.input`/`command.run` 经 Core 单一入口生效；本地 PTY/SSH 真实会话验证打开、输入、wait、snapshot、resize、close。

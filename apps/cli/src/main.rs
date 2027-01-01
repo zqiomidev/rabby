@@ -29,6 +29,7 @@ use rabby_core_client::{
     SessionFocusParams, SessionHistoryParams, SessionInputParams, SessionLoggingParams,
     SessionOpenParams, SessionReadParams, SessionReconnectParams, SessionResizeParams,
     SessionSnapshotParams, SessionStatsParams, SessionWaitParams, SnapshotFormat, StreamOutcome,
+    LogReadParams, LogSearchParams,
 };
 use rabby_protocol::{ClientSource, Event, McpServerStatus, SessionState};
 use serde_json::{json, Map, Value};
@@ -230,12 +231,59 @@ enum ScpCommands {
 
 #[derive(Debug, Args)]
 struct LogsArgs {
-    /// Session log directory (defaults to the standard sessions log directory)
+    /// Search or read recorded session logs (omit to list log file metadata)
+    #[command(subcommand)]
+    command: Option<LogsCommand>,
+    /// Session log directory (defaults to the standard sessions log directory; list only)
     #[arg(long, value_name = "DIR")]
     dir: Option<PathBuf>,
     /// Maximum number of log files to list (clamped to 500)
     #[arg(long, default_value_t = 100)]
     limit: usize,
+}
+
+#[derive(Debug, Subcommand)]
+enum LogsCommand {
+    /// Search recorded session logs for a plain substring (newest files first)
+    Search(LogsSearchArgs),
+    /// Read the tail of one recorded session log file
+    Read(LogsReadArgs),
+}
+
+#[derive(Debug, Args)]
+struct LogsSearchArgs {
+    /// Plain substring to search for (1-512 bytes)
+    query: String,
+    /// Match case-sensitively
+    #[arg(long)]
+    case_sensitive: bool,
+    /// Restrict the search to one log file (relative path from `rabby logs`)
+    #[arg(long)]
+    file: Option<String>,
+    /// Maximum matches to return (1-500)
+    #[arg(long)]
+    max_matches: Option<u32>,
+    /// Context lines before/after each match (0-20)
+    #[arg(long, default_value_t = 0)]
+    context_lines: u32,
+    /// Pagination offset into the match list
+    #[arg(long, default_value_t = 0)]
+    offset: u32,
+    /// Keep ANSI/control sequences in returned text
+    #[arg(long)]
+    keep_ansi: bool,
+}
+
+#[derive(Debug, Args)]
+struct LogsReadArgs {
+    /// Log file path relative to the session log directory (e.g. local-cmd-s-1.log)
+    file: String,
+    /// Maximum newest lines to return (1-2000)
+    #[arg(long)]
+    max_lines: Option<u32>,
+    /// Keep ANSI/control sequences in returned text
+    #[arg(long)]
+    keep_ansi: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -525,6 +573,9 @@ struct WaitArgs {
     /// Poll interval in milliseconds
     #[arg(long, default_value_t = 100)]
     interval_ms: u64,
+    /// Surrounding lines returned in `context` (0-20)
+    #[arg(long, default_value_t = 3)]
+    context_lines: u32,
 }
 
 #[derive(Debug, Args)]
@@ -679,10 +730,17 @@ fn run(cli: Cli, out: Output) -> i32 {
             Ok(()) => 0,
             Err(error) => fail(&error, out.json),
         },
-        // `logs` is a native built-in CLI command (read-only log metadata).
-        Commands::Logs(args) => match run_logs_command(&args, out) {
-            Ok(()) => 0,
-            Err(error) => fail(&error, out.json),
+        // `logs` (no subcommand) is a local metadata-only command; `logs
+        // search|read` query recorded logs through Core (shared operation layer).
+        Commands::Logs(args) => match args.command {
+            None => match run_logs_command(&args, out) {
+                Ok(()) => 0,
+                Err(error) => fail(&error, out.json),
+            },
+            Some(command) => match run_logs_query_command(socket.as_deref(), command, out) {
+                Ok(()) => 0,
+                Err(error) => fail(&error, out.json),
+            },
         },
         // `attach` stays an interactive terminal view; it never emits JSON.
         other => match run_core_command(socket.as_deref(), other, background, out) {
@@ -1177,6 +1235,45 @@ fn run_logs_command(args: &LogsArgs, output: Output) -> Result<(), ClientError> 
         }
     });
     output.emit(&value, human::render_logs)
+}
+
+/// `logs search|read`: read-only queries over Core-resolved session logs.
+fn run_logs_query_command(
+    socket_explicit: Option<&str>,
+    command: LogsCommand,
+    output: Output,
+) -> Result<(), ClientError> {
+    let endpoint = ensure_core_endpoint(socket_explicit)?;
+    let socket = endpoint.socket;
+    let mut client = BlockingClient::connect(&socket, ClientSource::Cli)?;
+    match command {
+        LogsCommand::Search(args) => {
+            let result = client.log_search(LogSearchParams {
+                query: args.query,
+                case_sensitive: args.case_sensitive,
+                file: args.file,
+                max_matches: args.max_matches,
+                context_lines: Some(args.context_lines),
+                offset: Some(args.offset),
+                strip_ansi: Some(!args.keep_ansi),
+            })?;
+            output.emit(
+                &json!({"result": "logsSearch", "data": result}),
+                human::render_logs_search,
+            )
+        }
+        LogsCommand::Read(args) => {
+            let result = client.log_read(LogReadParams {
+                file: args.file,
+                max_lines: args.max_lines,
+                strip_ansi: Some(!args.keep_ansi),
+            })?;
+            output.emit(
+                &json!({"result": "logsRead", "data": result}),
+                human::render_logs_read,
+            )
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1700,6 +1797,7 @@ fn run_session_wait(
         text: args.text,
         timeout_ms: Some(args.timeout_ms),
         interval_ms: Some(args.interval_ms),
+        context_lines: Some(args.context_lines),
     })?;
     let value = json!({
         "result": "waitMatched",
@@ -1708,6 +1806,9 @@ fn run_session_wait(
         "seq": result.seq,
         "revision": result.revision,
         "text": result.text,
+        "matched_line": result.matched_line,
+        "context": result.context,
+        "source": result.source,
     });
     output.emit(&value, human::render_wait)
 }

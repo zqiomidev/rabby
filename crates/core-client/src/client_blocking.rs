@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 use rabby_ipc::BlockingConnection;
 use rabby_protocol::{
     ClientSource, CoreMetrics, McpServerStatus, PluginActionResult, PluginStatus, Request,
-    Response, SessionInfo, SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
+    Response, SessionInfo, SessionLogListResult, SessionLogReadResult, SessionLogSearchResult,
+    SessionReadResult, TerminalHistory, TerminalSnapshot, TerminalSnapshotSlice,
 };
 use serde_json::json;
 
@@ -19,14 +20,17 @@ use crate::dto::{
 use crate::error::{unexpected_response, ClientError};
 use crate::params::{
     CommandRunParams, PluginActionParams, PluginStatusParams, ProfileCreateParams, ProfileIdParams,
-    ProfileImportParams, ProfileSaveParams, SessionCloseParams, SessionFocusParams, SessionHistoryParams,
-    SessionInputParams, SessionLoggingParams, SessionOpenParams, SessionReadParams,
-    SessionReconnectParams, SessionRenameParams, SessionResizeParams, SessionSnapshotParams, SessionStatsParams,
-    SessionWaitParams, ScpDownloadParams, ScpUploadParams, SftpCancelParams, SftpDeleteParams,
-    SftpDownloadParams, SftpPathParams, SftpRenameParams, SftpSessionParams, SftpUploadParams,
+    LogReadParams, LogSearchParams, ProfileImportParams, ProfileSaveParams, SessionCloseParams,
+    SessionFocusParams, SessionHistoryParams, SessionInputParams, SessionLoggingParams,
+    SessionOpenParams, SessionReadParams, SessionReconnectParams, SessionRenameParams,
+    SessionResizeParams, SessionSnapshotParams, SessionStatsParams, SessionWaitParams,
+    ScpDownloadParams, ScpUploadParams, SftpCancelParams, SftpDeleteParams, SftpDownloadParams,
+    SftpPathParams, SftpRenameParams, SftpSessionParams, SftpUploadParams,
 };
-use crate::snapshot::{snapshot_payload, snapshot_text};
+use crate::snapshot::snapshot_payload;
 use crate::target::target_to_string;
+
+mod wait;
 
 /// Blocking client over one persistent IPC connection.
 ///
@@ -459,6 +463,47 @@ impl BlockingClient {
         }
     }
 
+    /// List recorded session log files (metadata only, `session.logs.list`).
+    pub fn log_list(&mut self) -> Result<SessionLogListResult, ClientError> {
+        match self.call(Request::SessionLogsList)? {
+            Response::SessionLogsList(result) => Ok(result),
+            other => Err(unexpected_response("sessionLogsList", &other)),
+        }
+    }
+
+    /// Bounded ANSI-normalized tail read of one recorded log file.
+    pub fn log_read(&mut self, params: LogReadParams) -> Result<SessionLogReadResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::SessionLogsRead {
+            file: params.file,
+            max_lines: params.max_lines,
+            strip_ansi: params.strip_ansi,
+        })? {
+            Response::SessionLogsRead(result) => Ok(result),
+            other => Err(unexpected_response("sessionLogsRead", &other)),
+        }
+    }
+
+    /// Bounded substring search across recorded log files.
+    pub fn log_search(
+        &mut self,
+        params: LogSearchParams,
+    ) -> Result<SessionLogSearchResult, ClientError> {
+        params.validate()?;
+        match self.call(Request::SessionLogsSearch {
+            query: params.query,
+            case_sensitive: params.case_sensitive,
+            file: params.file,
+            max_matches: params.max_matches,
+            context_lines: params.context_lines,
+            offset: params.offset,
+            strip_ansi: params.strip_ansi,
+        })? {
+            Response::SessionLogsSearch(result) => Ok(result),
+            other => Err(unexpected_response("sessionLogsSearch", &other)),
+        }
+    }
+
     /// Set (`Some`) or clear (`None`) the explicit per-session display alias.
     pub fn session_rename(
         &mut self,
@@ -569,48 +614,6 @@ impl BlockingClient {
         }
     }
 
-    fn wait_snapshot_match(
-        &mut self,
-        params: &SessionWaitParams,
-    ) -> Result<Option<WaitMatch>, ClientError> {
-        match self.call(Request::SessionSnapshot {
-            session_id: params.session_id.clone(),
-        })? {
-            Response::Snapshot(snapshot) => {
-                if snapshot_text(&snapshot).contains(&params.text) {
-                    Ok(Some(WaitMatch {
-                        matched: true,
-                        session_id: snapshot.session_id,
-                        seq: snapshot.seq,
-                        revision: snapshot.revision,
-                        text: params.text.clone(),
-                    }))
-                } else {
-                    Ok(None)
-                }
-            }
-            other => Err(unexpected_response("snapshot", &other)),
-        }
-    }
-
-    fn open_wait_events(&self, session_id: &str, timeout: Duration) -> Option<BlockingConnection> {
-        let connect_timeout = timeout.min(Duration::from_millis(500));
-        if connect_timeout.is_zero() {
-            return None;
-        }
-        let mut conn =
-            BlockingConnection::connect_with_timeout(&self.socket, Some(connect_timeout)).ok()?;
-        match conn.call(Request::SessionSetVisible {
-            session_ids: vec![session_id.to_string()],
-        }) {
-            Ok(Response::Ok) => {
-                conn.set_read_timeout(None);
-                Some(conn)
-            }
-            _ => None,
-        }
-    }
-
     /// Wait until `text` appears in the rendered snapshot (`session.wait`).
     /// Event-driven: a dedicated visibility-filtered connection wakes the
     /// waiter on terminal deltas/resync instead of polling the full viewport
@@ -619,17 +622,31 @@ impl BlockingClient {
     /// cadence only if the event connection cannot be established.
     pub fn session_wait(&mut self, params: SessionWaitParams) -> Result<WaitMatch, ClientError> {
         let options = params.resolve()?;
+        let context = options.context_lines as usize;
         let deadline = Instant::now() + Duration::from_millis(options.timeout_ms);
-        if let Some(matched) = self.wait_snapshot_match(&params)? {
+        if let Some(matched) = self.wait_screen_match(&params, context)? {
             return Ok(matched);
         }
-        let mut events = self.open_wait_events(&params.session_id, deadline.saturating_duration_since(Instant::now()));
-        if events.is_some() {
-            // Close the race between the first snapshot and visibility setup.
-            if let Some(matched) = self.wait_snapshot_match(&params)? {
+        // Old scrollback lines must not satisfy a wait that started later.
+        let (baseline_lines, _, _) = self.wait_history_lines(&params.session_id)?;
+        let history_enabled = !baseline_lines.iter().any(|line| line.contains(&params.text));
+        if history_enabled {
+            if let Some(matched) = self.wait_history_match(&params, context)? {
                 return Ok(matched);
             }
         }
+        let mut events = self.open_wait_events(
+            &params.session_id,
+            deadline.saturating_duration_since(Instant::now()),
+        );
+        if events.is_some() {
+            // Close the race between the first snapshot and visibility setup.
+            if let Some(matched) = self.wait_screen_match(&params, context)? {
+                return Ok(matched);
+            }
+        }
+        let history_interval = Duration::from_millis(options.interval_ms.max(50));
+        let mut last_history_check = Instant::now();
         loop {
             let now = Instant::now();
             if now >= deadline {
@@ -643,15 +660,31 @@ impl BlockingClient {
                         Ok(rabby_protocol::Message::Event(rabby_protocol::Event::TerminalDelta(
                             delta,
                         ))) if delta.session_id == params.session_id => {
-                            if let Some(matched) = self.wait_snapshot_match(&params)? {
+                            if let Some(matched) = self.wait_screen_match(&params, context)? {
                                 return Ok(matched);
+                            }
+                            if history_enabled && last_history_check.elapsed() >= history_interval {
+                                last_history_check = Instant::now();
+                                if let Some(matched) =
+                                    self.wait_history_match(&params, context)?
+                                {
+                                    return Ok(matched);
+                                }
                             }
                         }
                         Ok(rabby_protocol::Message::Event(
                             rabby_protocol::Event::TerminalResync { session_id, .. },
                         )) if session_id == params.session_id => {
-                            if let Some(matched) = self.wait_snapshot_match(&params)? {
+                            if let Some(matched) = self.wait_screen_match(&params, context)? {
                                 return Ok(matched);
+                            }
+                            if history_enabled && last_history_check.elapsed() >= history_interval {
+                                last_history_check = Instant::now();
+                                if let Some(matched) =
+                                    self.wait_history_match(&params, context)?
+                                {
+                                    return Ok(matched);
+                                }
                             }
                         }
                         Ok(_) => {}
@@ -662,14 +695,24 @@ impl BlockingClient {
                 None => {
                     let interval = Duration::from_millis(options.interval_ms);
                     std::thread::sleep(interval.min(remaining));
-                    if let Some(matched) = self.wait_snapshot_match(&params)? {
+                    if let Some(matched) = self.wait_screen_match(&params, context)? {
                         return Ok(matched);
+                    }
+                    if history_enabled {
+                        if let Some(matched) = self.wait_history_match(&params, context)? {
+                            return Ok(matched);
+                        }
                     }
                 }
             }
         }
-        if let Some(matched) = self.wait_snapshot_match(&params)? {
+        if let Some(matched) = self.wait_screen_match(&params, context)? {
             return Ok(matched);
+        }
+        if history_enabled {
+            if let Some(matched) = self.wait_history_match(&params, context)? {
+                return Ok(matched);
+            }
         }
         Err(wait_timeout_error(&params, options.timeout_ms))
     }
@@ -1052,6 +1095,7 @@ mod tests {
             text: "READY".into(),
             timeout_ms: Some(50),
             interval_ms: None,
+            context_lines: None,
         };
         let err = wait_timeout_error(&params, 50);
         assert_eq!(err.code, "wait_timeout");

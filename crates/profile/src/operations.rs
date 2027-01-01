@@ -41,6 +41,12 @@ pub const OPERATIONS: &[OperationInfo] = &[
     OperationInfo { canonical: "session.resize", tool: "session_resize", kind: OperationKind::Write },
     OperationInfo { canonical: "session.snapshot", tool: "session_snapshot", kind: OperationKind::Read },
     OperationInfo { canonical: "session.wait", tool: "session_wait", kind: OperationKind::Read },
+    OperationInfo { canonical: "session.read", tool: "session_read", kind: OperationKind::Read },
+    OperationInfo { canonical: "session.history", tool: "session_history", kind: OperationKind::Read },
+    OperationInfo { canonical: "session.stats", tool: "session_stats", kind: OperationKind::Read },
+    OperationInfo { canonical: "session.logs.list", tool: "log_list", kind: OperationKind::Read },
+    OperationInfo { canonical: "session.logs.read", tool: "log_read", kind: OperationKind::Read },
+    OperationInfo { canonical: "session.logs.search", tool: "log_search", kind: OperationKind::Read },
     OperationInfo { canonical: "command.run", tool: "command_run", kind: OperationKind::Write },
     // SFTP file management (SSH sessions only; docs/15)
     OperationInfo { canonical: "sftp.open", tool: "sftp_open", kind: OperationKind::Read },
@@ -101,16 +107,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_has_exactly_28_unique_operations() {
-        assert_eq!(OPERATIONS.len(), 28);
+    fn catalog_has_exactly_34_unique_operations() {
+        assert_eq!(OPERATIONS.len(), 34);
         let mut canon: Vec<&str> = OPERATIONS.iter().map(|o| o.canonical).collect();
         canon.sort_unstable();
         canon.dedup();
-        assert_eq!(canon.len(), 28);
+        assert_eq!(canon.len(), 34);
         let mut tools: Vec<&str> = OPERATIONS.iter().map(|o| o.tool).collect();
         tools.sort_unstable();
         tools.dedup();
-        assert_eq!(tools.len(), 28);
+        assert_eq!(tools.len(), 34);
     }
 
     #[test]

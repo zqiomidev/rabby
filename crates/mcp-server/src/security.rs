@@ -526,6 +526,7 @@ mod tests {
             http: Some(http),
             permissions: None,
             session_access: None,
+            log_access: None,
         }
     }
 

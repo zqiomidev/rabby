@@ -994,6 +994,74 @@ pub struct SessionReadResult {
     pub truncated: bool,
 }
 
+/// One recorded session log file below the resolved session log root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionLogFile {
+    /// Path relative to the session log root, using `/` separators.
+    pub name: String,
+    pub bytes: u64,
+    /// Last modified time in Unix milliseconds (`0` when unavailable).
+    #[serde(default)]
+    pub modified_ms: u64,
+}
+
+/// Result of `session.logs.list` (metadata only, never file contents).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionLogListResult {
+    pub dir: String,
+    pub exists: bool,
+    pub files: Vec<SessionLogFile>,
+    pub truncated: bool,
+}
+
+/// One normalized line of a session log file (1-based line number).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionLogLine {
+    pub line: u32,
+    pub text: String,
+}
+
+/// Result of `session.logs.read` (bounded, ANSI-normalized tail read).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionLogReadResult {
+    pub file: String,
+    pub lines: Vec<SessionLogLine>,
+    pub text: String,
+    pub line_count: u32,
+    /// Total lines in the file (before tail truncation).
+    pub total_lines: u32,
+    pub truncated: bool,
+}
+
+/// One search match inside a recorded session log file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionLogMatch {
+    pub file: String,
+    pub line: u32,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<SessionLogLine>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<SessionLogLine>,
+}
+
+/// Result of `session.logs.search` (bounded substring search, newest files first).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionLogSearchResult {
+    pub dir: String,
+    pub query: String,
+    pub matches: Vec<SessionLogMatch>,
+    pub scanned_files: u32,
+    pub scanned_bytes: u64,
+    /// True when more matches exist beyond the returned page or a scan limit
+    /// was reached.
+    pub truncated: bool,
+    /// Offset to pass to the next `session.logs.search` call when truncated by
+    /// pagination.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<u32>,
+}
+
 /// Hook event envelope pushed to plugin/SDK subscriptions (docs/10 §5, §7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HookEvent {
@@ -1191,6 +1259,41 @@ pub enum Request {
         session_id: String,
         #[serde(default)]
         enabled: Option<bool>,
+    },
+    /// List recorded session log files (metadata only; docs/08 §5).
+    SessionLogsList,
+    /// Bounded tail read of one recorded session log file, ANSI-normalized.
+    SessionLogsRead {
+        /// Path relative to the session log root (validated: no traversal).
+        file: String,
+        /// Maximum newest lines to return (default 200, max 2000).
+        #[serde(default)]
+        max_lines: Option<u32>,
+        /// Strip ANSI/control sequences from recorded text (default true).
+        #[serde(default)]
+        strip_ansi: Option<bool>,
+    },
+    /// Bounded substring search across recorded session log files.
+    SessionLogsSearch {
+        /// Plain substring to search for (1–512 bytes, required).
+        query: String,
+        #[serde(default)]
+        case_sensitive: bool,
+        /// Optional single file (relative path) to restrict the search to.
+        #[serde(default)]
+        file: Option<String>,
+        /// Maximum matches to return (default 50, max 500).
+        #[serde(default)]
+        max_matches: Option<u32>,
+        /// Context lines before/after each match (default 0, max 20).
+        #[serde(default)]
+        context_lines: Option<u32>,
+        /// Pagination offset into the match list (default 0).
+        #[serde(default)]
+        offset: Option<u32>,
+        /// Strip ANSI/control sequences before matching (default true).
+        #[serde(default)]
+        strip_ansi: Option<bool>,
     },
     /// Paginated visible-grid snapshot slice (P0: chunked snapshots).
     SessionSnapshotSlice {
@@ -1442,6 +1545,12 @@ pub enum Response {
     PluginAction(PluginActionResult),
     /// Result of `Request::SessionRead`.
     SessionRead(SessionReadResult),
+    /// Result of `Request::SessionLogsList`.
+    SessionLogsList(SessionLogListResult),
+    /// Result of `Request::SessionLogsRead`.
+    SessionLogsRead(SessionLogReadResult),
+    /// Result of `Request::SessionLogsSearch`.
+    SessionLogsSearch(SessionLogSearchResult),
     /// Result of `Request::HooksSubscribe`.
     HooksSubscribed { events: Vec<String> },
     /// Result of `Request::SftpOpen` / `Request::SftpList`.

@@ -2,7 +2,7 @@
 //! Session Supervisor and unified Agent input routing.
 
 mod highlights;
-mod hooks; mod mcp_http;
+mod hooks; mod mcp_http; mod session_logs;
 mod metrics;
 mod outbox;
 mod plugins;

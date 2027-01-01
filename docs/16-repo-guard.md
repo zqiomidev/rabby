@@ -42,7 +42,7 @@ tags: [guard, tooling, docs, process]
 
 ## 4. 操作目录与 CLI / MCP / 文档对齐
 
-单一事实源为 `crates/profile/src/operations.rs` 的 `OPERATIONS`（canonical operation、MCP tool、读写分类，共 28 项）；`rabby-guard --check` 强制以下四方一致：
+单一事实源为 `crates/profile/src/operations.rs` 的 `OPERATIONS`（canonical operation、MCP tool、读写分类，共 34 项）；`rabby-guard --check` 强制以下四方一致：
 
 - **MCP router**：`crates/mcp-server/src/server.rs` 中 `#[tool(name = "...")]` 集合与 `OPERATIONS` 的 tool 集合完全一致（缺失/多余/重复均报错）；
 - **`docs/06-mcp-server.md`**：

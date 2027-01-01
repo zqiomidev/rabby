@@ -29,7 +29,7 @@ use rabby_protocol::{ProfileDocument, ProfileSummary};
 use sha2::{Digest, Sha256};
 
 pub const MAX_PROFILE_FILE_BYTES: u64 = 1024 * 1024;
-pub const WATCH_DEBOUNCE_MS: u64 = 200;
+pub const WATCH_DEBOUNCE_MS: u64 = 150;
 pub const PROJECT_PROFILES_DIR: &str = rabby_brand::PROJECT_PROFILES_DIR;
 
 pub use rabby_profile::{

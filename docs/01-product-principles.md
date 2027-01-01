@@ -75,5 +75,5 @@ updated: 2026-12-31
 
 ## 5. 当前范围与暂缓
 
-- **已交付/本期**：Core + GUI/CLI/MCP Server；YAML 配置与配置同步（文件夹/WebDAV，[14-config-sync.md](14-config-sync.md)）；Tabby 风格设置 UI / 配置和连接；连接选择器 + SSH 快速连接/密码框/串口波特率；PTY/SSH/WSL/Serial/Telnet；MCP 28 工具（含 SFTP/SCP，stdio/HTTP/可选内嵌）；SDK 全量覆盖；Core 内嵌 WASM 插件运行时与原生日志/命令栏；SSH 会话的 SFTP 文件侧边栏与 CLI/MCP 的 SFTP/SCP 文件传输（目录浏览、上传/下载、拖拽、传输管理、SCP v1 复制，见 docs/15）；分模块 GUI e2e。
+- **已交付/本期**：Core + GUI/CLI/MCP Server；YAML 配置与配置同步（文件夹/WebDAV，[14-config-sync.md](14-config-sync.md)）；Tabby 风格设置 UI / 配置和连接；连接选择器 + SSH 快速连接/密码框/串口波特率；PTY/SSH/WSL/Serial/Telnet；MCP 34 工具（含 SFTP/SCP 与可选的会话历史/日志检索，未开启日志访问时 31 个；stdio/HTTP/可选内嵌）；SDK 全量覆盖；Core 内嵌 WASM 插件运行时与原生日志/命令栏；SSH 会话的 SFTP 文件侧边栏与 CLI/MCP 的 SFTP/SCP 文件传输（目录浏览、上传/下载、拖拽、传输管理、SCP v1 复制，见 docs/15）；分模块 GUI e2e。
 - **暂缓/后续**：终端分屏；三平台实机矩阵完善；读屏人工复核；MCP 流式通知/Resources；插件市场与多语言绑定；SSH 高级认证实机项（Pageant/agent 等）。

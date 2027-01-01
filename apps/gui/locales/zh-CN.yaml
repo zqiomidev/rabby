@@ -761,6 +761,8 @@ settings:
       config_read_desc: "读取与校验配置"
       config_write: "配置写入组"
       config_write_desc: "保存与修改配置"
+      logs: "日志读取组"
+      logs_desc: "读取历史缓冲区与记录日志（需在配置中开启日志访问）"
     access:
       allow: "允许的客户端 IP/CIDR"
       allow_desc: "逗号分隔；留空默认仅允许本机回环"

@@ -47,6 +47,23 @@ pub fn snapshot_text(snapshot: &TerminalSnapshot) -> String {
     rows.join("\n")
 }
 
+/// Render scrollback history lines (oldest first) into trimmed text strings.
+pub fn history_lines(history: &rabby_protocol::TerminalHistory) -> Vec<String> {
+    history
+        .lines
+        .iter()
+        .map(|line| line_text(line).trim_end().to_string())
+        .collect()
+}
+
+/// Render visible snapshot rows into trimmed text strings (top to bottom).
+pub fn snapshot_lines(snapshot: &rabby_protocol::TerminalSnapshot) -> Vec<String> {
+    snapshot_text(snapshot)
+        .lines()
+        .map(|line| line.trim_end().to_string())
+        .collect()
+}
+
 /// Render one line's glyph runs into a string (gaps filled with spaces).
 pub fn line_text(line: &LineDelta) -> String {
     let mut out = String::new();

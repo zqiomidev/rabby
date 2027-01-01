@@ -175,7 +175,19 @@ pub struct WaitMatch {
     pub session_id: String,
     pub seq: u64,
     pub revision: u64,
+    /// The query text passed to `session_wait`.
     pub text: String,
+    /// The line that contained the match (trimmed of trailing padding).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_line: Option<String>,
+    /// Up to `context_lines` surrounding lines (before, then after; the
+    /// matched line itself is reported in `matched_line`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context: Vec<String>,
+    /// Where the match was found: `screen` (visible grid) or `history`
+    /// (scrollback above the viewport).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 /// `command.run` result.

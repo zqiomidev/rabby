@@ -198,12 +198,12 @@ mcp_server:
         assert_eq!(parsed.permissions.tools_deny, vec!["session_input", "command_run"]);
         let round_trip = McpForm::from_data(&parsed);
         assert_eq!(round_trip.tool_groups, grouped.tool_groups);
-        assert_eq!(MCP_TOOL_GROUPS.len(), 4);
+        assert_eq!(MCP_TOOL_GROUPS.len(), 5);
         let all_tools: Vec<&str> = MCP_TOOL_GROUPS
             .iter()
             .flat_map(|g| g.tools.iter().copied())
             .collect();
-        assert_eq!(all_tools.len(), 16);
+        assert_eq!(all_tools.len(), 22);
     }
 
     #[test]

@@ -555,6 +555,9 @@ pub struct SessionWaitParams {
     /// Poll interval in milliseconds (default 100, minimum 1).
     #[serde(default)]
     pub interval_ms: Option<u64>,
+    /// Number of surrounding lines returned in `context` (default 0, max 20).
+    #[serde(default)]
+    pub context_lines: Option<u32>,
 }
 
 /// Resolved wait parameters (defaults applied and validated).
@@ -562,6 +565,7 @@ pub struct SessionWaitParams {
 pub struct WaitOptions {
     pub timeout_ms: u64,
     pub interval_ms: u64,
+    pub context_lines: u32,
 }
 
 impl SessionWaitParams {
@@ -577,10 +581,103 @@ impl SessionWaitParams {
             ));
         }
         let interval_ms = self.interval_ms.unwrap_or(100).max(1);
+        let context_lines = self.context_lines.unwrap_or(0);
+        if context_lines > 20 {
+            return Err(ClientError::invalid_argument(
+                "context_lines must be <= 20",
+            ));
+        }
         Ok(WaitOptions {
             timeout_ms,
             interval_ms,
+            context_lines,
         })
+    }
+}
+
+/// Parameters for `log_read` (recorded session log tail read, docs/08 §5).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LogReadParams {
+    /// Recorded log file path relative to the session log directory
+    /// (for example `local-cmd-s-1.log`); must end with `.log` or `.log.gz`.
+    pub file: String,
+    /// Maximum newest lines to return (default 200, max 2000).
+    #[serde(default)]
+    pub max_lines: Option<u32>,
+    /// Strip ANSI/control sequences before returning text (default true).
+    #[serde(default)]
+    pub strip_ansi: Option<bool>,
+}
+
+impl LogReadParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        let file = self.file.trim();
+        if file.is_empty() {
+            return Err(ClientError::invalid_argument("file must not be empty"));
+        }
+        if let Some(max_lines) = self.max_lines {
+            if max_lines == 0 || max_lines > 2000 {
+                return Err(ClientError::invalid_argument(
+                    "max_lines must be between 1 and 2000 (default 200)",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Parameters for `log_search` (substring search across recorded logs).
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LogSearchParams {
+    /// Plain substring to search for (required; at most 512 bytes).
+    pub query: String,
+    /// Case-sensitive match (default false = case-insensitive).
+    #[serde(default)]
+    pub case_sensitive: bool,
+    /// Restrict the search to a single relative log file path.
+    #[serde(default)]
+    pub file: Option<String>,
+    /// Maximum matches to return (default 50, max 500).
+    #[serde(default)]
+    pub max_matches: Option<u32>,
+    /// Context lines before/after each match (default 0, max 20).
+    #[serde(default)]
+    pub context_lines: Option<u32>,
+    /// Pagination offset into the match list (default 0).
+    #[serde(default)]
+    pub offset: Option<u32>,
+    /// Strip ANSI/control sequences before matching (default true).
+    #[serde(default)]
+    pub strip_ansi: Option<bool>,
+}
+
+impl LogSearchParams {
+    pub fn validate(&self) -> Result<(), ClientError> {
+        if self.query.is_empty() {
+            return Err(ClientError::invalid_argument("query must not be empty"));
+        }
+        if self.query.len() > 512 {
+            return Err(ClientError::invalid_argument(
+                "query must be at most 512 bytes",
+            ));
+        }
+        if let Some(max_matches) = self.max_matches {
+            if max_matches == 0 || max_matches > 500 {
+                return Err(ClientError::invalid_argument(
+                    "max_matches must be between 1 and 500 (default 50)",
+                ));
+            }
+        }
+        if let Some(context_lines) = self.context_lines {
+            if context_lines > 20 {
+                return Err(ClientError::invalid_argument(
+                    "context_lines must be <= 20",
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -903,12 +1000,14 @@ mod tests {
             text: "READY".into(),
             timeout_ms: None,
             interval_ms: None,
+            context_lines: None,
         };
         assert_eq!(
             params.resolve().unwrap(),
             WaitOptions {
                 timeout_ms: 10_000,
-                interval_ms: 100
+                interval_ms: 100,
+                context_lines: 0,
             }
         );
         let params = SessionWaitParams {
@@ -916,18 +1015,21 @@ mod tests {
             text: "READY".into(),
             timeout_ms: Some(500),
             interval_ms: Some(0),
+            context_lines: None,
         };
         assert_eq!(
             params.resolve().unwrap(),
             WaitOptions {
                 timeout_ms: 500,
-                interval_ms: 1
+                interval_ms: 1,
+                context_lines: 0,
             }
         );
         for bad in [
-            SessionWaitParams { session_id: "s1".into(), text: "".into(), timeout_ms: None, interval_ms: None },
-            SessionWaitParams { session_id: "".into(), text: "x".into(), timeout_ms: None, interval_ms: None },
-            SessionWaitParams { session_id: "s1".into(), text: "x".into(), timeout_ms: Some(3_600_001), interval_ms: None },
+            SessionWaitParams { session_id: "s1".into(), text: "".into(), timeout_ms: None, interval_ms: None, context_lines: None },
+            SessionWaitParams { session_id: "".into(), text: "x".into(), timeout_ms: None, interval_ms: None, context_lines: None },
+            SessionWaitParams { session_id: "s1".into(), text: "x".into(), timeout_ms: Some(3_600_001), interval_ms: None, context_lines: None },
+            SessionWaitParams { session_id: "s1".into(), text: "x".into(), timeout_ms: None, interval_ms: None, context_lines: Some(21) },
         ] {
             assert_eq!(bad.resolve().unwrap_err().code, "invalid_argument");
         }
