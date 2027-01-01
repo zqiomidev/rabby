@@ -177,6 +177,12 @@ impl SftpManager {
         let session = match SftpSession::connect(spec, resolver).await {
             Ok(session) => Arc::new(session),
             Err(e) => {
+                if self.generation(session_id) != generation {
+                    return Err(SftpRpcError::new(
+                        "sftp_cancelled",
+                        "SFTP open was cancelled because the session closed or reconnected",
+                    ));
+                }
                 let code = e.code();
                 let message = e.to_string();
                 if code == "sftp_unsupported" {
