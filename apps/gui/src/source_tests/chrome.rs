@@ -105,8 +105,13 @@ fn focus_terminal_falls_back_to_root_for_pending_placeholder_tabs() {
         "root focus must be the fallback when the terminal surface is not mounted"
     );
     let main_panel = source("gpu_app/main_panel.rs");
-    assert!(main_panel.contains("fn render_pending_session("));
-    assert!(main_panel.contains("if session.pending_open {"));
+    let reconnect = source("gpu_app/controller/reconnect.rs");
+    // Unified connection surface: pending/failed/reconnecting sessions render
+    // through the same terminal-area stream, not a separate centered card.
+    assert!(!main_panel.contains("fn render_pending_session("));
+    assert!(main_panel.contains("render_connect_stream"));
+    assert!(reconnect.contains("connect-stream-screen"));
+    assert!(reconnect.contains("record_connect_progress"));
 }
 
 #[test]
@@ -200,7 +205,10 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     let profiles = source("gpu_app/controller/profiles.rs");
     assert!(reconnect.contains("adopt_retained_failed_session"));
     assert!(reconnect.contains("handle_reconnect_progress_for_password"));
-    assert!(reconnect.contains("reconnect_overlay.failed_title"));
+    assert!(reconnect.contains("connect_stream.press_any_key"));
+    assert!(reconnect.contains("record_connect_state_change"));
+    assert!(profiles.contains("record_connect_progress"));
+    assert!(profiles.contains("record_connect_state_change"));
     assert!(ipc_events.contains("adopt_retained_failed_session"));
     assert!(ipc_events.contains("details.get(\"session\")"));
     assert!(dialogs.contains("retained_target"));

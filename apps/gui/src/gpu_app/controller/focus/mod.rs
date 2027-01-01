@@ -727,9 +727,13 @@ impl GuiApp {
             return false;
         }
 
-        // Terminal receives the raw Tab only when it is focused and nothing
+        // Terminal receives the raw Tab only when it is focused (or the unified
+        // connection stream owns root focus for any-key reconnect) and nothing
         // above it owns the keyboard.
-        if blocking.is_none() && self.terminal_focused(window, cx) {
+        if blocking.is_none()
+            && (self.terminal_focused(window, cx)
+                || self.terminal_reconnect_prompt_active(window, cx))
+        {
             return false;
         }
 

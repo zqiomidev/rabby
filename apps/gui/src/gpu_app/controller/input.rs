@@ -100,16 +100,14 @@ impl GuiApp {
     }
 
     pub(crate) fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
-        // The terminal container only exists while a mounted session surface is
-        // shown; connecting/failed placeholder tabs (`pending_open`) render a
-        // card without `terminal_focus`, and the empty state has no session.
-        // In both cases focus the root so global shortcuts (Alt/Ctrl+1..9, Esc)
-        // keep working (tracked focus handles absent from the frame cannot take
-        // focus).
-        let terminal_mounted = self
-            .active_session_id()
-            .and_then(|id| self.sessions.get(&id))
-            .is_some_and(|session| !session.pending_open);
+        // The terminal surface (or the unified connection stream screen for
+        // pending/failed/reconnecting sessions) mounts `terminal_focus` for
+        // every active session; only the empty state/settings fall back to root.
+        let terminal_mounted = !self.settings_ui.is_open()
+            && self
+                .active_session_id()
+                .and_then(|id| self.sessions.get(&id))
+                .is_some();
         let handle = if terminal_mounted {
             self.terminal_focus.as_ref()
         } else {

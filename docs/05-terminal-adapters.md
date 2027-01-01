@@ -446,7 +446,7 @@ Windows 上通过：
 
 - 重连进度（SSH/Serial/Telnet）：`SshAdapter::connect_with_progress` 通过回调上报 `connecting/handshake/host_key/auth/auth_attempt/opening` 阶段及已校验 host key fingerprint、认证方式、尝试的私钥路径与序号（不包含密钥/口令）；Core 将其映射为 `session.connectProgress` 事件并补充目标（SSH `user@host:port`、串口 `device @ baud`、Telnet `host:port`）、`connected`、失败原因（`message` 为适配器错误文本，不含秘密）与稳定 `error_code`（`ssh_auth_failed`/`ssh_secret_error`/`ssh_connect_failed`/`serial_open_failed`/`telnet_connect_failed` 等）。本地 PTY/WSL 不产生该进度事件。
 
-- 本地 PTY 与 WSL 无自动传输重连：进程退出进入 `Disconnected`（会话/终端模型/滚动历史保留，CLI/MCP 仍可显式调用 `session.reconnect` 原地重连并保留同一 session id/标签/输出）。**GUI reconnect 入口按连接类型区分（对齐 Tabby：仅 ConnectableTerminalTab 类型提供）**：SSH / Serial / Telnet 显示状态栏「重新连接」段、终端右键菜单「重新连接」、断开/失败浮层「会话已关闭或连接失败 / 按任意键重新连接」与任意键重连，并显示重连进度；本地终端（Local：pwsh/cmd/shell 等）与 WSL 不渲染上述任何重连入口/按钮/提示与任意键触发（见 [12 UI 设计规范](12-ui-design.md) §4）。
+- 本地 PTY 与 WSL 无自动传输重连：进程退出进入 `Disconnected`（会话/终端模型/滚动历史保留，CLI/MCP 仍可显式调用 `session.reconnect` 原地重连并保留同一 session id/标签/输出）。**GUI reconnect 入口按连接类型区分（对齐 Tabby：仅 ConnectableTerminalTab 类型提供）**：SSH / Serial / Telnet 显示状态栏「重新连接」段、终端右键菜单「重新连接」、断开/失败时在终端区域以文本流显示「连接已断开 / 连接失败、按任意键重新连接」与重连阶段日志，并支持任意键重连；本地终端（Local：pwsh/cmd/shell 等）与 WSL 不渲染上述任何重连入口/按钮/提示与任意键触发（见 [12 UI 设计规范](12-ui-design.md) §4）。
 
 ### 10.2 清理
 

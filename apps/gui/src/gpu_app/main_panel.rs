@@ -86,10 +86,15 @@ impl GuiApp {
         } else {
             to_gpui_alpha(self.theme.token(TokenKey::BgTerminal), opacity)
         };
+        if self.sessions.get(session_id).is_none() {
+            return div().into_any_element();
+        }
+        if let Some(stream) = self.render_connect_stream(&p, terminal_bg, session_id, cx) {
+            return stream;
+        }
         let Some(session) = self.sessions.get(session_id) else {
             return div().into_any_element();
         };
-        let reconnect_overlay = self.render_reconnect_overlay(&p, session);
         // Terminal output highlighting is injected as SGR sequences by Core's
         // SessionMiddleware highlight pipeline (issue #32 feature 3); the GUI
         // only renders the resulting terminal cells (no paint-time overlay).
@@ -462,9 +467,6 @@ impl GuiApp {
             );
         }
 
-        if let Some(overlay) = reconnect_overlay {
-            overlays.push(overlay);
-        }
         container.child(content).children(overlays).into_any_element()
     }
 
@@ -638,12 +640,10 @@ impl GuiApp {
             return self.render_settings_view(window, cx);
         }
         if let Some(session_id) = self.active_session_id() {
-            if let Some(session) = self.sessions.get(&session_id) {
-                if session.pending_open {
-                    return self.render_pending_session(&session_id, window, cx);
-                }
-                // No separate session toolbar row: identity/actions live in the
-                // tmux-style status bar at the bottom.
+            if self.sessions.contains_key(&session_id) {
+                // Unified terminal-style surface: real terminal grid when
+                // connected, connection text stream while pending/reconnecting/
+                // failed. No separate card/overlay system.
                 return self.render_terminal(&session_id, window, cx);
             }
         }
@@ -674,106 +674,6 @@ impl GuiApp {
                     .child(SharedString::from(t("main.starting"))),
             )
             .into_any_element()
-    }
-
-    /// Connecting / failed placeholder tab content: a new session tab opens
-    /// immediately and displays connection errors in place.
-    fn render_pending_session(
-        &mut self,
-        session_id: &str,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let p = self.palette();
-        let Some(session) = self.sessions.get(session_id) else {
-            return div().into_any_element();
-        };
-        let state = session.info.state.clone();
-        let name = if session.info.display_name.trim().is_empty() {
-            session.name.clone()
-        } else {
-            session.info.display_name.clone()
-        };
-        let error = session.last_error.clone();
-        let card = if matches!(state, SessionState::Failed) {
-            let retry_id = session_id.to_string();
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(p.metric_rem(MetricsKey::EmptyStateGap))
-                .child(self.empty_icon(&p, "alert", p.danger, p.danger_tint))
-                .child(
-                    div()
-                        .text_size(p.text_metric(MetricsKey::TextHeading))
-                        .line_height(p.text_metric(MetricsKey::LineHeightHeading))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(p.text_primary)
-                        .child(SharedString::from(t_args(
-                            "main.pending_failed_title",
-                            &[("name", name)],
-                        ))),
-                )
-                .child(
-                    div()
-                        .max_w(p.metric_rem(MetricsKey::EmptyStateMaxWidth))
-                        .text_size(p.text_metric(MetricsKey::TextDesc))
-                        .line_height(p.text_metric(MetricsKey::LineHeightBody))
-                        .text_color(p.text_secondary)
-                        .child(SharedString::from(
-                            error.unwrap_or_else(|| t("common.failed")),
-                        )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(p.metric_rem(MetricsKey::SpaceSm))
-                        .mt(p.metric_rem(MetricsKey::SpaceSm))
-                        .child(button(
-                            &p,
-                            "pending-retry",
-                            t("common.retry"),
-                            ButtonOptions {
-                                variant: ButtonVariant::Primary,
-                                ..Default::default()
-                            },
-                            cx,
-                            move |this, _window, cx| {
-                                this.retry_pending_session(&retry_id, cx);
-                            },
-                        ))
-                        .child(button(
-                            &p,
-                            "pending-open-connections",
-                            t("main.pending_open_connections"),
-                            ButtonOptions::default(),
-                            cx,
-                            move |this, window, cx| {
-                                this.open_section(SettingsPage::Connections, window, cx);
-                            },
-                        )),
-                )
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(p.metric_rem(MetricsKey::EmptyStateGap))
-                .child(self.empty_icon(&p, "terminal", p.accent, p.accent_tint))
-                .child(
-                    div()
-                        .text_size(p.text_metric(MetricsKey::TextHeading))
-                        .line_height(p.text_metric(MetricsKey::LineHeightHeading))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(p.text_primary)
-                        .child(SharedString::from(t_args(
-                            "notices.connecting_profile",
-                            &[("name", name)],
-                        ))),
-                )
-        };
-        center_card(p, card)
     }
 }
 

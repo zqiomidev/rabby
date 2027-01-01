@@ -65,10 +65,11 @@ fn tabby_picker_quick_connect_password_and_baud_sources() {
     assert!(app.contains("finish_pending_session"));
     assert!(app.contains("fail_pending_session"));
     assert!(app.contains("notices.open_profile_failed"));
-    assert!(main_panel.contains("render_pending_session"));
-    assert!(main_panel.contains("notices.connecting_profile"));
-    assert!(main_panel.contains("main.pending_failed_title"));
-    for key in ["pending_failed_title:", "pending_open_connections:"] {
+    let reconnect = source("gpu_app/controller/reconnect.rs");
+    assert!(!main_panel.contains("render_pending_session"));
+    assert!(reconnect.contains("render_connect_stream"));
+    assert!(reconnect.contains("notices.connecting_profile"));
+    for key in ["pending_open_connections:", "connect_stream:"] {
         assert!(zh.contains(key), "missing zh key {key}");
         assert!(en.contains(key), "missing en key {key}");
     }

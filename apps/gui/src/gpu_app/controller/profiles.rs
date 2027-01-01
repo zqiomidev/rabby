@@ -874,6 +874,7 @@ impl GuiApp {
                 cx.notify();
             }
             Event::SessionStateChanged { session_id, state } => {
+                self.record_connect_state_change(&session_id, &state);
                 let profile_id = self
                     .sessions
                     .get(&session_id)
@@ -960,6 +961,7 @@ impl GuiApp {
             }
             Event::SessionConnectProgress(progress) => {
                 self.handle_reconnect_progress_for_password(&progress, cx);
+                self.record_connect_progress(&progress);
                 if let Some(session) = self.sessions.get_mut(&progress.session_id) {
                     session.connect_progress = Some(progress);
                 }

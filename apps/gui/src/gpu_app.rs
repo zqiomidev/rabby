@@ -244,7 +244,7 @@ pub(super) struct SessionView {
     pub history_dirty: bool,
     /// Pending history response + Core-authoritative scrollback line count and
     /// pending scrollbar seek target (`TerminalDelta.history_len`).
-    pub pending_history: Option<rabby_protocol::TerminalHistory>,
+    pub pending_history: Option<rabby_protocol::TerminalHistory>, pub connect_log: Vec<controller::reconnect::ConnectLogEntry>,
     pub core_history_len: usize, pub pending_scroll_offset: Option<usize>, pub history_truncated: bool, pub history_requested_at: Option<Instant>,
     /// Effective `terminal.scrollback_lines` capacity captured when this
     /// session opened (Profile override > global default); applies to the
