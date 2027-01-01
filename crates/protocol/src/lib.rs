@@ -19,6 +19,7 @@ pub const CAP_SESSION_BACKGROUND: &str = "session.background";
 pub const CAP_SESSION_FOCUS: &str = "session.focus";
 pub const CAP_SESSION_RECONNECT: &str = "session.reconnect";
 pub const CAP_SESSION_SUBSCRIBE: &str = "session.subscribe";
+pub const CAP_SESSION_CONNECT_PROGRESS: &str = "session.connect-progress";
 
 /// Who originated a request. Recorded in audit log, never trusted for auth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1448,6 +1449,42 @@ pub enum Response {
     SftpTransfers { transfers: Vec<SftpTransferInfo> },
 }
 
+/// Connection/reconnect progress stage reported by Core while a transport is
+/// being rebuilt (SSH / Serial / Telnet). Never contains secret material.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectStage {
+    Connecting,
+    Handshake,
+    HostKey,
+    Auth,
+    AuthAttempt,
+    Opening,
+    Connected,
+    Failed,
+}
+
+/// Progress for one connection/reconnect attempt of a session. Every field is
+/// optional except `session_id`/`stage`; clients render localized stage labels
+/// plus the target/fingerprint/auth/key/failure details when present.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionConnectProgress {
+    pub session_id: String,
+    pub stage: ConnectStage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_method: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
 /// Core -> Client asynchronous events.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "event", content = "data", rename_all = "camelCase")]
@@ -1463,6 +1500,9 @@ pub enum Event {
         alias: Option<String>,
     },
     SessionStateChanged { session_id: String, state: SessionState },
+    /// Reconnect/connect progress for a session (target, host key fingerprint,
+    /// auth method/private-key attempts, failure reason; no secrets).
+    SessionConnectProgress(SessionConnectProgress),
     TerminalDelta(TerminalDelta),
     /// Sent when a client's bounded delta queue overflowed and intermediate
     /// deltas were dropped. The client must request `session.snapshot` to

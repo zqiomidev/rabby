@@ -71,7 +71,7 @@ related: [01-product-principles, 02-architecture, 05-terminal-adapters, 12-ui-de
 
 ## 7. GUI 侧边栏与拖拽交互
 
-- 状态栏右侧操作段完整顺序为 `[插件更多（有外部插件工具栏动作时）] → [SFTP 文件（仅 SSH）] → [命令栏显隐（快捷命令总开关开启）] → [日志录制（会话日志总开关开启）] → [外部插件状态段（如有）] → [修改波特率（仅串口）] → [重新连接（最右）]`，省略的原生段不占位（详见 docs/12 §4）；SFTP 按钮稳定 id `status-sftp`，激活态 `bg.active`，tooltip/aria 与中英文文案齐全。
+- 状态栏右侧操作段完整顺序为 `[插件更多（有外部插件工具栏动作时）] → [SFTP 文件（仅 SSH）] → [命令栏显隐（快捷命令总开关开启）] → [日志录制（会话日志总开关开启）] → [外部插件状态段（如有）] → [修改波特率（仅串口）] → [重新连接（最右，仅 SSH / 串口 / Telnet；本地终端与 WSL 省略）]`，省略的原生段不占位（详见 docs/12 §4）；SFTP 按钮稳定 id `status-sftp`，激活态 `bg.active`，tooltip/aria 与中英文文案齐全。
 - **不支持 SFTP 的会话**：`sftp.open` 返回 `sftp_unsupported` 时，GUI 在会话上标记 unsupported，侧边栏显示本地化提示（`sftp.unsupported`），`status-sftp` 以共享 `StatusSegment` 的只读禁用态渲染（无点击处理、`text.muted`、tooltip 说明不支持并可改用 `rabby scp`）；该会话重连后（收到 `session.reconnect` 响应）清除标记并恢复可用，与 Core 侧负缓存清理联动。GUI 不提供 SCP 入口，不自动回退。
 - 右侧 dock 侧边栏（`apps/gui/src/gpu_app/sftp/`）与终端并排、不遮挡终端；宽度走 `metrics.sftp.sidebar_width/min/max`（默认 320 / 240 / 560），可拖拽调宽，按会话记忆；`sync_terminal_size` 扣除侧栏宽度并重发 `session.resize`，开关侧栏不影响终端输入输出。
 - 头部：面包屑路径 + 可编辑路径输入（Enter 跳转 / Esc 取消）+ 刷新 + 新建目录 + 上传文件/文件夹（`prompt_for_paths`）+ 关闭；列表：目录优先、名称/大小/修改时间/权限、进入目录/向上、下载/重命名/删除确认、传输队列进度与取消、错误提示。全部复用 `widgets/` 共享控件与 `Dialog`，颜色/尺寸/图标全令牌化。

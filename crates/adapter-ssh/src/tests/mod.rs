@@ -45,6 +45,7 @@ fn handler(policy: KnownHostsPolicy, path: PathBuf, contents: &str) -> ClientHan
         remote_forwards: Arc::new(Mutex::new(HashMap::new())),
         agent_forward: false,
         x11: None,
+        progress: None,
     }
 }
 
@@ -644,6 +645,7 @@ async fn raw_client_session(port: u16) -> Handle<ClientHandler> {
         remote_forwards: Arc::new(Mutex::new(HashMap::new())),
         agent_forward: false,
         x11: None,
+        progress: None,
     };
     let config = Arc::new(client::Config::default());
     client::connect(config, ("127.0.0.1", port), handler)

@@ -5,7 +5,7 @@ summary: "居中分组卡片、图标按角色分档（主图标 24 / 侧栏导�
 type: spec
 status: current
 order: 12
-updated: 2026-12-31
+updated: 2027-01-01
 tags: [ui, design, tabby, tokens]
 ---
 
@@ -169,10 +169,11 @@ tags: [ui, design, tabby, tokens]
   - 密码只通过`secret://`引用与系统钥匙串设置/忘记，明文字段使用掩码输入并在提交/取消/关闭后销毁，不进入日志或错误文案。
 - **常规设置页**：删除空分组/空说明块（如终端页仅说明的“渲染”区）；所有控件落入统一 FormRow。
 - **终端设置页**：键盘分组提供「输入时滚动」（`scroll_on_input`）与「有输出时滚动」（`scroll_on_output`）开关；关闭「有输出时滚动」后可在查看历史日志时保持当前位置，不被新输出拉到底部。鼠标分组提供右键行为（`right_click`）与中键粘贴（`paste_on_middle_click`）；剪贴板分组提供「选中时复制」（`copy_on_select`）、「多行粘贴前确认」（`warn_on_multiline_paste`，默认 true）、「粘贴时修剪空白」（`trim_whitespace_on_paste`，默认 true）、「括号粘贴」（`bracketed_paste`，默认 true，仅在终端实际开启 DECSET 2004 时注入 `ESC[200~`/`ESC[201~`），全部即时写回 `global.yaml` 保留注释。所有剪贴板粘贴入口（快捷键、右键模式、中键、右键菜单、GPUI 原生 `EntityInputHandler::paste`）统一归一化换行为 `CR`、按 Tabby 规则 trim，并在归一化后含换行且 `warn_on_multiline_paste` 为 true 时弹出共享 `Dialog`（id `paste-confirm-dialog`，显示行数与最多 1000 字符预览，取消/粘贴按钮 id `paste-confirm-cancel`/`paste-confirm-confirm`，Enter 确认 / Esc 取消；根捕获层独占按键并阻止穿透，确认前复查会话仍有效/在线，取消不修改终端，不记录粘贴内容）；IME 与底部快速命令栏不走该确认逻辑。缓存分组提供「单个终端缓存行数」（`terminal.scrollback_lines`，默认 `10000`，范围 `1000–100000`，整数校验、即时写回 `global.yaml` 保留注释；对新打开终端生效，已打开会话保持原容量；稳定 id `settings-terminal-scrollback`）。终端内容区右侧提供轻量垂直滚动条（参照 Tabby 约 10px 宽，使用 `metrics.scrollbar.width`，track/滑块贴内容区右边缘并覆盖内容区高度，滑块为浅灰矩形 `border.strong`、轨道为暗色 `border.subtle`；仅保留历史时显示，滑块位置反映 `offset / history_len`，支持点击轨道与拖动滑块跳转，颜色/尺寸全部走主题 tokens）；不渲染「已回滚 N 行 / 回到底部」浮动指示条。
+- **会话断开提示与重连进度**：仅 SSH / 串口 / Telnet 会话（对齐 Tabby `ConnectableTerminalTabComponent`）在 `Disconnected` / `Failed` 时，终端区域居中显示令牌化浮层「会话已关闭 / 按任意键重新连接」（locale `reconnect_overlay.closed_title` / `reconnect_overlay.press_any_key`），失败时附失败原因；本地终端（Local：pwsh/cmd/shell 等）与 WSL 不显示该提示、状态栏「重新连接」段、终端右键菜单「重新连接」与任意键重连，避免本地 Shell 正常退出误触发，且 GUI 的 `reconnect_session` 对非 SSH/串口/Telnet 直接拒绝。终端获得焦点且无输入框/弹窗/菜单/浮层/设置/选择器占用时，任意按键触发与状态栏「重新连接」按钮、终端右键菜单「重新连接」相同的 `reconnect_session` 流程（优先于 Ctrl+C/滚动等终端快捷键；重连中/已请求时吞掉按键并忽略重复触发；不抢其他输入焦点）。`Reconnecting` 时终端区域显示进度浮层：目标（SSH `user@host:port` / 串口 `device @ baud` / Telnet `host:port`）、阶段（建立连接 / SSH 握手 / 已校验主机密钥与指纹 / 认证方式 / 尝试私钥路径与序号 / 打开会话 / 失败原因），成功后随 `Connected` 清除。浮层只使用共享 token/metrics（`bg.card`、`border.subtle`、文本/间距/圆角令牌与 `shadow_md`），不新增图标、裸色值/裸尺寸或斜体；数据来自 Core `session.connectProgress` 事件（`SessionConnectProgress`，不含秘密），GUI 不持有连接/秘密。
 - **状态栏与底部命令 dock**：
   - 左侧身份块 `status-identity` 只显示状态点 + 状态文案（已连接/连接中/已断开/失败/已关闭等），不显示会话显示名、类型或路径；其 tooltip 可含显示名与 profile id 便于排障。
   - 连接目标段 `status-target` 按连接类型显示：本地终端（`Local`）完全不渲染 target 段（不显示 Shell 名称/类型/路径）；SSH/Telnet 显示 `host:port`（缺省端口 22/23）；串口只显示波特率数字（如 `115200`，不显示设备名或类型文字）；WSL 显示发行版名称（缺省回退 `WSL`）。
-  - 状态栏右侧操作段固定顺序：`[插件更多（有外部插件工具栏动作时）] → [SFTP 文件（仅 SSH，status-sftp）] → [快速命令（快捷命令总开关开启，展开时切换为隐藏态文案/图标并高亮）] → [日志录制（会话日志总开关开启）] → [外部插件状态段（按插件声明顺序）] → [修改波特率（仅串口）] → [重新连接（最右）]`；受功能总开关关闭而省略的原生段不占位，剩余段保持顺序与右对齐；非串口会话不渲染修改波特率段。
+  - 状态栏右侧操作段固定顺序：`[插件更多（有外部插件工具栏动作时）] → [SFTP 文件（仅 SSH，status-sftp）] → [快速命令（快捷命令总开关开启，展开时切换为隐藏态文案/图标并高亮）] → [日志录制（会话日志总开关开启）] → [外部插件状态段（按插件声明顺序）] → [修改波特率（仅串口）] → [重新连接（最右，仅 SSH / 串口 / Telnet）]`；受功能总开关关闭或连接类型不支持（本地终端与 WSL 不显示重新连接段）而省略的原生段不占位，剩余段保持顺序与右对齐；非串口会话不渲染修改波特率段。
   - 底部命令栏（快速命令按钮组 + 可展开的一次性「发送命令」输入区）默认收起；展开状态、一次性输入区展开状态与输入区高度按终端 Profile 记忆（quick-commands Profile `ui`）；按钮行高度固定，命令多时在按钮区域内滚动/换行；输入区默认 140px、范围 96–480px，可拖拽命令栏上沿调整并持久化，双击分隔线恢复 140px。工具栏/状态栏显隐入口为「快速命令」段（展开时切换为隐藏图标与文案、状态高亮），顶栏不提供底栏显隐按钮；快捷命令总开关关闭时隐藏命令栏、状态栏段并移除底部预留空间，零残留但保留配置。
   - 状态栏 SFTP 按钮稳定 id `status-sftp`，激活态 `bg.active`、tooltip/aria 与中英文齐全；全部颜色/尺寸/图标走令牌与共享控件。
 - **右侧 SFTP 文件侧边栏**（仅 SSH 会话，docs/15 §7）：与终端主列并排 dock（不遮挡终端、不遮挡全宽状态栏），可关闭、可拖拽水平分隔条调宽（走 `metrics.sftp.sidebar_width/min/max`，按会话记忆；开关不重连、不影响终端输入焦点），扣减宽度后重算终端 `cols` 与 `session.resize`。头部为可点击面包屑 + 可编辑路径输入（Enter 跳转 / Esc 取消）+ 刷新/新建目录/上传文件/上传文件夹/关闭（复用共享 `icon_button`）；列表目录优先 + 名称排序，展示名称/大小/修改时间/权限，行操作含下载/重命名/删除（共享 `Dialog` 二次确认，目录递归说明）与覆盖确认；底部有界传输队列（进度/取消/错误）。拖入上传走 `on_drop::<ExternalPaths>` 并高亮 drop 目标；拖出下载走 `on_drag` + `external_drag_payload` 提供 Core staging 的真实本地路径（需先 `sftp.stageDownload`），并提供「下载」按钮选目录作为可靠兜底。SFTP 由 Core 以独立 SFTP SSH 连接与 `sftp.*` RPC/事件承载（GUI 不持有连接或秘密）；CLI（`rabby sftp` / `rabby scp`）与 MCP（`sftp_*` / `scp_*` 工具）均支持传输；SCP v1 仅 CLI/MCP、无 GUI；插件对 `sftp.*` / `scp.*` 一律拒绝（详见 docs/15）。远程服务器不支持 SFTP（`sftp_unsupported`）时该段以共享 `StatusSegment` 只读禁用态显示（muted 颜色、无点击、本地化 tooltip 提示可改用 `rabby scp`），同会话重连后恢复可用。

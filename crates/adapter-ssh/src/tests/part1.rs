@@ -47,6 +47,7 @@ async fn handler_enforces_policies() {
         remote_forwards: Arc::new(Mutex::new(HashMap::new())),
         agent_forward: false,
         x11: None,
+        progress: None,
     };
     assert!(h
         .check_server_key(&PublicKeyOrCertificate::from(key_a()))

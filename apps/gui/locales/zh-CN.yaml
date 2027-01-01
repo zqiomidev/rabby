@@ -68,6 +68,33 @@ statusbar:
   recording_start_aria: "开始录制"
 
   sftp_unsupported_tip: "远程服务器不支持 SFTP；可使用 rabby scp 传输文件"
+
+reconnect_overlay:
+  closed_title: "会话已关闭"
+  press_any_key: "按任意键重新连接"
+  reconnecting_title: "正在重新连接…"
+  target: "目标：%{target}"
+  stage_connecting: "正在建立连接…"
+  stage_handshake: "正在完成 SSH 握手…"
+  stage_host_key: "已校验主机密钥"
+  fingerprint: "指纹：%{fingerprint}"
+  stage_auth: "认证方式：%{method}"
+  auth_attempt_key: "正在尝试私钥（%{attempt}）：%{path}"
+  auth_attempt_key_only: "正在尝试私钥（%{attempt}）"
+  auth_attempt_agent: "正在尝试 SSH Agent 身份（%{attempt}）：%{name}"
+  auth_attempt_agent_only: "正在尝试 SSH Agent 身份（%{attempt}）"
+  auth_attempt_generic: "正在尝试认证（%{attempt}）"
+  stage_opening: "正在打开终端会话…"
+  stage_connected: "已连接"
+  stage_failed: "连接失败"
+  failure: "失败原因：%{message}"
+  auth_password: "密码"
+  auth_private_key: "私钥"
+  auth_agent: "SSH Agent"
+  auth_keyboard_interactive: "键盘交互认证"
+  auth_auto: "自动"
+  auth_generic: "认证"
+
 term_menu:
   copy: "复制"
   paste: "粘贴"

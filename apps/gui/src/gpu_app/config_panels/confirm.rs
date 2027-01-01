@@ -433,6 +433,14 @@ impl GuiApp {
             }
             return;
         }
+        // Closed SSH/Serial/Telnet terminal: any key reconnects (higher priority
+        // than terminal shortcuts like Ctrl+C/scroll; never steals keys from
+        // inputs, dialogs, menus or settings).
+        if self.maybe_reconnect_on_any_key(window, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         self.on_global_key_down(event, window, cx);
     }
 }
