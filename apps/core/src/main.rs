@@ -397,7 +397,6 @@ async fn shutdown_signal() {
         let _ = tokio::signal::ctrl_c().await;
     }
 }
-
 async fn serve_client(conn: rabby_ipc::IpcConnection, state: Arc<CoreState>) {
     let (mut read_half, mut write_half) = tokio::io::split(conn);
     // Per-client control channel for request handler sidecar messages (e.g.
@@ -517,7 +516,7 @@ async fn serve_client(conn: rabby_ipc::IpcConnection, state: Arc<CoreState>) {
             }
         })
     };
-
+    let sftp_serial = Arc::new(tokio::sync::Mutex::new(()));
     loop {
         match read_frame_async_stats(&mut read_half).await {
             Ok((Message::Request { id, body }, stats)) => {
@@ -555,6 +554,7 @@ async fn serve_client(conn: rabby_ipc::IpcConnection, state: Arc<CoreState>) {
                         outbox.push_control(Message::Response { id, body: Response::Ok });
                         continue;
                     }
+                    other if crate::rpc::is_sftp_request(&other) => crate::rpc::spawn_sftp_request(&state, &outbox, &conn_ctx, &sftp_serial, id, other),
                     other => {
                         let response = state
                             .handle_client(id, other, &out_tx, &mut conn_ctx)

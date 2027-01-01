@@ -5,7 +5,7 @@ summary: "Core/GUI/CLI/MCP 进程边界、会话模型、IPC、性能与安全�
 type: spec
 status: current
 order: 2
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 # 架构与核心契约
@@ -130,7 +130,7 @@ GPUI 进程，负责：
 - 启动时直接连接 Core；若 Core 未运行则自动拉起（detached、每用户唯一 daemon 锁、等 socket 就绪），已运行则直连。GUI 真正退出时（`app.close_behavior: exit` 关闭窗口或托盘「退出 Rabby」）默认先经 `system.shutdown` RPC 优雅停止 Core daemon（`app.exit_daemon_on_gui_close: true`，2s 超时兜底不阻塞退出；Core 不可用/失败仅退出 GUI）；`close_behavior: tray` 隐藏到托盘不退出 GUI 也不停止 Core；关闭 `exit_daemon_on_gui_close` 后仅退出 GUI、Core 与会话继续运行。普通客户端 IPC 断开不会触发 daemon 退出。GUI 与 CLI/MCP 共用 `crates/core-client` 的端点解析/握手探测逻辑：显式 `--socket`/`RABBY_SOCKET` → 发现文件中的 endpoint（握手验证）→ 默认 per-user socket。
 - **不维护/展示 Core 状态**：顶栏、状态栏、设置中都不显示 Core 在线/版本/重连状态；若 Core 拉起或连接失败，弹出错误对话框并退出 GUI（不进入离线主界面）。GUI 启动的 `system.hello` 探测有界（单次 2s 读超时，且不超过 10s 总 deadline 的剩余时间），接受连接但不回包的挂起 Core 不会拖穿 deadline 误弹错误框。
 
-- 会话标签、底部命令 dock 与分段状态栏（标签/配置选择器/外观/终端交互等 UI 由 GUI 负责；底部命令 dock 与状态栏命令栏显隐段为 GUI 原生功能，录制段调用 Core 原生 `session.logging` RPC；状态栏右下操作段固定顺序 `[插件更多（有外部插件工具栏动作时）] → [SFTP 文件（仅 SSH）] → [快速命令（快捷命令总开关开启，展开时切换为隐藏态）] → [日志录制（会话日志总开关开启）] → [外部插件状态段（如有）] → [修改波特率（仅串口）] → [重新连接（最右）]`，省略的原生段不占位，详见 docs/12 §4）；水平/垂直分屏暂缓。
+- 会话标签、底部命令 dock 与分段状态栏（标签/配置选择器/外观/终端交互等 UI 由 GUI 负责；底部命令 dock 与状态栏命令栏显隐段为 GUI 原生功能，录制段调用 Core 原生 `session.logging` RPC；状态栏右下操作段固定顺序 `[插件更多（有外部插件工具栏动作时）] → [SFTP 文件（仅 SSH）] → [快速命令（快捷命令总开关开启，展开时切换为隐藏态）] → [日志录制（会话日志总开关开启）] → [外部插件状态段（如有）] → [修改波特率（仅串口）] → [重新连接（最右，仅 SSH / 串口 / Telnet；本地终端与 WSL 省略）]`，省略的原生段不占位，详见 docs/12 §4）；水平/垂直分屏暂缓。
 - SSH 会话的右侧停靠 SFTP 文件侧边栏（`apps/gui/src/gpu_app/sftp/`，docs/15）：只经 `sftp.*` RPC 与 `sftpTransferProgress` 事件读写远程文件，不持有 SSH/SFTP 连接或密钥；支持外部文件拖入上传与已 staging 文件的拖出下载（真实本地路径由 Core 准备）。
 - 内置 GUI 插件注册表（`GuiPluginRegistry`）与外部插件声明式贡献的渲染（「更多」菜单等）；不加载插件 UI/DOM 代码。
 - 终端网格渲染与输入编码。
@@ -324,7 +324,7 @@ GUI **不持有**：
 | --- | --- | --- | --- |
 | 客户端重连 | GUI/CLI ↔ Core | 客户端进程退出/网络断开后重启 | 按 `last_seq + 1` 补事件，落后过多则请求完整 snapshot；Session 与 PTY 不受影响 |
 | 传输重连 | Core ↔ SSH/串口/Telnet | 远端断线或设备故障 | 按 `runtime.reconnect` 指数退避重建连接；仅适用于有独立传输层的适配器 |
-| 会话重连（手动） | GUI/CLI/MCP → Core → Transport | 用户点击“重新连接” / `session.reconnect` / `session_reconnect` | 同一 session id/actor 内重建传输连接，保留终端模型、滚动历史与 `seq`；适用于 Local/SSH/WSL/Serial/Telnet；并发/重复请求合并为一次尝试；失败进入 `Failed` 并可再次重试；重连/失败错误不含秘密 |
+| 会话重连（手动） | GUI/CLI/MCP → Core → Transport | 用户点击“重新连接” / 终端聚焦按任意键（GUI） / `session.reconnect` / `session_reconnect` | 同一 session id/actor 内重建传输连接，保留终端模型、滚动历史与 `seq`；适用于 Local/SSH/WSL/Serial/Telnet；并发/重复请求合并为一次尝试；失败进入 `Failed` 并可再次重试；重连/失败错误不含秘密。Core 在 SSH/Serial/Telnet 重连期间经 `session.connectProgress` 事件上报目标、阶段、host key fingerprint、认证方式/私钥尝试与失败原因（见 §5.4，不含秘密） |
 
 本地 PTY 与 WSL 没有自动传输重连：进程退出进入 `Disconnected`（不再直接销毁会话），可由 `session.reconnect` 手动重建（保留历史）；`runtime.reconnect` 仅控制 SSH/Serial/Telnet 的自动退避。GUI/CLI 与 Core 之间的客户端重连仍走 `last_seq` + snapshot 路径，不得重建本地 Shell。
 
@@ -462,6 +462,7 @@ GUI **不持有**：
 | `session.created` | 会话创建（`SessionInfo` 含 `display_name`/`alias`） |
 | `session.renamed` | 会话显示名变化（显式 `session.rename` 或 Profile 改名刷新默认名；`session_id` 定位不变） |
 | `session.stateChanged` | 状态机迁移 |
+| `session.connectProgress` | SSH/Serial/Telnet 连接/重连进度（能力 `session.connect-progress`；`SessionConnectProgress`：`session_id`、`stage` ∈ `connecting/handshake/host_key/auth/auth_attempt/opening/connected/failed`、可选 `target`/`fingerprint`/`auth_method`/`key_path`/`attempt`/`message`；绝不含密钥/密码等秘密） |
 | `terminal.delta` | 终端网格增量 |
 | `terminal.deltaShm` | 共享内存数据面通知（载荷由 `dataPlane.attach` 返回的 segment 读取；未启用时走 `terminal.delta`） |
 | `terminal.resync` | delta 队列溢出/重同步请求（客户端取新 snapshot；数据面会话转为 `data_plane_error(reason=resync)`） |

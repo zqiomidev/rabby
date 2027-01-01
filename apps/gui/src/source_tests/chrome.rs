@@ -222,6 +222,7 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(term_menu.contains("term-menu-search"));
     assert!(term_menu.contains("term-menu-clear"));
     assert!(term_menu.contains("term-menu-reconnect"));
+    assert!(term_menu.contains("connection_type_supports_reconnect"));
     assert!(term_menu.contains("term_menu.copy"));
     assert!(term_menu.contains("term_menu.paste"));
     assert!(term_menu.contains("term_menu.select_all"));

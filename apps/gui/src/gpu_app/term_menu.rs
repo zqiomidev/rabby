@@ -52,7 +52,9 @@ impl GuiApp {
         let session_id = self.active_session_id()?;
         let session = self.sessions.get(&session_id)?;
         let has_selection = session.selection.is_some_and(|s| !s.is_empty());
-        let can_reconnect = matches!(
+        let can_reconnect = GuiApp::connection_type_supports_reconnect(
+            session.info.connection_type,
+        ) && matches!(
             session.info.state,
             SessionState::Disconnected | SessionState::Failed
         );

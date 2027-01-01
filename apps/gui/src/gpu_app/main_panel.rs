@@ -89,6 +89,7 @@ impl GuiApp {
         let Some(session) = self.sessions.get(session_id) else {
             return div().into_any_element();
         };
+        let reconnect_overlay = self.render_reconnect_overlay(&p, session);
         // Terminal output highlighting is injected as SGR sequences by Core's
         // SessionMiddleware highlight pipeline (issue #32 feature 3); the GUI
         // only renders the resulting terminal cells (no paint-time overlay).
@@ -352,6 +353,9 @@ impl GuiApp {
             );
         }
 
+        if let Some(overlay) = reconnect_overlay {
+            overlays.push(overlay);
+        }
         container.child(content).children(overlays).into_any_element()
     }
 

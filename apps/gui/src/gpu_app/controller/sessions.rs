@@ -104,6 +104,8 @@ impl GuiApp {
             last_error: None,
             bottom_bar_visible: false,
             sftp_unsupported: false,
+            connect_progress: None,
+            reconnect_requested: false,
             cleared_on_connect: false,
             session_end_handled: false,
             pending_open: true,
@@ -628,8 +630,21 @@ impl GuiApp {
             self.retry_pending_session(session_id, cx);
             return;
         }
+        // Tabby parity: local terminals (pwsh/cmd/shell) and WSL have no
+        // reconnect entry in the GUI; SSH/Serial/Telnet do.
+        if !Self::connection_type_supports_reconnect(session.info.connection_type) {
+            return;
+        }
+        // Ignore repeated triggers (key presses / button clicks) while a
+        // reconnect attempt is already pending or in progress.
+        if session.reconnect_requested || matches!(session.info.state, SessionState::Reconnecting) {
+            return;
+        }
         if session.info.connection_type == ConnectionType::Serial {
             let profile_id = session.info.profile_id.clone();
+            if let Some(session) = self.sessions.get_mut(session_id) {
+                session.reconnect_requested = true;
+            }
             let rid = self.ipc.profile_read(&profile_id);
             self.track(
                 rid,
@@ -651,6 +666,15 @@ impl GuiApp {
         if !matches!(self.connection, ConnectionStatus::Online { .. }) {
             self.notice_error(t("notices.daemon_offline_reconnect"), cx);
             return;
+        }
+        if let Some(session) = self.sessions.get_mut(session_id) {
+            if !Self::connection_type_supports_reconnect(session.info.connection_type)
+                || session.reconnect_requested
+                || matches!(session.info.state, SessionState::Reconnecting)
+            {
+                return;
+            }
+            session.reconnect_requested = true;
         }
         let rid = self.ipc.session_reconnect(session_id);
         self.track(rid, Pending::SessionReconnect { session_id: session_id.to_string() });
@@ -690,8 +714,10 @@ impl GuiApp {
         if let Some(view) = self.sessions.get_mut(&id) {
             view.info = session.clone();
             view.name = name.clone();
+            view.reconnect_requested = false;
             if !matches!(session.state, SessionState::Failed) {
                 view.last_error = None;
+                view.connect_progress = None;
             }
         }
         self.tab_bar.set_state(&id, session.state.clone());
@@ -823,6 +849,8 @@ impl GuiApp {
                 last_error: None,
                 bottom_bar_visible: false,
                 sftp_unsupported: false,
+                connect_progress: None,
+                reconnect_requested: false,
                 cleared_on_connect: false,
                 session_end_handled: false,
                 pending_open: false,

@@ -68,6 +68,33 @@ statusbar:
   recording_start_aria: "Start recording"
 
   sftp_unsupported_tip: "Remote server does not support SFTP; use rabby scp to transfer files"
+
+reconnect_overlay:
+  closed_title: "Session closed"
+  press_any_key: "Press any key to reconnect"
+  reconnecting_title: "Reconnecting…"
+  target: "Target: %{target}"
+  stage_connecting: "Connecting…"
+  stage_handshake: "Completing SSH handshake…"
+  stage_host_key: "Host key verified"
+  fingerprint: "Fingerprint: %{fingerprint}"
+  stage_auth: "Authentication: %{method}"
+  auth_attempt_key: "Trying private key %{attempt}: %{path}"
+  auth_attempt_key_only: "Trying private key %{attempt}"
+  auth_attempt_agent: "Trying SSH agent identity %{attempt}: %{name}"
+  auth_attempt_agent_only: "Trying SSH agent identity %{attempt}"
+  auth_attempt_generic: "Trying authentication %{attempt}"
+  stage_opening: "Opening terminal session…"
+  stage_connected: "Connected"
+  stage_failed: "Connection failed"
+  failure: "Reason: %{message}"
+  auth_password: "password"
+  auth_private_key: "private key"
+  auth_agent: "SSH agent"
+  auth_keyboard_interactive: "keyboard-interactive"
+  auth_auto: "automatic"
+  auth_generic: "authentication"
+
 term_menu:
   copy: "Copy"
   paste: "Paste"

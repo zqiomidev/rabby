@@ -757,6 +757,9 @@ impl GuiApp {
         if bytes.is_empty() {
             return;
         }
+        if self.terminal_text_input_while_reconnecting(cx) {
+            return;
+        }
         let Some(session_id) = self.active_session_id() else {
             return;
         };
@@ -844,6 +847,9 @@ impl EntityInputHandler for GuiApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.terminal_text_input_while_reconnecting(cx) {
+            return;
+        }
         match self.terminal_ime.commit(text) {
             ImeCommit::Bytes(bytes) => self.send_terminal_text_bytes(&bytes, cx),
             ImeCommit::Empty => {

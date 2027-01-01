@@ -1,9 +1,13 @@
 //! Async SFTP v3 client over a russh `ChannelStream`.
 //!
 //! The client serializes request/response packets on one mutex-guarded channel
-//! and keeps all file attributes/paths plain data (never secrets).
+//! and keeps all file attributes/paths plain data (never secrets). Every
+//! channel operation is bounded by [`DEFAULT_OPERATION_TIMEOUT`]; a stalled or
+//! broken server marks the client closed so it can never hold a lock or block
+//! the session/SFTP lifecycle indefinitely.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
 
 use russh::client::Msg;
 use russh::ChannelStream;
@@ -12,6 +16,11 @@ use tokio::sync::Mutex;
 use super::pipeline::{assemble_window, WindowResponse, DEFAULT_READ_WINDOW};
 use super::protocol::*;
 use crate::AdapterError;
+
+/// Upper bound for one SFTP channel request/response round trip (and for one
+/// pipelined READ window). A server that stops answering mid-session is
+/// treated as a lost connection instead of holding the channel mutex forever.
+pub(crate) const DEFAULT_OPERATION_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A decoded remote file/directory entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,15 +51,26 @@ impl SftpFile {
     }
 }
 
+fn closed_error() -> AdapterError {
+    sftp_err("sftp_connection_lost", "SFTP connection is closed")
+}
+
 /// Minimal SFTP v3 client bound to one `sftp` subsystem channel.
 pub struct SftpClient {
-    stream: Mutex<ChannelStream<Msg>>,
+    /// `None` once the connection was marked closed after a timeout/IO failure.
+    stream: Mutex<Option<ChannelStream<Msg>>>,
     next_id: AtomicU32,
+    operation_timeout: Duration,
+    closed: AtomicBool,
 }
 
 impl SftpClient {
-    /// Perform the SSH_FXP_INIT / SSH_FXP_VERSION handshake.
-    pub(crate) async fn new(mut stream: ChannelStream<Msg>) -> Result<Self, AdapterError> {
+    /// Perform the SSH_FXP_INIT / SSH_FXP_VERSION handshake and bind the
+    /// channel to `operation_timeout` for every subsequent request/window.
+    pub(crate) async fn new_with_timeout(
+        mut stream: ChannelStream<Msg>,
+        operation_timeout: Duration,
+    ) -> Result<Self, AdapterError> {
         let mut init = Vec::new();
         put_u32(&mut init, PROTOCOL_VERSION);
         write_packet(&mut stream, SSH_FXP_INIT, &init).await?;
@@ -69,8 +89,10 @@ impl SftpClient {
             ));
         }
         Ok(Self {
-            stream: Mutex::new(stream),
+            stream: Mutex::new(Some(stream)),
             next_id: AtomicU32::new(1),
+            operation_timeout,
+            closed: AtomicBool::new(false),
         })
     }
 
@@ -81,6 +103,63 @@ impl SftpClient {
     /// Reserve `n` consecutive request ids, returning the first one.
     fn alloc_ids(&self, n: u32) -> u32 {
         self.next_id.fetch_add(n, Ordering::Relaxed)
+    }
+
+    /// True once a timeout or transport/protocol failure poisoned the stream.
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    async fn lock_stream(
+        &self,
+    ) -> Result<tokio::sync::MutexGuard<'_, Option<ChannelStream<Msg>>>, AdapterError> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(closed_error());
+        }
+        let guard = self.stream.lock().await;
+        if guard.is_none() || self.closed.load(Ordering::SeqCst) {
+            return Err(closed_error());
+        }
+        Ok(guard)
+    }
+
+    /// Poison the client and drop the channel stream. Uses `try_lock` so the
+    /// timeout path itself can never wait on another blocked operation.
+    async fn fail_closed(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        if let Ok(mut guard) = self.stream.try_lock() {
+            let _ = guard.take();
+        }
+    }
+
+    /// Run one channel operation with a hard deadline. On timeout, IO error or
+    /// protocol corruption the stream is desynchronized and must not be reused.
+    async fn timed<T, F>(&self, future: F) -> Result<T, AdapterError>
+    where
+        F: std::future::Future<Output = Result<T, AdapterError>>,
+    {
+        match tokio::time::timeout(self.operation_timeout, future).await {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(error)) => {
+                if matches!(
+                    error.code(),
+                    "sftp_io_error" | "sftp_connection_lost" | "sftp_protocol_error"
+                ) {
+                    self.fail_closed().await;
+                }
+                Err(error)
+            }
+            Err(_) => {
+                self.fail_closed().await;
+                Err(sftp_err(
+                    "sftp_connection_lost",
+                    format!(
+                        "SFTP operation timed out after {} ms",
+                        self.operation_timeout.as_millis()
+                    ),
+                ))
+            }
+        }
     }
 
     /// Send one request and wait for the matching response packet. Any status
@@ -94,28 +173,32 @@ impl SftpClient {
         let mut body = Vec::with_capacity(4 + payload.len());
         put_u32(&mut body, id);
         body.extend_from_slice(payload);
-        let mut guard = self.stream.lock().await;
-        write_packet(&mut *guard, kind, &body).await?;
-        loop {
-            let (resp_kind, resp_payload) = read_packet(&mut *guard).await?;
-            let resp_id = resp_payload
-                .get(0..4)
-                .map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
-                .ok_or_else(short_payload)?;
-            if resp_id != id {
-                return Err(sftp_err(
-                    "sftp_protocol_error",
-                    "out-of-order SFTP response",
-                ));
-            }
-            if resp_kind == SSH_FXP_STATUS {
-                let status = parse_status(&resp_payload)?;
-                if !status.is_ok() && !status.is_eof() {
-                    return Err(status_to_error(&status));
+        let call = async {
+            let mut guard = self.lock_stream().await?;
+            let stream = guard.as_mut().ok_or_else(closed_error)?;
+            write_packet(stream, kind, &body).await?;
+            loop {
+                let (resp_kind, resp_payload) = read_packet(stream).await?;
+                let resp_id = resp_payload
+                    .get(0..4)
+                    .map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
+                    .ok_or_else(short_payload)?;
+                if resp_id != id {
+                    return Err(sftp_err(
+                        "sftp_protocol_error",
+                        "out-of-order SFTP response",
+                    ));
                 }
+                if resp_kind == SSH_FXP_STATUS {
+                    let status = parse_status(&resp_payload)?;
+                    if !status.is_ok() && !status.is_eof() {
+                        return Err(status_to_error(&status));
+                    }
+                }
+                return Ok((resp_kind, resp_payload));
             }
-            return Ok((resp_kind, resp_payload));
-        }
+        };
+        self.timed(call).await
     }
 
     /// Resolve `.` / `~` / relative paths to an absolute remote path.
@@ -301,7 +384,8 @@ impl SftpClient {
     /// and collect all responses, returning data in request order. This hides
     /// per-chunk RTT behind a bounded in-flight window (memory cap:
     /// `count * len` bytes). An EOF status is represented by an empty `Vec<u8>`
-    /// at that slot; callers stop writing on the first empty chunk.
+    /// at that slot; callers stop writing on the first empty chunk. The whole
+    /// window is bounded by the client operation timeout.
     pub async fn read_window(
         &self,
         handle: &str,
@@ -314,22 +398,30 @@ impl SftpClient {
         }
         let count = count.clamp(1, DEFAULT_READ_WINDOW);
         let base_id = self.alloc_ids(count as u32);
-        let mut guard = self.stream.lock().await;
-        for i in 0..count {
-            let mut body = Vec::with_capacity(4 + handle.len() + 8 + 4);
-            put_u32(&mut body, base_id.wrapping_add(i as u32));
-            put_str(&mut body, handle);
-            put_u64(&mut body, offset.saturating_add((i as u64) * u64::from(len)));
-            put_u32(&mut body, len);
-            write_packet(&mut *guard, SSH_FXP_READ, &body).await?;
+        let call = async {
+            let mut guard = self.lock_stream().await?;
+            let stream = guard.as_mut().ok_or_else(closed_error)?;
+            for i in 0..count {
+                let mut body = Vec::with_capacity(4 + handle.len() + 8 + 4);
+                put_u32(&mut body, base_id.wrapping_add(i as u32));
+                put_str(&mut body, handle);
+                put_u64(&mut body, offset.saturating_add((i as u64) * u64::from(len)));
+                put_u32(&mut body, len);
+                write_packet(stream, SSH_FXP_READ, &body).await?;
+            }
+            let mut responses = Vec::with_capacity(count);
+            for _ in 0..count {
+                let (kind, payload) = read_packet(stream).await?;
+                responses.push(WindowResponse { kind, payload });
+            }
+            Ok(responses)
+        };
+        let responses = self.timed(call).await?;
+        let assembled = assemble_window(base_id, count, responses);
+        if assembled.is_err() {
+            self.fail_closed().await;
         }
-        let mut responses = Vec::with_capacity(count);
-        for _ in 0..count {
-            let (kind, payload) = read_packet(&mut *guard).await?;
-            responses.push(WindowResponse { kind, payload });
-        }
-        drop(guard);
-        assemble_window(base_id, count, responses)
+        assembled
     }
 
     pub async fn write(
@@ -356,6 +448,8 @@ impl SftpClient {
 
 impl std::fmt::Debug for SftpClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SftpClient").finish_non_exhaustive()
+        f.debug_struct("SftpClient")
+            .field("closed", &self.is_closed())
+            .finish_non_exhaustive()
     }
 }

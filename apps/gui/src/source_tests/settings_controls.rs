@@ -101,7 +101,7 @@ fn native_command_bar_and_logging_own_dock_and_status_segments() {
         .find(".children(serial_baud_action)")
         .expect("serial baud action in status bar");
     let reconnect_at = status_bar
-        .find(".child(reconnect)")
+        .find(".children(reconnect)")
         .expect("reconnect in status bar");
     assert!(
         more_at < segments_at && segments_at < baud_at && baud_at < reconnect_at,

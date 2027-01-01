@@ -54,6 +54,7 @@ impl GuiApp {
                 Event::SessionCreated(_) => "session_created",
                 Event::SessionRenamed { .. } => "session_renamed",
                 Event::SessionStateChanged { .. } => "session_state",
+                Event::SessionConnectProgress(_) => "connect_progress",
                 Event::TerminalResync { .. } => "delta_resync",
                 Event::TerminalTitleChanged { .. } => "title_changed",
                 Event::TerminalBell { .. } => "bell",
@@ -841,7 +842,10 @@ impl GuiApp {
                     session.history_loaded = true;
                 }
             }
-            Pending::SessionReconnect { .. } => {
+            Pending::SessionReconnect { session_id } => {
+                if let Some(session) = self.sessions.get_mut(&session_id) {
+                    session.reconnect_requested = false;
+                }
                 self.notice_error(
                     t_args(
                         "notices.reconnect_failed_code",

@@ -48,6 +48,19 @@ pub enum Event {
         session_id: SessionId,
         state: SessionState,
     },
+    /// Connection/reconnect progress (SSH/Serial/Telnet; never contains
+    /// secrets). `stage` is one of `connecting`, `handshake`, `host_key`,
+    /// `auth`, `auth_attempt`, `opening`, `connected`, `failed`.
+    SessionConnectProgress {
+        session_id: SessionId,
+        stage: String,
+        target: Option<String>,
+        fingerprint: Option<String>,
+        auth_method: Option<String>,
+        key_path: Option<String>,
+        attempt: Option<u32>,
+        message: Option<String>,
+    },
     TerminalDelta(TerminalDelta),
     /// Bounded queue overflowed; intermediate deltas were dropped. Request a
     /// fresh `session.snapshot` to resynchronize.
@@ -113,6 +126,26 @@ impl std::fmt::Debug for Event {
                 .field("session_id", session_id)
                 .field("state", state)
                 .finish(),
+            Self::SessionConnectProgress {
+                session_id,
+                stage,
+                target,
+                fingerprint,
+                auth_method,
+                key_path,
+                attempt,
+                message,
+            } => f
+                .debug_struct("SessionConnectProgress")
+                .field("session_id", session_id)
+                .field("stage", stage)
+                .field("target", target)
+                .field("fingerprint", fingerprint)
+                .field("auth_method", auth_method)
+                .field("key_path", key_path)
+                .field("attempt", attempt)
+                .field("message", message)
+                .finish(),
             Self::TerminalDelta(delta) => f.debug_tuple("TerminalDelta").field(delta).finish(),
             Self::TerminalResync {
                 session_id,
@@ -173,6 +206,7 @@ impl Event {
             Self::SessionCreated(_) => "sessionCreated",
             Self::SessionRenamed { .. } => "sessionRenamed",
             Self::SessionStateChanged { .. } => "sessionStateChanged",
+            Self::SessionConnectProgress { .. } => "sessionConnectProgress",
             Self::TerminalDelta(_) => "terminalDelta",
             Self::TerminalResync { .. } => "terminalResync",
             Self::TerminalTitleChanged { .. } => "terminalTitleChanged",
@@ -191,6 +225,7 @@ impl Event {
         match self {
             Self::SessionCreated(info) => Some(&info.id),
             Self::SessionStateChanged { session_id, .. }
+            | Self::SessionConnectProgress { session_id, .. }
             | Self::SessionRenamed { session_id, .. }
             | Self::TerminalResync { session_id, .. }
             | Self::TerminalTitleChanged { session_id, .. }
@@ -248,6 +283,26 @@ impl From<rabby_protocol::Event> for Event {
             P::SessionStateChanged { session_id, state } => Self::SessionStateChanged {
                 session_id: session_id.into(),
                 state: state.into(),
+            },
+            P::SessionConnectProgress(progress) => Self::SessionConnectProgress {
+                session_id: progress.session_id.into(),
+                stage: match progress.stage {
+                    rabby_protocol::ConnectStage::Connecting => "connecting",
+                    rabby_protocol::ConnectStage::Handshake => "handshake",
+                    rabby_protocol::ConnectStage::HostKey => "host_key",
+                    rabby_protocol::ConnectStage::Auth => "auth",
+                    rabby_protocol::ConnectStage::AuthAttempt => "auth_attempt",
+                    rabby_protocol::ConnectStage::Opening => "opening",
+                    rabby_protocol::ConnectStage::Connected => "connected",
+                    rabby_protocol::ConnectStage::Failed => "failed",
+                }
+                .to_string(),
+                target: progress.target,
+                fingerprint: progress.fingerprint,
+                auth_method: progress.auth_method,
+                key_path: progress.key_path,
+                attempt: progress.attempt,
+                message: progress.message,
             },
             P::TerminalDelta(delta) => Self::TerminalDelta(delta.into()),
             P::TerminalResync {

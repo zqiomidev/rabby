@@ -411,7 +411,8 @@ impl GuiApp {
             None
         };
 
-        let can_reconnect = matches!(state, SessionState::Disconnected | SessionState::Failed);
+        let can_reconnect = Self::connection_type_supports_reconnect(connection_type)
+            && matches!(state, SessionState::Disconnected | SessionState::Failed);
         let reconnect_color = if can_reconnect { p.text_primary } else { p.text_secondary };
         let reconnect_id = session_id.clone();
         let reconnect_tip = if can_reconnect {
@@ -419,18 +420,22 @@ impl GuiApp {
         } else {
             t("statusbar.reconnect_tip")
         };
-        let reconnect = status_segment(
-            &p,
-            StatusSegment::new("status-reconnect", t("statusbar.reconnect"))
-                .icon("rotate")
-                .color(reconnect_color)
-                .aria_label(t("statusbar.reconnect_aria"))
-                .tooltip(reconnect_tip)
-                .on_click(move |this, _window, cx| {
-                    this.reconnect_session(&reconnect_id, cx);
-                }),
-            cx,
-        );
+        // Local terminals (pwsh/cmd/shell) and WSL are non-connectable
+        // sessions: omit the reconnect segment entirely (no placeholder).
+        let reconnect = Self::connection_type_supports_reconnect(connection_type).then(|| {
+            status_segment(
+                &p,
+                StatusSegment::new("status-reconnect", t("statusbar.reconnect"))
+                    .icon("rotate")
+                    .color(reconnect_color)
+                    .aria_label(t("statusbar.reconnect_aria"))
+                    .tooltip(reconnect_tip)
+                    .on_click(move |this, _window, cx| {
+                        this.reconnect_session(&reconnect_id, cx);
+                    }),
+                cx,
+            )
+        });
 
         div()
             .id("session-status-bar")
@@ -451,7 +456,7 @@ impl GuiApp {
             .children(plugin_more)
             .children(plugin_segments)
             .children(serial_baud_action)
-            .child(reconnect)
+            .children(reconnect)
             .into_any_element()
     }
 

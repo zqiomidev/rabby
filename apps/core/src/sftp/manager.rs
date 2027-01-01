@@ -10,7 +10,10 @@ use std::{
     },
 };
 
-use rabby_adapter_ssh::{sftp::SftpSession, SshSpawnSpec};
+use rabby_adapter_ssh::{
+    sftp::{SftpClient, SftpSession},
+    SshSpawnSpec,
+};
 use rabby_protocol::{
     Event, SftpFileEntry, SftpStagedPath, SftpTransferInfo, SftpTransferState,
 };
@@ -35,6 +38,10 @@ pub struct SftpManager {
     /// Negative-cached until the session closes/reconnects so retries return
     /// the stable `sftp_unsupported` error immediately instead of reconnecting.
     unsupported: RwLock<HashMap<String, String>>,
+    /// Monotonic per-session lifecycle generation bumped by `close_session`
+    /// (session close/reconnect). A slow SFTP connect that completes after a
+    /// reconnect/close must not repopulate the connection or unsupported cache.
+    generations: Mutex<HashMap<String, u64>>,
     transfers: Arc<Mutex<HashMap<String, Arc<TransferControl>>>>,
     active_infos: Arc<Mutex<HashMap<String, SftpTransferInfo>>>,
     events: broadcast::Sender<Event>,
@@ -53,6 +60,7 @@ impl SftpManager {
         Self {
             sessions: RwLock::new(HashMap::new()),
             unsupported: RwLock::new(HashMap::new()),
+            generations: Mutex::new(HashMap::new()),
             transfers: Arc::new(Mutex::new(HashMap::new())),
             active_infos: Arc::new(Mutex::new(HashMap::new())),
             events,
@@ -72,21 +80,129 @@ impl SftpManager {
             .map(|message| SftpRpcError::new("sftp_unsupported", message))
     }
 
-    fn session(&self, session_id: &str) -> Result<Arc<SftpSession>, SftpRpcError> {
+    fn generation(&self, session_id: &str) -> u64 {
+        self.generations
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(session_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn bump_generation(&self, session_id: &str) -> u64 {
+        let mut generations = self.generations.lock().unwrap_or_else(|p| p.into_inner());
+        let entry = generations.entry(session_id.to_string()).or_insert(0);
+        *entry = entry.wrapping_add(1);
+        *entry
+    }
+
+    fn cache_unsupported_if_generation(&self, session_id: &str, generation: u64, message: String) {
+        if self.generation(session_id) != generation {
+            return;
+        }
+        self.unsupported
+            .write()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(session_id.to_string(), message);
+    }
+
+    fn remove_session_if_client(
+        &self,
+        session_id: &str,
+        client: &Arc<SftpClient>,
+    ) -> Option<Arc<SftpSession>> {
+        let mut sessions = self.sessions.write().unwrap_or_else(|p| p.into_inner());
+        let matches = sessions
+            .get(session_id)
+            .is_some_and(|session| Arc::ptr_eq(&session.client(), client));
+        if matches {
+            sessions.remove(session_id)
+        } else {
+            None
+        }
+    }
+
+    async fn invalidate_if_connection_error(
+        &self,
+        session_id: &str,
+        client: &Arc<SftpClient>,
+        error: &SftpRpcError,
+    ) {
+        if matches!(
+            error.code,
+            "sftp_connection_lost" | "sftp_io_error" | "sftp_protocol_error"
+        ) {
+            if let Some(session) = self.remove_session_if_client(session_id, client) {
+                session.disconnect().await;
+            }
+        }
+    }
+
+    async fn session(&self, session_id: &str) -> Result<Arc<SftpSession>, SftpRpcError> {
         if let Some(err) = self.unsupported_error(session_id) {
             return Err(err);
         }
-        self.sessions
+        let existing = self
+            .sessions
             .read()
             .unwrap_or_else(|p| p.into_inner())
             .get(session_id)
-            .cloned()
-            .ok_or_else(|| {
-                SftpRpcError::new(
-                    "sftp_unavailable",
-                    "SFTP is not open for this session (only SSH sessions support SFTP)",
-                )
-            })
+            .cloned();
+        match existing {
+            Some(session) if !session.client().is_closed() => Ok(session),
+            Some(session) => {
+                let client = session.client();
+                if let Some(removed) = self.remove_session_if_client(session_id, &client) {
+                    removed.disconnect().await;
+                }
+                Err(SftpRpcError::new(
+                    "sftp_connection_lost",
+                    "SFTP connection was lost; reopen SFTP to reconnect",
+                ))
+            }
+            None => Err(SftpRpcError::new(
+                "sftp_unavailable",
+                "SFTP is not open for this session (only SSH sessions support SFTP)",
+            )),
+        }
+    }
+
+    async fn connect_session(
+        &self,
+        session_id: &str,
+        generation: u64,
+        spec: &SshSpawnSpec,
+        resolver: &SecretResolver,
+    ) -> Result<Arc<SftpSession>, SftpRpcError> {
+        let session = match SftpSession::connect(spec, resolver).await {
+            Ok(session) => Arc::new(session),
+            Err(e) => {
+                if self.generation(session_id) != generation {
+                    return Err(SftpRpcError::new(
+                        "sftp_cancelled",
+                        "SFTP open was cancelled because the session closed or reconnected",
+                    ));
+                }
+                let code = e.code();
+                let message = e.to_string();
+                if code == "sftp_unsupported" {
+                    self.cache_unsupported_if_generation(session_id, generation, message.clone());
+                }
+                return Err(SftpRpcError { code, message });
+            }
+        };
+        if self.generation(session_id) != generation {
+            session.disconnect().await;
+            return Err(SftpRpcError::new(
+                "sftp_cancelled",
+                "SFTP open was cancelled because the session closed or reconnected",
+            ));
+        }
+        self.sessions
+            .write()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(session_id.to_string(), Arc::clone(&session));
+        Ok(session)
     }
 
     /// Lazily establish the SFTP connection for an SSH session and return the
@@ -100,6 +216,7 @@ impl SftpManager {
         if let Some(err) = self.unsupported_error(session_id) {
             return Err(err);
         }
+        let generation = self.generation(session_id);
         let existing = self
             .sessions
             .read()
@@ -107,51 +224,47 @@ impl SftpManager {
             .get(session_id)
             .cloned();
         let session = match existing {
-            Some(s) => s,
-            None => {
-                let s = match SftpSession::connect(spec, resolver).await {
-                    Ok(session) => Arc::new(session),
-                    Err(e) => {
-                        let code = e.code();
-                        let message = e.to_string();
-                        if code == "sftp_unsupported" {
-                            self.unsupported
-                                .write()
-                                .unwrap_or_else(|p| p.into_inner())
-                                .insert(session_id.to_string(), message.clone());
-                        }
-                        return Err(SftpRpcError { code, message });
-                    }
-                };
-                self.sessions
-                    .write()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .insert(session_id.to_string(), Arc::clone(&s));
-                s
+            Some(session) if !session.client().is_closed() => session,
+            Some(session) => {
+                let client = session.client();
+                if let Some(removed) = self.remove_session_if_client(session_id, &client) {
+                    removed.disconnect().await;
+                }
+                self.connect_session(session_id, generation, spec, resolver).await?
             }
+            None => self.connect_session(session_id, generation, spec, resolver).await?,
         };
         let client = session.client();
-        let home = client.realpath(".").await.map_err(map_adapter)?;
-        let files = client.readdir(&home).await.map_err(map_adapter)?;
-        Ok((home, to_entries(files)))
+        let result: Result<(String, Vec<SftpFileEntry>), SftpRpcError> = async {
+            let home = client.realpath(".").await.map_err(map_adapter)?;
+            let files = client.readdir(&home).await.map_err(map_adapter)?;
+            Ok((home, to_entries(files)))
+        }
+        .await;
+        if let Err(err) = &result {
+            self.invalidate_if_connection_error(session_id, &client, err).await;
+        }
+        result
     }
 
     pub async fn list(&self, session_id: &str, path: &str) -> Result<Vec<SftpFileEntry>, SftpRpcError> {
-        let files = self
-            .session(session_id)?
-            .client()
-            .readdir(path)
-            .await
-            .map_err(map_adapter)?;
-        Ok(to_entries(files))
+        let session = self.session(session_id).await?;
+        let client = session.client();
+        let result = client.readdir(path).await.map_err(map_adapter).map(to_entries);
+        if let Err(err) = &result {
+            self.invalidate_if_connection_error(session_id, &client, err).await;
+        }
+        result
     }
 
     pub async fn mkdir(&self, session_id: &str, path: &str) -> Result<(), SftpRpcError> {
-        self.session(session_id)?
-            .client()
-            .mkdir(path)
-            .await
-            .map_err(map_adapter)
+        let session = self.session(session_id).await?;
+        let client = session.client();
+        let result = client.mkdir(path).await.map_err(map_adapter);
+        if let Err(err) = &result {
+            self.invalidate_if_connection_error(session_id, &client, err).await;
+        }
+        result
     }
 
     pub async fn rename(
@@ -161,16 +274,24 @@ impl SftpManager {
         to: &str,
         overwrite: bool,
     ) -> Result<(), SftpRpcError> {
-        let client = self.session(session_id)?.client();
-        if overwrite && client.stat(to, true).await.is_ok() {
-            let attrs = client.stat(to, false).await.map_err(map_adapter)?;
-            if attrs.is_dir() {
-                delete_recursive(&client, to, 0).await?;
-            } else {
-                client.remove(to).await.map_err(map_adapter)?;
+        let session = self.session(session_id).await?;
+        let client = session.client();
+        let result = async {
+            if overwrite && client.stat(to, true).await.is_ok() {
+                let attrs = client.stat(to, false).await.map_err(map_adapter)?;
+                if attrs.is_dir() {
+                    delete_recursive(&client, to, 0).await?;
+                } else {
+                    client.remove(to).await.map_err(map_adapter)?;
+                }
             }
+            client.rename(from, to).await.map_err(map_adapter)
         }
-        client.rename(from, to).await.map_err(map_adapter)
+        .await;
+        if let Err(err) = &result {
+            self.invalidate_if_connection_error(session_id, &client, err).await;
+        }
+        result
     }
 
     pub async fn delete(
@@ -179,18 +300,26 @@ impl SftpManager {
         path: &str,
         recursive: bool,
     ) -> Result<(), SftpRpcError> {
-        let client = self.session(session_id)?.client();
-        let attrs = client.stat(path, false).await.map_err(map_adapter)?;
-        if attrs.is_dir() {
-            if recursive {
-                delete_recursive(&client, path, 0).await
+        let session = self.session(session_id).await?;
+        let client = session.client();
+        let result = async {
+            let attrs = client.stat(path, false).await.map_err(map_adapter)?;
+            if attrs.is_dir() {
+                if recursive {
+                    delete_recursive(&client, path, 0).await
+                } else {
+                    // Non-empty directories fail with a clear SFTP error (empty dirs succeed).
+                    client.rmdir(path).await.map_err(map_adapter)
+                }
             } else {
-                // Non-empty directories fail with a clear SFTP error (empty dirs succeed).
-                client.rmdir(path).await.map_err(map_adapter)
+                client.remove(path).await.map_err(map_adapter)
             }
-        } else {
-            client.remove(path).await.map_err(map_adapter)
         }
+        .await;
+        if let Err(err) = &result {
+            self.invalidate_if_connection_error(session_id, &client, err).await;
+        }
+        result
     }
 
     pub async fn upload(
@@ -200,7 +329,8 @@ impl SftpManager {
         remote_dir: &str,
         overwrite: bool,
     ) -> Result<SftpTransferInfo, SftpRpcError> {
-        let client = self.session(session_id)?.client();
+        let session = self.session(session_id).await?;
+        let client = session.client();
         if local_paths.is_empty() {
             return Err(SftpRpcError::new("sftp_invalid_path", "no local paths provided"));
         }
@@ -229,12 +359,21 @@ impl SftpManager {
         local_dir: &str,
         overwrite: bool,
     ) -> Result<SftpTransferInfo, SftpRpcError> {
-        let client = self.session(session_id)?.client();
+        let session = self.session(session_id).await?;
+        let client = session.client();
         if remote_paths.is_empty() {
             return Err(SftpRpcError::new("sftp_invalid_path", "no remote paths provided"));
         }
         let local = validate_local_path(local_dir)?;
         let total = estimate_download_total(&client, remote_paths).await;
+        if client.is_closed() {
+            let lost = SftpRpcError::new(
+                "sftp_connection_lost",
+                "SFTP connection was lost while preparing the download",
+            );
+            self.invalidate_if_connection_error(session_id, &client, &lost).await;
+            return Err(lost);
+        }
         let kind = TransferKind::Download {
             remote_paths: remote_paths.to_vec(),
             local_dir: local.clone(),
@@ -257,11 +396,20 @@ impl SftpManager {
         session_id: &str,
         remote_paths: &[String],
     ) -> Result<Vec<SftpStagedPath>, SftpRpcError> {
-        let client = self.session(session_id)?.client();
+        let session = self.session(session_id).await?;
+        let client = session.client();
         if remote_paths.is_empty() {
             return Err(SftpRpcError::new("sftp_invalid_path", "no remote paths provided"));
         }
         let total = estimate_download_total(&client, remote_paths).await;
+        if client.is_closed() {
+            let lost = SftpRpcError::new(
+                "sftp_connection_lost",
+                "SFTP connection was lost while preparing the download",
+            );
+            self.invalidate_if_connection_error(session_id, &client, &lost).await;
+            return Err(lost);
+        }
         let kind = TransferKind::Stage {
             remote_paths: remote_paths.to_vec(),
             staging_root: self.staging_root.clone(),
@@ -474,6 +622,9 @@ impl SftpManager {
     /// its staging directory. Idempotent. Also clears any negative
     /// `sftp_unsupported` cache for the session (e.g. before/after reconnect).
     pub async fn close_session(&self, session_id: &str) {
+        // Invalidate any in-flight SFTP connect for this session before
+        // clearing caches: a late success/failure must not repopulate them.
+        self.bump_generation(session_id);
         self.unsupported
             .write()
             .unwrap_or_else(|p| p.into_inner())
@@ -521,6 +672,13 @@ impl SftpManager {
         ids.extend(
             self.unsupported
                 .read()
+                .unwrap_or_else(|p| p.into_inner())
+                .keys()
+                .cloned(),
+        );
+        ids.extend(
+            self.generations
+                .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .keys()
                 .cloned(),
