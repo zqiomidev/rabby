@@ -297,15 +297,21 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(app.contains("Duration::from_millis(1600)"));
     assert!(app.contains("Duration::from_millis(2000)"));
     assert!(app.contains("Duration::from_millis(4000)"));
+    assert!(app.contains("Duration::from_millis(8000)"));
     // Copy shows a bottom-centered plain-text toast (transparent background,
-    // no icon/close button) that auto-dismisses in ~1.6s; other redundant
-    // notices are gone.
+    // no icon/close button) that auto-dismisses in ~1.6s; settings/error
+    // notices stay bottom-right with the shared toast surface.
     assert!(app.contains("notices.copy_done"));
     assert!(app.contains("NoticeKind::Copied"));
     assert!(app.contains("notice_copied"));
     assert!(bottom.contains("justify_center()"));
     assert!(bottom.contains("if notice.kind == NoticeKind::Copied"));
     assert!(bottom.contains("no icon/close button"));
+    assert!(bottom.contains("right(p.metric_rem(MetricsKey::ListRowPaddingX))"));
+    // Stale Core sessions (closed by CLI/another client) are dropped silently
+    // instead of producing a persistent `not_found` error toast.
+    assert!(app.contains("drop_stale_session"));
+    assert!(app.contains("if code == \"not_found\""));
     for removed in [
         "notices.paste_done",
         "notices.focus_on",

@@ -466,6 +466,38 @@ impl GuiApp {
         )
     }
 
+    /// Drop a local session/tab whose Core session no longer exists (e.g.
+    /// closed through CLI or another client). Stale background responses then
+    /// disappear quietly instead of raising a persistent error toast.
+    fn drop_stale_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        let existed = self.sessions.remove(session_id).is_some();
+        self.tab_bar.close(session_id);
+        if self.stats_session.as_deref() == Some(session_id) {
+            self.stats_session = None;
+            self.stats_last_poll = None;
+            self.stats_in_flight = false;
+        }
+        if self
+            .tab_rename
+            .as_ref()
+            .is_some_and(|dialog| dialog.session_id == session_id)
+        {
+            self.tab_rename = None;
+        }
+        if self.sftp.session_id.as_deref() == Some(session_id) {
+            self.sftp.reset_for_session(None);
+        }
+        if existed {
+            self.forget_session_ui_state(session_id, cx);
+        }
+        if self.tab_bar.active_index.is_none() {
+            self.pending_focus = Some(FocusTarget::Terminal);
+        }
+        self.sync_open_profiles(cx);
+        self.refresh_theme(cx);
+        cx.notify();
+    }
+
     pub(crate) fn handle_error_response(
         &mut self,
         pending: Pending,
@@ -476,6 +508,37 @@ impl GuiApp {
         if Self::is_sftp_pending(&pending) {
             self.sftp_handle_error(pending, code, message, cx);
             return;
+        }
+        // A session-scoped request rejected with `not_found` means Core no
+        // longer knows this session (closed from CLI/another client, or a
+        // stale attach after Core restart). Remove the ghost tab silently.
+        if code == "not_found" {
+            let stale_session = match &pending {
+                Pending::SessionClose { session_id }
+                | Pending::SessionSubscribe { session_id }
+                | Pending::SessionSnapshot { session_id }
+                | Pending::SessionHistory { session_id }
+                | Pending::SessionResize { session_id }
+                | Pending::SessionReconnect { session_id }
+                | Pending::SessionLogging { session_id }
+                | Pending::SessionRename { session_id }
+                | Pending::SessionStats { session_id }
+                | Pending::SessionInput { session_id } => Some(session_id.clone()),
+                _ => None,
+            };
+            if let Some(session_id) = stale_session {
+                if matches!(&pending, Pending::SessionStats { .. }) {
+                    self.stats_in_flight = false;
+                    self.stats_last_poll = None;
+                }
+                if let Some(session) = self.sessions.get_mut(&session_id) {
+                    session.snapshot_in_flight = false;
+                    session.history_in_flight = false;
+                    session.reconnect_requested = false;
+                }
+                self.drop_stale_session(&session_id, cx);
+                return;
+            }
         }
         match pending {
             Pending::SystemShutdown => {

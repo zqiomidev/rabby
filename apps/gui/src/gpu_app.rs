@@ -289,13 +289,13 @@ pub(super) enum NoticeKind {
     Error,
 }
 impl NoticeKind {
-    /// Auto-dismiss: copy ~1.6s, info/success ~2s, warning ~4s; errors stay.
+    /// Auto-dismiss: copy ~1.6s, info/success ~2s, warning ~4s, error ~8s.
     pub(super) fn auto_dismiss(self) -> Option<Duration> {
         match self {
             NoticeKind::Info | NoticeKind::Success => Some(Duration::from_millis(2000)),
             NoticeKind::Copied => Some(Duration::from_millis(1600)),
             NoticeKind::Warning => Some(Duration::from_millis(4000)),
-            NoticeKind::Error => None,
+            NoticeKind::Error => Some(Duration::from_millis(8000)),
         }
     }
 }
