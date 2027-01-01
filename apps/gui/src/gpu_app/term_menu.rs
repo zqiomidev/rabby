@@ -12,7 +12,7 @@ use rabby_theme::MetricsKey;
 
 use super::util::{rp, Palette};
 use super::widgets::{menu_panel, menu_row, MenuRow};
-use super::GuiApp;
+use super::{GuiApp, Pending};
 use crate::i18n::t;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,11 +169,27 @@ impl GuiApp {
                 self.open_terminal_search(window, cx);
             }
             TermMenuAction::Clear => {
-                // Local-only clear: clears the visible grid + local scrollback
-                // without sending input or modifying Core's session model.
+                // Clear both Core's terminal model (viewport + scrollback) and
+                // the local mirror so subsequent deltas/snapshots cannot
+                // resurrect the old screen on the next Enter/redraw; the
+                // shell/transport keeps running.
                 if let Some(session_id) = self.active_session_id() {
+                    if matches!(
+                        self.connection,
+                        crate::ipc_client::ConnectionStatus::Online { .. }
+                    ) {
+                        let rid = self.ipc.session_clear(&session_id);
+                        self.track(rid, Pending::Ignore);
+                    }
                     if let Some(session) = self.sessions.get_mut(&session_id) {
                         session.grid.clear_screen_local();
+                        session.grid.scroll_to_bottom();
+                        session.core_history_len = 0;
+                        session.pending_scroll_offset = None;
+                        session.pending_history = None;
+                        session.history_dirty = false;
+                        session.history_in_flight = false;
+                        session.history_loaded = true;
                         session.selection = None;
                         session.selecting = false;
                     }

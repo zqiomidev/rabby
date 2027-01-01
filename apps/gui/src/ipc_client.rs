@@ -408,6 +408,11 @@ impl IpcClient {
         self.send_request(Request::SessionReconnect { session_id: session_id.to_string() })
     }
 
+    /// Clear a session's Core terminal viewport + scrollback (context-menu Clear).
+    pub fn session_clear(&self, session_id: &str) -> u64 {
+        self.send_request(Request::SessionClear { session_id: session_id.to_string() })
+    }
+
     /// Set (`Some`) or clear (`None`) the per-session display alias. Session
     /// addressing always keeps using the immutable session id.
     pub fn session_rename(&self, session_id: &str, alias: Option<&str>) -> u64 {

@@ -296,10 +296,12 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(app.contains("auto_dismiss"));
     assert!(app.contains("Duration::from_millis(2000)"));
     assert!(app.contains("Duration::from_millis(4000)"));
-    // Redundant notices are gone (back-to-bottom, copy/paste success,
-    // focus-mode toggle, editor save/format notices).
+    // Copy shows a bottom-centered success toast; other redundant notices are
+    // gone (back-to-bottom, paste success, focus-mode toggle, editor
+    // save/format notices).
+    assert!(app.contains("notices.copy_done"));
+    assert!(bottom.contains("justify_center()"));
     for removed in [
-        "notices.copy_done",
         "notices.paste_done",
         "notices.focus_on",
         "notices.focus_off",

@@ -82,7 +82,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e/run-gui-e2e.ps1 
 | 模块 | 覆盖内容 |
 | --- | --- |
 | `smoke` | 启动自动打开默认终端、窗口焦点双重确认（`GetForegroundWindow` + PID + 标题轮询）、紧凑 toast 自动消失、基础键盘输入/输出 |
-| `terminal` | 终端右键菜单（全选/复制/清屏，清屏仅本地且 Core 输出保留）、录制开关（状态栏 `status-recording` 原生段，调用 Core `session.logging`）、基础终端交互 |
+| `terminal` | 终端右键菜单（全选/复制、清屏经 Core `session.clear` 同时清理视口与滚动历史且保持会话运行）、录制开关（状态栏 `status-recording` 原生段，调用 Core `session.logging`）、基础终端交互 |
 | `command-bar` | 原生命令栏 dock：命令发送（校验 Core `session.input` 审计 `source=Gui` 且整行一次发送）、历史上下与重发、Esc/Ctrl+L/状态栏 `status-dock-toggle` 显隐、快速命令 chip 直接发送、添加/编辑对话框经 Core 写入 `quick-commands` Profile YAML（并断言不写 `gui-local` 终端 Profile YAML）、拖拽 resize 与双击复位 |
 | `workspace` | `+` 新建默认终端、选择器打开第二会话、`Ctrl+1/2` 与 `Alt+1/2` 焦点同步、活动标签输入隔离、`Ctrl+W` 关闭/回退/清空、`Ctrl+Shift+T` 使用配置的默认终端 |
 | `settings` | 顶栏「设置」胶囊打开设置页、12 个分类页面遍历截图（插件页不展示内置插件）、常规页 Basic / About Tab、语言/恢复布局/恢复会话/重置确认与取消、外观页「界面 / 终端 / 配色方案」三 Tab（系统字体下拉、主题导入入口、字体/光标/主题卡片）、会话日志/高亮/快速命令总开关关闭隐藏页面与状态栏段、配置文件页基础（不改 raw editor）、Esc 返回终端并可继续输入 |

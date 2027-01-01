@@ -799,6 +799,13 @@ impl SessionSupervisor {
             .ok_or_else(|| SessionError::NotFound(session_id.into()))
     }
 
+    /// Clear a session's terminal viewport + scrollback without writing input
+    /// to the transport/shell.
+    pub async fn clear_screen(&self, session_id: &str) -> Result<(), SessionError> {
+        let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;
+        actor.clear_screen().await
+    }
+
     /// Per-session I/O and control counters (no contents/secrets).
     pub async fn stats(&self, session_id: &str) -> Result<rabby_protocol::SessionStats, SessionError> {
         let actor = self.actor(session_id).ok_or_else(|| SessionError::NotFound(session_id.into()))?;

@@ -111,7 +111,7 @@ tags: [ui, design, tabby, tokens]
 
 ### 3.5 按钮与操作
 - **默认不渲染「应用/保存」按钮**：设置项即时生效并写回 Core，结果以短时 Toast 提示；不显示常驻「已保存」状态文字。仅当某块配置的多个字段必须联动编辑、成组校验后一次性生效时（如编辑配置弹窗的多字段表单），才在该区块保留唯一主操作按钮（accent 填充，高 `metrics.control.height`），取消为次按钮、操作区右对齐。MCP 页「监听与认证」也已改为防抖校验即时写回，不保留保存按钮。
-- **短时 Toast 反馈**：操作结果使用紧凑、自动消失的共享 notice toast（信息/成功约 2s 自动关闭，警告约 4s 自动关闭，错误保留至用户手动关闭；样式走共享 `toast_surface` 与主题令牌）；不使用常驻状态文字替代反馈。
+- **短时 Toast 反馈**：操作结果使用紧凑、自动消失的共享 notice toast，默认显示在内容区底部居中、状态栏上方（信息/成功约 2s 自动关闭，警告约 4s 自动关闭，错误保留至用户手动关闭；样式走共享 `toast_surface` 与主题令牌）；终端复制成功后显示「已复制」toast；不使用常驻状态文字替代反馈。
 - 图标按钮内图标按角色取 `metrics.icon.size.inline`（16×16，按钮内）或 `metrics.icon.size.nav`（24×24，独立操作），命中区 ≥ `32×32`。
 - 顶栏右侧应用操作为文字胶囊按钮（共享 `pill_button`）：`选择配置`（`open-profile-picker`，browsers 16px 图标 + 文案，无尾部箭头，tooltip/aria 说明 `Ctrl+Shift+P`）+ `设置`（`open-global`，gear 16px 图标 + 文案）；高度 `metrics.top_bar.pill_height`（32）、宽度 `metrics.top_bar.pill_picker_width/pill_settings_width`（128/96，全令牌化，中英文标签截断不溢出）、圆角 `radius.full`、`bg.surface` + `border.subtle`（active 用 `bg.active` + `text.primary`），两者与窗口控制按钮之间以 `border.subtle` 细竖线分隔；左侧只保留标签 + 溢出 + `+`，所有标签溢出与 `picker_button_rect` 使用同一组宽度令牌。
 - 危险操作（删除）需二次确认；确认弹窗与页面风格一致，不在页面塞重复入口。

@@ -80,6 +80,7 @@ impl GuiApp {
             RightClickMode::Clipboard => {
                 if self.copy_selection_silent(cx) {
                     // Tabby clears the selection after right-click copy.
+                    self.notice_success(t("notices.copy_done"), cx);
                     if let Some(session_id) = self.active_session_id() {
                         if let Some(session) = self.sessions.get_mut(&session_id) {
                             session.selection = None;
@@ -417,7 +418,7 @@ impl GuiApp {
     ) -> bool {
         match self.copy_active_selection(clear_selection, cx) {
             Some(true) => {
-                // No success toast (docs/ui cleanup); only redraw selection.
+                self.notice_success(t("notices.copy_done"), cx);
                 cx.notify();
                 true
             }

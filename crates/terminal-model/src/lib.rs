@@ -182,6 +182,15 @@ impl Terminal {
         }
     }
 
+    /// Clear the visible viewport and retained scrollback, then move the
+    /// cursor to the top-left (terminal context-menu Clear). Fed through the
+    /// VT parser as ED 2 / ED 3 / CUP so alacritty updates its grid, damage,
+    /// selection and cursor state consistently; the transport/shell is not
+    /// touched and remains usable.
+    pub fn clear_screen(&mut self) {
+        self.feed(b"\x1b[2J\x1b[3J\x1b[H");
+    }
+
     /// Consume accumulated grid damage and emit a `TerminalDelta` with a new `seq`.
     /// Returns `None` when neither the grid, the cursor nor protocol modes changed.
     pub fn delta(&mut self) -> Option<TerminalDelta> {

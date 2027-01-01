@@ -616,7 +616,8 @@ impl GuiApp {
             NoticeKind::Error => (p.danger, Some("alert")),
         };
         let text = notice.text.clone();
-        // Sits just above the tmux-style status bar in the bottom-right corner.
+        // Bottom-center, just above the tmux-style status bar (Tabby-style
+        // compact toast).
         let bottom_offset = self.bottom_chrome_height() + p.metric(MetricsKey::SpaceSm);
         let lead = match icon_name {
             Some(name) => ui_icon_inline(name, &p, color).into_any_element(),
@@ -624,9 +625,6 @@ impl GuiApp {
         };
         let close_hit = p.metric(MetricsKey::IconButtonSizeSmall);
         let toast = toast_surface(&p, "notice-toast")
-            .absolute()
-            .right(p.metric_rem(MetricsKey::ListRowPaddingX))
-            .bottom(px(bottom_offset))
             .child(lead)
             .child(
                 div()
@@ -649,6 +647,14 @@ impl GuiApp {
                 cx,
                 |this, _window, cx| this.clear_notice(cx),
             ));
-        Some(tip(toast, text, &p).into_any_element())
+        let centered = div()
+            .absolute()
+            .left(rp(0.0))
+            .right(rp(0.0))
+            .bottom(px(bottom_offset))
+            .flex()
+            .justify_center()
+            .child(tip(toast, text, &p));
+        Some(centered.into_any_element())
     }
 }

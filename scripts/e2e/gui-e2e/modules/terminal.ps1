@@ -65,10 +65,15 @@ function Invoke-GuiE2ETerminal {
   Click-Rel $M.X $M.Y 1
   Start-Sleep -Milliseconds 250
   Click-Rel $itemX $rowClearWithSel
-  Start-Sleep -Milliseconds 250
-  Shot "term-cleared-local"
-  $snapStill = Invoke-Cli @("session", "snapshot", $sid1)
-  Check ($snapStill.data.text -match "TERMOK_7c1d") "context-menu clear is local-only and keeps the Core session/output"
+  Start-Sleep -Milliseconds 350
+  Shot "term-cleared"
+  $snapCleared = Wait-Until {
+    $snap = Invoke-Cli @("session", "snapshot", $sid1)
+    if ($snap.data.text -notmatch "TERMOK_7c1d") { $snap } else { $null }
+  } 5000 "Core clear applied"
+  Check ($null -ne $snapCleared) "context-menu clear clears the Core viewport and scrollback"
+  $sessionStill = Invoke-Cli @("session", "list")
+  Check ([bool]($sessionStill.data | Where-Object { $_.id -eq $sid1 })) "context-menu clear keeps the running Core session"
 
   Write-Host "[gui-e2e][terminal] status-bar recording toggle"
   Test-StatusRecordingToggle -SessionId $sid1 -Marker "GUI_REC_MARKER_4c2a" -Point $L.StatusBar.Record -ShotPrefix "terminal-"

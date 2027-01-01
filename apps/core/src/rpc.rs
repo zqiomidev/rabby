@@ -431,6 +431,7 @@ fn plugin_decision(request: &Request) -> PluginDecision {
         Request::SessionFocus { .. } => PluginDecision::Denied("session.focus"),
         Request::SessionResize { .. } => PluginDecision::Denied("session.resize"),
         Request::SessionReconnect { .. } => PluginDecision::Denied("session.reconnect"),
+        Request::SessionClear { .. } => PluginDecision::Denied("session.clear"),
         Request::SessionStats { .. } => PluginDecision::Denied("session.stats"),
         Request::SessionSubscribe { .. } => PluginDecision::Denied("session.subscribe"),
         Request::SessionSetVisible { .. } => PluginDecision::Denied("session.setVisible"),
@@ -489,6 +490,7 @@ fn audit_operation_name(request: &Request) -> &'static str {
         Request::SessionSubscribe { .. } => "session.subscribe",
         Request::SessionSnapshot { .. } => "session.snapshot",
         Request::SessionReconnect { .. } => "session.reconnect",
+        Request::SessionClear { .. } => "session.clear",
         Request::SessionStats { .. } => "session.stats",
         Request::SessionLogging { .. } => "session.logging",
         Request::SessionSnapshotSlice { .. } => "session.snapshot.slice",
@@ -1681,6 +1683,12 @@ impl CoreState {
                         self.sftp.close_session(&session.id).await;
                         Response::SessionReconnect { accepted: true, session }
                     }
+                    Err(e) => rpc_err(e),
+                }
+            }
+            Request::SessionClear { session_id } => {
+                match self.supervisor.clear_screen(&session_id).await {
+                    Ok(()) => Response::Ok,
                     Err(e) => rpc_err(e),
                 }
             }

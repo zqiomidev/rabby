@@ -74,6 +74,11 @@ pub enum ActorCommand {
     Reconnect {
         reply: oneshot::Sender<Result<(), SessionError>>,
     },
+    /// Clear the visible viewport + scrollback and home the cursor. Keeps the
+    /// transport/shell untouched and emits a full-viewport blank delta.
+    ClearScreen {
+        reply: oneshot::Sender<()>,
+    },
     /// Per-session I/O/control counters.
     Stats {
         reply: oneshot::Sender<SessionStats>,
@@ -273,6 +278,17 @@ impl ActorHandle {
             .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?;
         rx.await
             .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?
+    }
+
+    /// Clear the session terminal viewport + scrollback (context-menu Clear).
+    pub async fn clear_screen(&self) -> Result<(), SessionError> {
+        let (tx, rx) = oneshot::channel();
+        self.cmd_tx
+            .send(ActorCommand::ClearScreen { reply: tx })
+            .await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))?;
+        rx.await
+            .map_err(|_| SessionError::ActorStopped(self.session_id.clone()))
     }
 
     /// Fetch per-session I/O/control counters.
@@ -1458,6 +1474,20 @@ impl TerminalActor {
                 }
                 let result = self.state.terminal.scrollback_text(max_lines, max_bytes);
                 let _ = reply.send(result);
+                if matches!(drained, Drained::Eof) {
+                    self.on_transport_lost().await;
+                }
+            }
+            Some(ActorCommand::ClearScreen { reply }) => {
+                let drained = self.drain_if_active().await;
+                if !matches!(drained, Drained::Idle) {
+                    self.state.flush_delta();
+                }
+                self.state.terminal.clear_screen();
+                self.state.snapshot_cache = None;
+                self.state.dirty = true;
+                self.state.flush_delta();
+                let _ = reply.send(());
                 if matches!(drained, Drained::Eof) {
                     self.on_transport_lost().await;
                 }

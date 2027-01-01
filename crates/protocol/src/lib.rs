@@ -1180,6 +1180,10 @@ pub enum Request {
     /// WSL, Serial and Telnet sessions; repeated calls while reconnecting are
     /// coalesced.
     SessionReconnect { session_id: String },
+    /// Clear a session's visible terminal viewport and retained scrollback
+    /// (context-menu Clear) without writing input to the shell/transport.
+    /// Emits a full-viewport delta with the cursor at the top-left.
+    SessionClear { session_id: String },
     /// Query per-session input/output/control counters.
     SessionStats { session_id: String },
     /// Query (`enabled: None`) or toggle live session-log recording.
