@@ -49,15 +49,23 @@ pub(crate) struct Progress {
     info: Arc<Mutex<SftpTransferInfo>>,
     events: broadcast::Sender<Event>,
     control: Arc<TransferControl>,
+    /// Internal drag-out staging stays invisible to user transfer progress.
+    emit_events: bool,
     last_emit: Mutex<Instant>,
 }
 
 impl Progress {
-    pub(crate) fn new(info: SftpTransferInfo, events: broadcast::Sender<Event>, control: Arc<TransferControl>) -> Self {
+    pub(crate) fn new(
+        info: SftpTransferInfo,
+        events: broadcast::Sender<Event>,
+        control: Arc<TransferControl>,
+        emit_events: bool,
+    ) -> Self {
         Self {
             info: Arc::new(Mutex::new(info)),
             events,
             control,
+            emit_events,
             last_emit: Mutex::new(Instant::now()),
         }
     }
@@ -80,7 +88,7 @@ impl Progress {
                 false
             }
         };
-        if should_emit {
+        if should_emit && self.emit_events {
             let _ = self.events.send(Event::SftpTransferProgress(self.snapshot()));
         }
     }
@@ -92,7 +100,9 @@ impl Progress {
             info.error_code = error.as_ref().map(|(c, _)| (*c).to_string());
             info.error_message = error.map(|(_, m)| m);
         }
-        let _ = self.events.send(Event::SftpTransferProgress(self.snapshot()));
+        if self.emit_events {
+            let _ = self.events.send(Event::SftpTransferProgress(self.snapshot()));
+        }
     }
 
     pub(crate) fn check_cancel(&self) -> Result<(), SftpRpcError> {
@@ -132,10 +142,12 @@ impl TransferJob {
     /// Run the transfer to completion, emitting throttled progress and one
     /// final `SftpTransferProgress` event (done / cancelled / error).
     pub(crate) async fn run(self) {
+        let emit_events = !matches!(&self.kind, TransferKind::Stage { .. });
         let progress = Progress::new(
             self.info.clone(),
             self.events.clone(),
             Arc::clone(&self.control),
+            emit_events,
         );
         let result = match self.kind {
             TransferKind::Upload {
@@ -241,6 +253,7 @@ impl ScpJob {
             self.info.clone(),
             self.events.clone(),
             Arc::clone(&self.control),
+            true,
         ));
         let result: Result<(), SftpRpcError> = async {
             let (sink, recursive, remote_paths) = match &self.kind {
@@ -790,6 +803,61 @@ pub(crate) fn direction_of(kind: &TransferKind) -> SftpTransferDirection {
         TransferKind::Upload { .. } => SftpTransferDirection::Upload,
         TransferKind::Download { .. } | TransferKind::Stage { .. } => {
             SftpTransferDirection::Download
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_info() -> SftpTransferInfo {
+        SftpTransferInfo {
+            transfer_id: "t-test".into(),
+            session_id: "s-test".into(),
+            direction: SftpTransferDirection::Download,
+            source: "/home/u/a.txt".into(),
+            target: "C:/tmp".into(),
+            transferred: 0,
+            total: 10,
+            state: SftpTransferState::Running,
+            error_code: None,
+            error_message: None,
+        }
+    }
+
+    #[test]
+    fn internal_stage_progress_never_emits_user_transfer_events() {
+        let (tx, mut rx) = broadcast::channel(8);
+        let progress = Progress::new(
+            sample_info(),
+            tx,
+            Arc::new(TransferControl::default()),
+            false,
+        );
+        progress.advance(10);
+        progress.finish(SftpTransferState::Done, None);
+        assert!(
+            rx.try_recv().is_err(),
+            "internal staging must not broadcast transfer progress"
+        );
+    }
+
+    #[test]
+    fn user_transfer_progress_still_emits_terminal_state() {
+        let (tx, mut rx) = broadcast::channel(8);
+        let progress = Progress::new(
+            sample_info(),
+            tx,
+            Arc::new(TransferControl::default()),
+            true,
+        );
+        progress.finish(SftpTransferState::Done, None);
+        match rx.try_recv() {
+            Ok(Event::SftpTransferProgress(info)) => {
+                assert_eq!(info.state, SftpTransferState::Done);
+            }
+            other => panic!("expected terminal progress event, got {other:?}"),
         }
     }
 }

@@ -30,6 +30,10 @@ use super::{
 
 const MAX_CONCURRENT_TRANSFERS: usize = 2;
 const MAX_PENDING_TRANSFERS: usize = 8;
+/// Internal drag-out staging runs on its own single slot so it never consumes
+/// user transfer capacity, never appears in `sftp.transfers` and never emits
+/// user-visible transfer progress events (docs/15 §5/§7).
+const MAX_PENDING_STAGE_TRANSFERS: usize = 4;
 
 /// Manages SFTP sessions and transfers for Core (docs/15 §3).
 pub struct SftpManager {
@@ -48,6 +52,8 @@ pub struct SftpManager {
     staging_root: PathBuf,
     semaphore: Arc<Semaphore>,
     pending: Arc<AtomicUsize>,
+    stage_semaphore: Arc<Semaphore>,
+    stage_pending: Arc<AtomicUsize>,
     next_transfer_id: AtomicU64,
 }
 
@@ -67,6 +73,8 @@ impl SftpManager {
             staging_root,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_TRANSFERS)),
             pending: Arc::new(AtomicUsize::new(0)),
+            stage_semaphore: Arc::new(Semaphore::new(1)),
+            stage_pending: Arc::new(AtomicUsize::new(0)),
             next_transfer_id: AtomicU64::new(1),
         }
     }
@@ -391,6 +399,12 @@ impl SftpManager {
 
     /// Stage remote files/directories into `<data-root>/cache/sftp-drag` so GUI
     /// can hand real local paths to the platform outbound drag API.
+    ///
+    /// Staging is internal and must not block interactive RPCs: it never runs
+    /// the recursive size estimate inline, bypasses the per-connection request
+    /// queue (`rpc::sftp_request_serialized`), uses its own single transfer
+    /// slot, is excluded from `active_transfers`, and emits no user-visible
+    /// `SftpTransferProgress` events.
     pub async fn stage_download(
         &self,
         session_id: &str,
@@ -401,11 +415,10 @@ impl SftpManager {
         if remote_paths.is_empty() {
             return Err(SftpRpcError::new("sftp_invalid_path", "no remote paths provided"));
         }
-        let total = estimate_download_total(&client, remote_paths).await;
         if client.is_closed() {
             let lost = SftpRpcError::new(
                 "sftp_connection_lost",
-                "SFTP connection was lost while preparing the download",
+                "SFTP connection was lost while preparing the staging download",
             );
             self.invalidate_if_connection_error(session_id, &client, &lost).await;
             return Err(lost);
@@ -419,18 +432,19 @@ impl SftpManager {
             direction_of(&kind),
             remote_paths.first().cloned().unwrap_or_default(),
             "sftp-drag",
-            total,
+            0,
         );
-        let transfer = self.start_transfer(info, client, kind).await?;
+        let job = Job::Sftp(TransferJob {
+            info: info.clone(),
+            control: Arc::new(TransferControl::default()),
+            client,
+            events: self.events.clone(),
+            kind,
+        });
+        self.schedule(info, job, true)?;
         // Staged local paths are deterministic; compute them immediately so GUI
         // can bind them to drag payloads as soon as the stage transfer finishes.
-        let entries = staged_entries(
-            session_id,
-            remote_paths,
-            &self.staging_root,
-        )
-        .await;
-        let _ = transfer;
+        let entries = staged_entries(session_id, remote_paths, &self.staging_root).await;
         Ok(entries)
     }
 
@@ -476,7 +490,7 @@ impl SftpManager {
                 preserve_times,
             },
         });
-        self.schedule(info, job)
+        self.schedule(info, job, false)
     }
 
     /// Copy remote files/directories into a local directory via SCP v1 (`scp -f`).
@@ -512,7 +526,7 @@ impl SftpManager {
                 recursive,
             },
         });
-        self.schedule(info, job)
+        self.schedule(info, job, false)
     }
 
     fn new_info(
@@ -554,15 +568,23 @@ impl SftpManager {
             events: self.events.clone(),
             kind,
         });
-        self.schedule(info, job)
+        self.schedule(info, job, false)
     }
 
     fn schedule(
         &self,
         info: SftpTransferInfo,
         job: Job,
+        internal: bool,
     ) -> Result<SftpTransferInfo, SftpRpcError> {
-        if self.pending.load(Ordering::SeqCst) >= MAX_PENDING_TRANSFERS {
+        if internal {
+            if self.stage_pending.load(Ordering::SeqCst) >= MAX_PENDING_STAGE_TRANSFERS {
+                return Err(SftpRpcError::new(
+                    "sftp_limit_exceeded",
+                    "too many pending SFTP staging transfers",
+                ));
+            }
+        } else if self.pending.load(Ordering::SeqCst) >= MAX_PENDING_TRANSFERS {
             return Err(SftpRpcError::new(
                 "sftp_limit_exceeded",
                 "too many pending SFTP transfers",
@@ -574,22 +596,35 @@ impl SftpManager {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .insert(key.clone(), Arc::clone(&control));
-        self.active_infos
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(key.clone(), info.clone());
-        self.pending.fetch_add(1, Ordering::SeqCst);
+        if internal {
+            self.stage_pending.fetch_add(1, Ordering::SeqCst);
+        } else {
+            self.active_infos
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(key.clone(), info.clone());
+            self.pending.fetch_add(1, Ordering::SeqCst);
+        }
 
-        let semaphore = Arc::clone(&self.semaphore);
+        let semaphore = if internal {
+            Arc::clone(&self.stage_semaphore)
+        } else {
+            Arc::clone(&self.semaphore)
+        };
         let transfers = Arc::clone(&self.transfers);
         let pending = Arc::clone(&self.pending);
         let active_infos = Arc::clone(&self.active_infos);
+        let stage_pending = Arc::clone(&self.stage_pending);
         tokio::spawn(async move {
             let _permit = semaphore.acquire_owned().await;
             job.run().await;
             let _ = transfers.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
-            let _ = active_infos.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
-            pending.fetch_sub(1, Ordering::SeqCst);
+            if internal {
+                stage_pending.fetch_sub(1, Ordering::SeqCst);
+            } else {
+                let _ = active_infos.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
+                pending.fetch_sub(1, Ordering::SeqCst);
+            }
         });
         Ok(info)
     }

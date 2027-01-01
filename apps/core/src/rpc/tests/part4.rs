@@ -317,6 +317,47 @@ async fn sftp_rpcs_reject_missing_session_without_leaking_secrets() {
     }
 }
 
+#[test]
+fn sftp_list_and_internal_staging_bypass_the_connection_request_queue() {
+    // Read-only directory navigation and internal drag-out staging must never
+    // queue behind each other or behind recursive transfer preparation; this
+    // was the root cause of subdirectory listings staying in "loading" after
+    // hover-triggered staging requests flooded the serial queue.
+    let list = Request::SftpList { session_id: "s-1".into(), path: "/home/u".into() };
+    let stage = Request::SftpStageDownload {
+        session_id: "s-1".into(),
+        remote_paths: vec!["/home/u/big".into()],
+    };
+    let close = Request::SftpClose { session_id: "s-1".into() };
+    let cancel = Request::SftpCancel { session_id: "s-1".into(), transfer_id: "t-1".into() };
+    let transfers = Request::SftpTransfers { session_id: "s-1".into() };
+    assert!(!sftp_request_serialized(&list));
+    assert!(!sftp_request_serialized(&stage));
+    assert!(!sftp_request_serialized(&close));
+    assert!(!sftp_request_serialized(&cancel));
+    assert!(!sftp_request_serialized(&transfers));
+
+    let mkdir = Request::SftpMkdir { session_id: "s-1".into(), path: "/x".into() };
+    let rename = Request::SftpRename {
+        session_id: "s-1".into(),
+        from: "/a".into(),
+        to: "/b".into(),
+        overwrite: false,
+    };
+    let delete = Request::SftpDelete {
+        session_id: "s-1".into(),
+        path: "/a".into(),
+        recursive: false,
+    };
+    assert!(sftp_request_serialized(&mkdir));
+    assert!(sftp_request_serialized(&rename));
+    assert!(sftp_request_serialized(&delete));
+    // Every SFTP request still stays on the off-read-loop worker path.
+    for req in [list, stage, close, cancel, transfers, mkdir, rename, delete] {
+        assert!(is_sftp_request(&req));
+    }
+}
+
 #[tokio::test]
 async fn restore_skips_wsl_sessions_without_waiting_for_wsl() {
     let state_dir = tempfile::tempdir().unwrap();
