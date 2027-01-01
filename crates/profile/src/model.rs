@@ -1759,6 +1759,20 @@ pub struct WorkspaceConfig {
     /// `workspace.bottom_bar_visible_sessions`, persisted by the GUI).
     #[serde(default)]
     pub bottom_bar_visible_sessions: Vec<String>,
+    /// SFTP file sidebar dock side (`left` | `right`, default `right`); GUI
+    /// persists user toggles so the sidebar stays on the chosen side across
+    /// restarts (docs/03 §5, docs/15 §7).
+    #[serde(default)]
+    pub sftp_sidebar_side: Option<SftpSidebarSide>,
+}
+
+/// SFTP file sidebar dock side (`workspace.sftp_sidebar_side`, docs/03 §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SftpSidebarSide {
+    Left,
+    #[default]
+    Right,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

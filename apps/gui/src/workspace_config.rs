@@ -5,6 +5,7 @@
 //! survive round-trips. Nothing here performs IO or touches GPUI, so it is
 //! unit-tested without the `gpu` feature.
 
+use rabby_profile::SftpSidebarSide;
 use serde_yaml::Value;
 use rabby_ui_kit::{WorkspaceLayout, layout};
 
@@ -32,6 +33,8 @@ pub struct GuiSettings {
     /// `workspace.restore_sessions` (default `true`): restore the sessions
     /// recorded in `workspace.open_profiles` on GUI startup.
     pub restore_sessions: bool,
+    /// `workspace.sftp_sidebar_side` (default `right`): SFTP sidebar dock side.
+    pub sftp_sidebar_side: SftpSidebarSide,
     /// `workspace.bottom_bar_visible_sessions`: per-session command-dock
     /// visibility keyed by immutable session id (ISSUE-003; survives restart
     /// and restored sessions keep the same id).
@@ -167,6 +170,7 @@ impl Default for GuiSettings {
             layout: WorkspaceLayout::default(),
             restore_layout: true,
             restore_sessions: true,
+            sftp_sidebar_side: SftpSidebarSide::Right,
             bottom_bar_visible_sessions: Vec::new(),
             auto_update: false,
             ui_font: DEFAULT_UI_FONT.to_string(),
@@ -335,6 +339,14 @@ pub fn parse_global_settings_from_value(value: &Value) -> GuiSettings {
         if let Some(r) = ws.get("restore_sessions").and_then(Value::as_bool) {
             settings.restore_sessions = r;
         }
+        settings.sftp_sidebar_side = match ws
+            .get("sftp_sidebar_side")
+            .and_then(Value::as_str)
+            .map(str::trim)
+        {
+            Some("left") => SftpSidebarSide::Left,
+            _ => SftpSidebarSide::Right,
+        };
         if let Some(list) = ws
             .get("bottom_bar_visible_sessions")
             .and_then(Value::as_sequence)
@@ -799,6 +811,21 @@ pub fn patch_workspace_restore_sessions(yaml: &str, restore: bool) -> String {
     )
 }
 
+/// Update `workspace.sftp_sidebar_side` in a `global.yaml` document while
+/// preserving comments and other lines.
+pub fn patch_workspace_sftp_sidebar_side(yaml: &str, side: SftpSidebarSide) -> String {
+    patch_block_value(
+        yaml,
+        "workspace",
+        "sftp_sidebar_side",
+        match side {
+            SftpSidebarSide::Left => "left",
+            SftpSidebarSide::Right => "right",
+        },
+        2,
+    )
+}
+
 /// Update `app.theme` in a `global.yaml` document.
 pub fn patch_global_theme(yaml: &str, theme: &str) -> String {
     patch_block_value(yaml, "app", "theme", theme, 2)
@@ -820,6 +847,7 @@ app:
 workspace:
   restore_layout: true
   restore_sessions: true
+  sftp_sidebar_side: right
 logging:
   level: info
 "#
@@ -840,6 +868,7 @@ app:
 workspace:
   restore_layout: true
   restore_sessions: true
+  sftp_sidebar_side: right
   bottom_bar_height: {bottom}
   bottom_bar_hidden: false
 "#,

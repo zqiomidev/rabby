@@ -18,6 +18,7 @@ app:
   exit_daemon_on_gui_close: true
 workspace:
   restore_layout: true
+  sftp_sidebar_side: right
 logging:
   level: info
 "##,

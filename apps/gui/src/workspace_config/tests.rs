@@ -133,6 +133,45 @@ keymap:
     }
 
     #[test]
+    fn parses_and_patches_workspace_sftp_sidebar_side() {
+        assert_eq!(
+            parse_global_settings(GLOBAL).sftp_sidebar_side,
+            rabby_profile::SftpSidebarSide::Right
+        );
+        let left = parse_global_settings(
+            "workspace:\n  restore_layout: true\n  sftp_sidebar_side: left\n",
+        );
+        assert_eq!(left.sftp_sidebar_side, rabby_profile::SftpSidebarSide::Left);
+        // restore_layout=false only resets geometry, not the dock side preference.
+        let no_restore = parse_global_settings(
+            "workspace:\n  restore_layout: false\n  sftp_sidebar_side: left\n",
+        );
+        assert_eq!(no_restore.sftp_sidebar_side, rabby_profile::SftpSidebarSide::Left);
+        assert_eq!(
+            parse_global_settings("workspace:\n  sftp_sidebar_side: bogus\n").sftp_sidebar_side,
+            rabby_profile::SftpSidebarSide::Right
+        );
+
+        let patched = patch_workspace_sftp_sidebar_side(GLOBAL, rabby_profile::SftpSidebarSide::Left);
+        assert!(patched.contains("# keep this comment"));
+        assert!(patched.contains("  sftp_sidebar_side: left"));
+        assert_eq!(
+            parse_global_settings(&patched).sftp_sidebar_side,
+            rabby_profile::SftpSidebarSide::Left
+        );
+        let back = patch_workspace_sftp_sidebar_side(&patched, rabby_profile::SftpSidebarSide::Right);
+        assert!(back.contains("  sftp_sidebar_side: right"));
+        assert_eq!(
+            parse_global_settings(&back).sftp_sidebar_side,
+            rabby_profile::SftpSidebarSide::Right
+        );
+        // Round-trip keeps comments and unrelated workspace keys.
+        assert!(!patch_workspace_sftp_sidebar_side(GLOBAL, rabby_profile::SftpSidebarSide::Left)
+            .contains("restore_sessions"));
+        assert!(patched.contains("bottom_bar_height: 96"));
+    }
+
+    #[test]
     fn patch_workspace_restore_sessions_preserves_comments_and_roundtrips() {
         let patched = patch_workspace_restore_sessions(GLOBAL, false);
         assert!(patched.contains("# keep this comment"));
