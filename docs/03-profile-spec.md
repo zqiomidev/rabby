@@ -201,6 +201,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     exit_daemon_on_gui_close: true  # GUI 真正退出时先优雅关闭 Core daemon（默认 true）；false 仅退出 GUI
     auto_update: false            # 启动后延迟自动检查 GitHub Releases（默认 false；24 小时内最多一次，手动检查可绕过）
     show_fps: false               # 状态栏显示渲染帧率（FPS，默认 false；设置 → 外观 → 界面）
+    show_tab_icons: false         # 顶部会话标签显示配置图标（默认 false；设置 → 外观 → 界面）
 
   # 全局终端默认（GUI 消费；terminal Profile 自身仍可覆写自己的 terminal 段）
   terminal:
@@ -421,7 +422,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
 `keymap` 规则：
 
 - `preset` 目前仅支持 `default`（未知值报 `profile.semantic.keymap_unknown_preset`）。
-- `bindings[].action` 必须是规范动作名：`profile.open`、`session.new_local`、`surface.close`、`surface.switch_1`…`surface.switch_9`、`search.focus`、`command.focus`、`command.send_all`、`view.toggle_focus_mode`、`terminal.search`、`terminal.copy`、`terminal.paste`、`terminal.ctrl_c`、`theme.toggle`、`session.retry`、`ui.cancel`、`picker.next`、`picker.previous`、`picker.confirm`、`command.history_prev`、`command.history_next`、`quick_command.save`（未知动作报 `profile.semantic.keymap_unknown_action`；已移除的编辑器/侧栏动作 `profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`view.toggle_sidebar` 与 `editor.format` 同样按未知动作拒绝）。
+- `bindings[].action` 必须是规范动作名：`profile.open`、`session.new_local`、`surface.close`、`surface.switch_1`…`surface.switch_9`、`search.focus`、`command.focus`、`command.send_all`、`view.toggle_fullscreen`（默认 `F11`：进入/退出 OS 全屏并隐藏顶部标签栏、状态栏与底部命令栏）、`view.toggle_focus_mode`、`terminal.search`、`terminal.copy`、`terminal.paste`、`terminal.ctrl_c`、`theme.toggle`、`session.retry`、`ui.cancel`、`picker.next`、`picker.previous`、`picker.confirm`、`command.history_prev`、`command.history_next`、`quick_command.save`（未知动作报 `profile.semantic.keymap_unknown_action`；已移除的编辑器/侧栏动作 `profile.new`、`profile.edit`、`profile.save`、`profile.save_connect`、`profile.validate`、`view.toggle_sidebar` 与 `editor.format` 同样按未知动作拒绝）。
 - 终端剪贴板默认键位：`terminal.copy` 为 `Ctrl+Shift+C` / `Ctrl+Insert`（复制并清除选区），`terminal.paste` 为 `Ctrl+Shift+V` / `Shift+Insert`（统一走剪贴板粘贴处理与多行确认），`terminal.ctrl_c` 为 `Ctrl+C`（智能 Ctrl+C：终端聚焦且有选区时复制并清除选区，否则发送中断 `0x03`；文本输入框聚焦时不解析该默认动作）。
 - `bindings[].keys` 形如 `Ctrl+Shift+P`、`Ctrl+Enter`、`F11`：修饰键接受 `Ctrl`/`Alt`/`Shift`/`Super` 及等价写法 `Control`/`Option`/`Opt`/`Cmd`/`Command`/`Meta`/`Win`/`Platform`（归一化为 ctrl/alt/shift/super），最后一段为非修饰键；重复/未知修饰键、空键或裸修饰键报 `profile.semantic.keymap_invalid_keys`，同一组合重复绑定报 `profile.semantic.keymap_duplicate_keys`。
 - `disabled_bindings[]` 与 `bindings[]` 同结构（`action` + `keys`），用于禁用内置默认键位；`action`/`keys` 校验规则相同（未知动作报 `profile.semantic.keymap_unknown_action`，非法组合报 `profile.semantic.keymap_invalid_keys`，重复禁用的同一组合报 `profile.semantic.keymap_duplicate_keys`，指针为 `/keymap/disabled_bindings/<i>/...`）。

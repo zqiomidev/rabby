@@ -129,6 +129,9 @@ pub struct ExtraSettings {
     pub reduce_motion: bool,
     /// `app.show_fps`: show the rendered-frame FPS readout in the status bar.
     pub show_fps: bool,
+    /// `app.show_tab_icons`: show profile/shell icons in top session tabs
+    /// (default false).
+    pub show_tab_icons: bool,
     pub density: UiDensity,
     /// `app.ui_scale` zoom factor (1.0 standard, up to 1.5; default 1.0).
     pub ui_scale: f32,
@@ -148,6 +151,7 @@ impl Default for ExtraSettings {
             theme_mode: ThemeModePref::Auto,
             reduce_motion: false,
             show_fps: false,
+            show_tab_icons: false,
             density: UiDensity::Compact,
             ui_scale: DEFAULT_UI_SCALE,
             close_behavior: CloseBehavior::Exit,
@@ -189,6 +193,10 @@ pub fn parse_extra_settings_from_value(value: &Value, yaml: &str) -> ExtraSettin
             .unwrap_or(false);
         extra.show_fps = app
             .get("show_fps")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        extra.show_tab_icons = app
+            .get("show_tab_icons")
             .and_then(Value::as_bool)
             .unwrap_or(false);
         extra.density = app
@@ -299,6 +307,10 @@ pub fn patch_app_reduce_motion(yaml: &str, reduce: bool) -> String {
 
 pub fn patch_app_show_fps(yaml: &str, show: bool) -> String {
     patch_yaml_path(yaml, &["app", "show_fps"], PatchValue::Bool(show))
+}
+
+pub fn patch_app_show_tab_icons(yaml: &str, show: bool) -> String {
+    patch_yaml_path(yaml, &["app", "show_tab_icons"], PatchValue::Bool(show))
 }
 
 pub fn patch_app_density(yaml: &str, density: UiDensity) -> String {

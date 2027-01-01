@@ -18,6 +18,7 @@ impl GuiApp {
     /// is preserved, not cleared).
     pub(crate) fn bottom_bar_visible(&self) -> bool {
         self.quick_commands_enabled()
+            && !self.fullscreen
             && !self.focus_mode
             && self
                 .active_session_id()
@@ -30,6 +31,7 @@ impl GuiApp {
     /// active Profile (the dock may be expanded with only its button row).
     pub(crate) fn bottom_input_expanded(&self) -> bool {
         self.quick_commands_enabled()
+            && !self.fullscreen
             && !self.focus_mode
             && self
                 .quick_profile_id()

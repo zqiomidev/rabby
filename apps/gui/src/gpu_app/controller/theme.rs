@@ -37,13 +37,16 @@ impl GuiApp {
 
     /// Scaled top bar height (used for layout math and overlay anchoring).
     pub(crate) fn top_bar_height(&self) -> f32 {
+        if self.fullscreen {
+            return 0.0;
+        }
         self.palette().metric(rabby_theme::MetricsKey::TopBarHeight) * self.ui_scale_factor()
     }
 
     /// tmux-style session status bar below the dock (main column bottom). Stays
     /// visible when the bottom command bar is hidden.
     pub(crate) fn status_bar_visible(&self) -> bool {
-        !self.focus_mode && self.active_session_id().is_some()
+        !self.fullscreen && !self.focus_mode && self.active_session_id().is_some()
     }
 
     pub(crate) fn status_bar_height(&self) -> f32 {

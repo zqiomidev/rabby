@@ -519,8 +519,9 @@ impl GuiApp {
             }
             // Tab switching shortcuts (Alt/Ctrl+1..9 and bound
             // `surface.switch_*`) still work while settings is open and leave
-            // the settings main view (the tab strip stays visible).
-            if let Some(shortcut @ Shortcut::SwitchSurface(_)) =
+            // the settings main view (the tab strip stays visible); F11
+            // fullscreen also remains available without leaving settings.
+            if let Some(shortcut @ (Shortcut::SwitchSurface(_) | Shortcut::ToggleFullscreen)) =
                 resolve_shortcut_with_bindings(&key, mods, ctx, &self.keymap_bindings)
             {
                 let handled = self.handle_shortcut(shortcut, window, cx);
@@ -638,6 +639,24 @@ impl GuiApp {
         }
     }
 
+    /// Toggle OS window fullscreen; fullscreen hides every chrome bar
+    /// (top tab bar, status bar and bottom command dock) so the terminal
+    /// occupies the full window. F11 exits again.
+    pub(crate) fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.fullscreen = !self.fullscreen;
+        if self.fullscreen {
+            self.overflow_open = false;
+            self.bottom_menu_open = false;
+            self.term_menu = None;
+            self.plugin_menu_open = false;
+        }
+        window.toggle_fullscreen();
+        if self.fullscreen {
+            self.focus_terminal(window, cx);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn handle_shortcut(
         &mut self,
         shortcut: Shortcut,
@@ -664,6 +683,9 @@ impl GuiApp {
             }
             Shortcut::SwitchSurface(index) => self.switch_surface(index, window, cx),
             Shortcut::FocusCommand => {
+                if self.fullscreen {
+                    self.toggle_fullscreen(window, cx);
+                }
                 if !self.quick_commands_enabled() {
                     // Bottom command dock is hidden while the feature master
                     // switch is off; consume the shortcut as a safe no-op.
@@ -699,6 +721,9 @@ impl GuiApp {
                 } else {
                     return false;
                 }
+            }
+            Shortcut::ToggleFullscreen => {
+                self.toggle_fullscreen(window, cx);
             }
             Shortcut::ToggleFocusMode => {
                 self.focus_mode = !self.focus_mode;

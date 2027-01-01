@@ -751,14 +751,14 @@ impl Render for GuiApp {
         // text metrics and never changes widget/icon/spacing/bar geometry.
         window.set_rem_size(px(13.0 * self.ui_scale_factor()));
 
-        let top_bar = self.render_top_bar(cx);
+        let top_bar = if self.fullscreen { None } else { Some(self.render_top_bar(cx)) };
         let main = self.render_main(window, cx);
-        let bottom = if !settings_open && self.bottom_bar_visible() {
+        let bottom = if !self.fullscreen && !settings_open && self.bottom_bar_visible() {
             Some(self.render_bottom_bar(cx))
         } else {
             None
         };
-        let status_bar = if !settings_open && self.status_bar_visible() {
+        let status_bar = if !self.fullscreen && !settings_open && self.status_bar_visible() {
             Some(self.render_status_bar(cx))
         } else {
             None
@@ -840,7 +840,7 @@ impl Render for GuiApp {
             .size_full()
             .flex()
             .flex_col()
-            .child(top_bar)
+            .children(top_bar)
             .child(middle);
 
         let mut root = div()
