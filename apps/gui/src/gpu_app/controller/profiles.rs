@@ -594,7 +594,13 @@ impl GuiApp {
                         cx,
                     );
                 } else {
-                    self.fail_pending_session(&placeholder_id, &profile_id, &message, cx);
+                    self.fail_pending_or_retained_session(
+                        &placeholder_id,
+                        &profile_id,
+                        Some(&code),
+                        &message,
+                        cx,
+                    );
                 }
             }
             Pending::QuickCommandFetch { profile_id, edit_id, command_id, label, command } => {
@@ -893,15 +899,26 @@ impl GuiApp {
                     if matches!(state, SessionState::Reconnecting) {
                         session.cleared_on_connect = false;
                     }
-                    if matches!(state, SessionState::Connected)
-                        && meta
+                    if matches!(state, SessionState::Connected) && !session.cleared_on_connect {
+                        // Tabby defaults: SSH clears viewport/history after the
+                        // new connection is open; Serial/Telnet keep old output.
+                        let clear_on_connect = meta
                             .as_ref()
-                            .is_some_and(|m| m.clear_service_messages_on_connect)
-                        && !session.cleared_on_connect
-                    {
-                        session.cleared_on_connect = true;
-                        session.grid.clear_screen_local();
+                            .map(|m| m.clear_service_messages_on_connect)
+                            .unwrap_or(matches!(
+                                session.info.connection_type,
+                                rabby_protocol::ConnectionType::Ssh
+                            ));
+                        if clear_on_connect {
+                            session.cleared_on_connect = true;
+                            session.grid.clear_screen_local();
+                        }
                     }
+                }
+                if matches!(state, SessionState::Connected) {
+                    self.handle_connected_for_password(&session_id, cx);
+                } else if matches!(state, SessionState::Failed) {
+                    self.handle_failed_for_password(&session_id, cx);
                 }
                 self.tab_bar.set_state(&session_id, state.clone());
                 if matches!(state, SessionState::Closed) {
@@ -942,6 +959,7 @@ impl GuiApp {
                 }
             }
             Event::SessionConnectProgress(progress) => {
+                self.handle_reconnect_progress_for_password(&progress, cx);
                 if let Some(session) = self.sessions.get_mut(&progress.session_id) {
                     session.connect_progress = Some(progress);
                 }

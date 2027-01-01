@@ -27,13 +27,16 @@ use super::quick_connect::{
 use super::widgets::*;
 use super::util::rp;
 use super::{FocusTarget, GuiApp};
+use rabby_protocol::SessionState;
 use crate::i18n::{t, t_args};
 
 /// State of the SSH password modal.
 #[derive(Clone)]
 pub(crate) struct PasswordDialog {
     pub profile_id: String,
-    /// Placeholder tab created before connecting; reused for auth retries.
+    /// Target session: the retained `Failed` session id for connectable
+    /// initial failures (retried through `session.reconnect`), or the pending
+    /// placeholder id for legacy non-retained prompt paths.
     pub placeholder_id: String,
     pub secret_ref: String,
     pub user: String,
@@ -234,12 +237,28 @@ impl GuiApp {
         self.focus_terminal(window, cx);
         if !dialog.placeholder_id.is_empty() {
             let cancelled = t("connection.password_cancelled");
-            self.fail_pending_session(
+            let retained = self.apply_failed_session_reason(
                 &dialog.placeholder_id,
-                &dialog.profile_id,
+                Some("password_cancelled"),
                 &cancelled,
                 cx,
             );
+            if !retained {
+                if self
+                    .sessions
+                    .get(&dialog.placeholder_id)
+                    .is_some_and(|session| session.pending_open)
+                {
+                    self.fail_pending_session(
+                        &dialog.placeholder_id,
+                        &dialog.profile_id,
+                        &cancelled,
+                        cx,
+                    );
+                } else {
+                    self.notice_info(cancelled, cx);
+                }
+            }
         } else {
             self.notice_info(t("connection.password_cancelled"), cx);
         }
@@ -297,6 +316,28 @@ impl GuiApp {
             active.error = None;
             active.password.clear();
             active.submitted = true;
+        }
+        let retained_target = self
+            .sessions
+            .get(&dialog.placeholder_id)
+            .is_some_and(|session| !session.pending_open);
+        if retained_target {
+            // Unified reconnect flow: retry on the same retained Failed session
+            // (same id/tab, reconnect factory rebuilds the transport and emits
+            // progress/error_code; no new session id is created).
+            self.reconnect_session(&dialog.placeholder_id, cx);
+            let sent = self.sessions.get(&dialog.placeholder_id).is_some_and(|session| {
+                session.reconnect_requested
+                    || matches!(session.info.state, SessionState::Reconnecting)
+            });
+            if !sent {
+                if let Some(active) = self.password_dialog.as_mut() {
+                    active.busy = false;
+                    active.error = Some(t("notices.daemon_offline_reconnect"));
+                }
+            }
+            cx.notify();
+            return;
         }
         let rid = self.ipc.session_open(&dialog.profile_id);
         self.track(

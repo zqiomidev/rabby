@@ -72,6 +72,7 @@ statusbar:
 
 reconnect_overlay:
   closed_title: "Session closed"
+  failed_title: "Connection failed"
   press_any_key: "Press any key to reconnect"
   reconnecting_title: "Reconnecting…"
   target: "Target: %{target}"

@@ -8,7 +8,7 @@ use gpui::{
     Context,
 };
 use rabby_protocol::{
-    Event, Response, SessionState,
+    Event, Response, SessionInfo, SessionState,
 };
 
 use crate::i18n::{t, t_args};
@@ -304,7 +304,9 @@ impl GuiApp {
                 }
                 _ => {}
             },
-            Response::Error { code, message, .. } => self.handle_error_response(pending, &code, &message, cx),
+            Response::Error { code, message, details } => {
+                self.handle_error_response(pending, &code, &message, details.as_ref(), cx)
+            }
             Response::Hello { .. } => {}
             Response::Status { .. } => {}
             Response::Profiles(list) => self.handle_profiles(list, cx),
@@ -466,6 +468,7 @@ impl GuiApp {
         pending: Pending,
         code: &str,
         message: &str,
+        details: Option<&serde_json::Value>,
         cx: &mut Context<Self>,
     ) {
         if Self::is_sftp_pending(&pending) {
@@ -641,12 +644,41 @@ impl GuiApp {
                 );
             }
             Pending::SessionOpen { profile_id, placeholder_id } => {
+                // GUI opens of SSH/Serial/Telnet retain a real Core `Failed`
+                // session on initial connect failure (Returned in
+                // `details.session`): convert the placeholder tab in place so
+                // any-key / status bar / context menu use session.reconnect.
+                let retained = details
+                    .and_then(|d| d.get("session"))
+                    .and_then(|v| serde_json::from_value::<SessionInfo>(v.clone()).ok())
+                    .filter(|info| {
+                        info.state == SessionState::Failed
+                            && Self::connection_type_supports_reconnect(info.connection_type)
+                    });
+                let target_id = if let Some(info) = retained {
+                    let info_id = info.id.clone();
+                    if !self.adopt_retained_failed_session(
+                        &placeholder_id,
+                        info,
+                        code,
+                        message,
+                        cx,
+                    ) {
+                        // Placeholder closed while the request was in flight:
+                        // the helper closed the retained Core session.
+                        return;
+                    }
+                    info_id
+                } else {
+                    placeholder_id.clone()
+                };
                 // The password dialog is waiting on this attempt: keep it open
                 // with a short error (never echo the password).
                 let mut auth_retry = false;
                 let mut close_dialog = false;
                 if let Some(dialog) = self.password_dialog.as_mut() {
                     if dialog.profile_id == profile_id && dialog.busy {
+                        dialog.placeholder_id = target_id.clone();
                         if code == "ssh_secret_error" || code == "ssh_auth_failed" {
                             dialog.busy = false;
                             dialog.error = Some(if code == "ssh_auth_failed" {
@@ -664,7 +696,13 @@ impl GuiApp {
                 if close_dialog {
                     self.password_dialog = None;
                     self.password_clear_pending = true;
-                    self.fail_pending_session(&placeholder_id, &profile_id, &message, cx);
+                    self.fail_pending_or_retained_session(
+                        &target_id,
+                        &profile_id,
+                        Some(code),
+                        message,
+                        cx,
+                    );
                     cx.notify();
                     return;
                 }
@@ -672,18 +710,25 @@ impl GuiApp {
                     self.password_clear_pending = true;
                     self.pending_focus = Some(FocusTarget::Password);
                     // Keep the placeholder tab in its connecting state while the
-                    // password prompt is open.
-                    if let Some(session) = self.sessions.get_mut(&placeholder_id) {
-                        session.info.state = SessionState::Starting;
-                        session.last_error = None;
-                    }
-                    if let Some(tab) = self
-                        .tab_bar
-                        .tabs
-                        .iter_mut()
-                        .find(|tab| tab.session_id == placeholder_id)
-                    {
-                        tab.state = SessionState::Starting;
+                    // password prompt is open; retained Failed sessions already
+                    // provide the reconnectable Failed state.
+                    let pending_tab = self
+                        .sessions
+                        .get(&target_id)
+                        .is_some_and(|session| session.pending_open);
+                    if pending_tab {
+                        if let Some(session) = self.sessions.get_mut(&target_id) {
+                            session.info.state = SessionState::Starting;
+                            session.last_error = None;
+                        }
+                        if let Some(tab) = self
+                            .tab_bar
+                            .tabs
+                            .iter_mut()
+                            .find(|tab| tab.session_id == target_id)
+                        {
+                            tab.state = SessionState::Starting;
+                        }
                     }
                     cx.notify();
                     return;
@@ -699,7 +744,7 @@ impl GuiApp {
                             rid,
                             Pending::AuthPromptFetch {
                                 profile_id,
-                                placeholder_id,
+                                placeholder_id: target_id,
                                 code: code.to_string(),
                                 message: message.to_string(),
                             },
@@ -708,8 +753,13 @@ impl GuiApp {
                         return;
                     }
                 }
-                let _ = code;
-                self.fail_pending_session(&placeholder_id, &profile_id, &message, cx);
+                self.fail_pending_or_retained_session(
+                    &target_id,
+                    &profile_id,
+                    Some(code),
+                    message,
+                    cx,
+                );
             }
             Pending::ProfileCreate {
                 profile_id,
@@ -747,10 +797,16 @@ impl GuiApp {
             Pending::AuthPromptFetch {
                 profile_id,
                 placeholder_id,
+                code,
                 message: session_message,
-                ..
             } => {
-                self.fail_pending_session(&placeholder_id, &profile_id, &session_message, cx);
+                self.fail_pending_or_retained_session(
+                    &placeholder_id,
+                    &profile_id,
+                    Some(&code),
+                    &session_message,
+                    cx,
+                );
                 self.notice_error(
                     t_args("notices.profile_read_failed", &[("message", message.to_string())]),
                     cx,
@@ -845,6 +901,12 @@ impl GuiApp {
             Pending::SessionReconnect { session_id } => {
                 if let Some(session) = self.sessions.get_mut(&session_id) {
                     session.reconnect_requested = false;
+                }
+                if let Some(dialog) = self.password_dialog.as_mut() {
+                    if dialog.placeholder_id == session_id && dialog.busy {
+                        dialog.busy = false;
+                        dialog.error = Some(message.to_string());
+                    }
                 }
                 self.notice_error(
                     t_args(

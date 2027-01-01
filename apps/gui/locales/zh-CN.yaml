@@ -72,6 +72,7 @@ statusbar:
 
 reconnect_overlay:
   closed_title: "会话已关闭"
+  failed_title: "连接失败"
   press_any_key: "按任意键重新连接"
   reconnecting_title: "正在重新连接…"
   target: "目标：%{target}"

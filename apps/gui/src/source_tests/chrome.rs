@@ -192,6 +192,22 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(status_bar.contains("reconnect_button_enabled"));
     assert!(status_bar.contains("statusbar.recording_pause_tip"));
     assert!(status_bar.contains("statusbar.recording_pause"));
+    // Initial connect failure is retained as a real Failed session and enters
+    // the same reconnect flow; password prompt retries via session.reconnect.
+    let reconnect = source("gpu_app/controller/reconnect.rs");
+    let ipc_events = source("gpu_app/controller/ipc_events.rs");
+    let dialogs = source("gpu_app/connection_dialogs.rs");
+    let profiles = source("gpu_app/controller/profiles.rs");
+    assert!(reconnect.contains("adopt_retained_failed_session"));
+    assert!(reconnect.contains("handle_reconnect_progress_for_password"));
+    assert!(reconnect.contains("reconnect_overlay.failed_title"));
+    assert!(ipc_events.contains("adopt_retained_failed_session"));
+    assert!(ipc_events.contains("details.get(\"session\")"));
+    assert!(dialogs.contains("retained_target"));
+    assert!(dialogs.contains("reconnect_session"));
+    assert!(profiles.contains("handle_reconnect_progress_for_password"));
+    assert!(profiles.contains("handle_connected_for_password"));
+    assert!(profiles.contains("clear_screen_local"));
     assert!(status_bar.contains("font_family(mono_font())"));
     assert!(!topbar.contains("top-reconnect-session"));
     assert!(!topbar.contains("top-recording-toggle"));
