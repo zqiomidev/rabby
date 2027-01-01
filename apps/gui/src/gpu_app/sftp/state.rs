@@ -79,6 +79,8 @@ pub struct SftpPanelState {
     pub(in crate::gpu_app) loading: bool,
     /// Latest list path requested by the user (guards stale responses).
     pub(in crate::gpu_app) requested_path: Option<String>,
+    /// Monotonic list request sequence; responses with an older seq are ignored.
+    pub(in crate::gpu_app) list_seq: u64,
     /// Directory listing error (shown in the body with a retry action).
     pub(in crate::gpu_app) error: Option<String>,
     /// Non-navigation operation error (banner above the list).
@@ -117,6 +119,7 @@ impl Default for SftpPanelState {
             files: Vec::new(),
             loading: false,
             requested_path: None,
+            list_seq: 0,
             error: None,
             action_error: None,
             input_mode: SftpInputMode::None,
@@ -416,14 +419,12 @@ pub(in crate::gpu_app) fn has_terminal_transfers(
         .any(|t| !is_internal_staging(t) && !is_transfer_active(t))
 }
 
-/// Whether a list response for `pending_path` should update the view given
-/// the latest user-requested path. Stale responses after quick navigation are
-/// ignored so they cannot overwrite the newer directory or reset loading.
-pub(in crate::gpu_app) fn should_apply_list_response(
-    requested_path: Option<&str>,
-    pending_path: &str,
-) -> bool {
-    requested_path == Some(pending_path)
+/// Whether a list response/error for `pending_seq` should update the view
+/// given the latest user-requested sequence. Stale responses after quick
+/// navigation/refresh are ignored so they cannot overwrite the newer
+/// directory or reset loading.
+pub(in crate::gpu_app) fn should_apply_list_response(latest_seq: u64, pending_seq: u64) -> bool {
+    pending_seq != 0 && latest_seq == pending_seq
 }
 
 #[cfg(test)]
@@ -552,9 +553,10 @@ mod tests {
 
     #[test]
     fn stale_list_responses_are_ignored() {
-        assert!(should_apply_list_response(Some("/a"), "/a"));
-        assert!(!should_apply_list_response(Some("/b"), "/a"));
-        assert!(!should_apply_list_response(None, "/a"));
+        assert!(should_apply_list_response(2, 2));
+        assert!(!should_apply_list_response(3, 2));
+        assert!(!should_apply_list_response(0, 0));
+        assert!(!should_apply_list_response(1, 0));
     }
 
     #[test]

@@ -153,6 +153,8 @@ impl GuiApp {
         let path = trimmed.to_string();
         self.sftp.loading = true;
         self.sftp.requested_path = Some(path.clone());
+        self.sftp.list_seq = self.sftp.list_seq.wrapping_add(1);
+        let seq = self.sftp.list_seq;
         self.sftp.error = None;
         self.sftp.action_error = None;
         self.sftp.more_menu_open = false;
@@ -163,6 +165,7 @@ impl GuiApp {
             Pending::SftpList {
                 session_id,
                 path,
+                seq,
             },
         );
         cx.notify();
@@ -783,7 +786,8 @@ impl GuiApp {
             (
                 Pending::SftpList {
                     session_id,
-                    path: request_path,
+                    seq,
+                    ..
                 },
                 Response::SftpListed {
                     session_id: listed_sid,
@@ -793,10 +797,7 @@ impl GuiApp {
             ) => {
                 if self.sftp.session_id.as_deref() == Some(&session_id)
                     && session_id == listed_sid
-                    && should_apply_list_response(
-                        self.sftp.requested_path.as_deref(),
-                        &request_path,
-                    )
+                    && should_apply_list_response(self.sftp.list_seq, seq)
                 {
                     self.sftp_apply_listing(path, files);
                     cx.notify();
@@ -943,12 +944,15 @@ impl GuiApp {
                     self.sftp.error = Some(formatted());
                 }
             }
-            Pending::SftpList { session_id, path } => {
+            Pending::SftpList {
+                session_id, seq, ..
+            } => {
                 if self.sftp.session_id.as_deref() == Some(&session_id)
-                    && should_apply_list_response(self.sftp.requested_path.as_deref(), &path)
+                    && should_apply_list_response(self.sftp.list_seq, seq)
                 {
                     self.sftp.loading = false;
                     self.sftp.requested_path = None;
+                    self.sftp.list_seq = self.sftp.list_seq.wrapping_add(1);
                     self.sftp.error = Some(formatted());
                 }
             }
@@ -1049,6 +1053,7 @@ impl GuiApp {
         self.sftp.files = files;
         self.sftp.loading = false;
         self.sftp.requested_path = None;
+        self.sftp.list_seq = self.sftp.list_seq.wrapping_add(1);
         self.sftp.error = None;
         self.sftp.action_error = None;
         self.sftp.selected = None;
