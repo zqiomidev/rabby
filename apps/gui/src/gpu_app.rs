@@ -457,7 +457,7 @@ pub struct GuiApp {
     /// `app.exit_daemon_on_gui_close` (default `true`): gracefully stop the
     /// Core daemon when the GUI process actually exits.
     pub(super) exit_daemon_on_gui_close: bool,
-    pub(super) show_fps: bool, pub(super) show_tab_icons: bool,
+    pub(super) show_fps: bool, pub(super) show_traffic: bool,
     pub(super) fps_meter: FpsMeter,
     /// Guard: `begin_gui_exit` already started the exit sequence.
     pub(super) gui_exit_started: bool,
@@ -673,7 +673,7 @@ impl GuiApp {
             ui_scale: crate::settings_config::DEFAULT_UI_SCALE,
             close_behavior: CloseBehavior::Exit,
             exit_daemon_on_gui_close: true,
-            show_fps: false, show_tab_icons: false,
+            show_fps: false, show_traffic: false,
             fps_meter: FpsMeter::new(),
             gui_exit_started: false,
             core_exiting_for_gui: false,

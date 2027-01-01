@@ -54,25 +54,13 @@ impl GuiApp {
         }
     }
 
-    /// Collapse the one-shot input area (Esc in the input) and restore focus
-    /// to the previous input location (handled by the CommandDock focus layer
-    /// closing when the input unmounts). When the input is already collapsed,
-    /// fall back to hiding the whole command bar.
+    /// Esc in the always-visible command editor hides the whole bottom command
+    /// bar and returns focus to the terminal.
     pub(crate) fn hide_bottom_bar_from_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.bottom_bar_visible() {
             return;
         }
-        let profile_id = self.quick_profile_id().unwrap_or_default();
         self.bottom_menu_open = false;
-        if self.quick_commands_store.send_input_visible_for(&profile_id) {
-            self.quick_commands_store
-                .set_send_input_visible(&profile_id, false);
-            self.persist_quick_commands_ui_change(cx);
-            self.sync_command_rows(cx);
-            self.focus_terminal(window, cx);
-            cx.notify();
-            return;
-        }
         if let Some(active_id) = self.active_session_id() {
             self.set_session_bottom_bar_visible(&active_id, false, cx);
         }
@@ -499,12 +487,9 @@ impl GuiApp {
             return;
         };
         if !self.restore_closed_layer(super::focus::FocusLayer::QuickCommandDialog, window, cx) {
-            let profile_id = self.quick_profile_id().unwrap_or_default();
             if dialog.origin == QuickDialogOrigin::Settings || self.settings_ui.is_open() {
                 self.focus_root(window, cx);
-            } else if self.bottom_bar_visible()
-                && self.quick_commands_store.send_input_visible_for(&profile_id)
-            {
+            } else if self.bottom_bar_visible() {
                 self.focus_command_input(window, cx);
             } else {
                 self.focus_terminal(window, cx);

@@ -146,15 +146,15 @@ impl GuiApp {
             ))
             .render(p);
 
-        let show_tab_icons = self.show_tab_icons;
-        let show_tab_icons_row = FormRow::new(t("settings.appearance.show_tab_icons"))
-            .description(t("settings.appearance.show_tab_icons_desc"))
+        let show_traffic = self.show_traffic;
+        let show_traffic_row = FormRow::new(t("settings.appearance.show_traffic"))
+            .description(t("settings.appearance.show_traffic_desc"))
             .control(toggle_switch(
-                "settings-appearance-show-tab-icons",
+                "settings-appearance-show-traffic",
                 p,
-                show_tab_icons,
+                show_traffic,
                 cx,
-                move |this, cx| this.set_show_tab_icons(!show_tab_icons, cx),
+                move |this, cx| this.set_show_traffic(!show_traffic, cx),
             ))
             .render(p);
 
@@ -171,7 +171,7 @@ impl GuiApp {
                     ui_scale_row,
                     density_row,
                     show_fps_row,
-                    show_tab_icons_row,
+                    show_traffic_row,
                 ],
             ))
             .into_any_element()

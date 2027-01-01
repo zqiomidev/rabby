@@ -201,7 +201,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
     exit_daemon_on_gui_close: true  # GUI 真正退出时先优雅关闭 Core daemon（默认 true）；false 仅退出 GUI
     auto_update: false            # 启动后延迟自动检查 GitHub Releases（默认 false；24 小时内最多一次，手动检查可绕过）
     show_fps: false               # 状态栏显示渲染帧率（FPS，默认 false；设置 → 外观 → 界面）
-    show_tab_icons: false         # 顶部会话标签显示配置图标（默认 false；设置 → 外观 → 界面）
+    show_traffic: false           # 状态栏显示上下行速率（默认 false；设置 → 外观 → 界面）
 
   # 全局终端默认（GUI 消费；terminal Profile 自身仍可覆写自己的 terminal 段）
   terminal:
@@ -442,7 +442,6 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
   default_group: default
   ui:                         # 按终端 Profile 记忆的命令栏偏好
     expanded_profiles: []     # 命令栏展开的 Profile id
-    send_input_expanded_profiles: [] # 一次性发送命令输入区展开的 Profile id
     input_heights: {}         # 每个 Profile 的输入区高度（96–480，默认 140）
   groups:
     - id: default

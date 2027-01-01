@@ -18,7 +18,7 @@ use super::controls::pointer_click_focus_root;
 
 /// Compact inline action button (bottom command-bar row: add / manage / send /
 /// complete). Height is the ≥32 hit target (`icon_button.size_small`), inline
-/// 16px icon + normal-size text, active state uses `bg.active` + accent text.
+/// 16px icon + normal-size text, active state uses `bg.active` + strong border + primary text.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::gpu_app) fn compact_button(
     p: &Palette,
@@ -41,7 +41,7 @@ pub(in crate::gpu_app) fn compact_button(
     let fg = if !enabled {
         p.text_muted
     } else if active {
-        p.accent
+        p.text_primary
     } else {
         p.text_secondary
     };
@@ -64,8 +64,6 @@ pub(in crate::gpu_app) fn compact_button(
         .line_height(p.text_metric(MetricsKey::LineHeightDesc))
         .text_color(if !enabled {
             p.text_muted
-        } else if active {
-            p.accent
         } else {
             p.text_primary
         })

@@ -166,9 +166,11 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
             || topbar.contains("tooltip")
             || topbar.contains("icon_button")
     );
-    // Tabs no longer render a numeric index / count prefix.
-    assert!(!topbar.contains("number.to_string"));
-    assert!(!topbar.contains("idx + 1"));
+    // Tabs show a 1-based ordinal and no shell/profile icons.
+    assert!(topbar.contains("tab_number"));
+    assert!(topbar.contains("idx + 1"));
+    assert!(!topbar.contains("shell_badge("));
+    assert!(!topbar.contains("show_tab_icons"));
     // Empty state is short: no TOML option and no quick-connect profile grid.
     assert!(!main_panel.contains("first-toml"));
     assert!(!main_panel.contains("quick-connect"));
@@ -273,7 +275,8 @@ fn gui_chrome_is_de_noised_and_yaml_only() {
     assert!(bottom.contains("toggle_bottom_bar"));
     assert!(!bottom.contains("dock-group-select"));
     assert!(bottom.contains("quick-manage"));
-    assert!(bottom.contains("quick-send-toggle"));
+    assert!(!bottom.contains("quick-send-toggle"));
+    assert!(!bottom.contains("send_command"));
     assert!(bottom.contains("bottom_menu_open") || bottom.contains("bottom-menu"));
     assert!(app.contains("bottom_bar_visible"));
     // GUI YAML parsing only speaks YAML.

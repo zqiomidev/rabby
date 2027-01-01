@@ -7,11 +7,12 @@ fn builtin_themes_resolve_and_match_docs() {
 
     let dark = registry.resolve("graphite-dark").unwrap();
     assert_eq!(dark.mode, ThemeMode::Dark);
-    assert_eq!(dark.token(TokenKey::BgCanvas), "#0D0D0D".parse().unwrap());
-    assert_eq!(dark.token(TokenKey::BgCard), "#1F1F1F".parse().unwrap());
+    assert_eq!(dark.token(TokenKey::BgCanvas), "#16181C".parse().unwrap());
+    assert_eq!(dark.token(TokenKey::BgCard), "#22262D".parse().unwrap());
     assert_eq!(dark.token(TokenKey::BgCard), dark.token(TokenKey::BgElevated));
-    assert_eq!(dark.token(TokenKey::BgTerminal), "#171717".parse().unwrap());
-    assert_eq!(dark.token(TokenKey::FocusRing), "#3794FF".parse().unwrap());
+    assert_eq!(dark.token(TokenKey::BgTerminal), "#131518".parse().unwrap());
+    assert_eq!(dark.token(TokenKey::FocusRing), "#5B8FE6".parse().unwrap());
+    assert_eq!(dark.token(TokenKey::TabSelectedIndicator), "#528F70".parse().unwrap());
     assert_eq!(dark.token(TokenKey::SyntaxSecret), "#D19A66".parse().unwrap());
     assert_eq!(dark.ansi.black, "#15161E".parse().unwrap());
     assert_eq!(dark.ansi.bright_white, "#C0CAF5".parse().unwrap());
@@ -25,6 +26,7 @@ fn builtin_themes_resolve_and_match_docs() {
     assert_eq!(light.token(TokenKey::BgCard), "#FFFFFF".parse().unwrap());
     assert_eq!(light.token(TokenKey::BgCard), light.token(TokenKey::BgElevated));
     assert_eq!(light.token(TokenKey::TextPrimary), "#20242A".parse().unwrap());
+    assert_eq!(light.token(TokenKey::TabSelectedIndicator), "#2F7D4F".parse().unwrap());
     assert_eq!(light.ansi.red, "#C0344C".parse().unwrap());
     assert_eq!(light.ansi.bright_white, "#F4F3EF".parse().unwrap());
 }
@@ -184,7 +186,7 @@ ansi:
     registry.register_yaml(child).unwrap();
     let resolved = registry.resolve("graphite-iced").unwrap();
     assert_eq!(resolved.token(TokenKey::AccentPrimary), "#88CCFF".parse().unwrap());
-    assert_eq!(resolved.token(TokenKey::BgCanvas), "#0D0D0D".parse().unwrap());
+    assert_eq!(resolved.token(TokenKey::BgCanvas), "#16181C".parse().unwrap());
     assert_eq!(resolved.ansi.blue, "#88CCFF".parse().unwrap());
     assert_eq!(resolved.ansi.red, "#F7768E".parse().unwrap());
     resolved.validate_required().unwrap();
@@ -405,7 +407,7 @@ tokens:
     let resolved = registry.resolve("card-child").unwrap();
     assert_eq!(resolved.token(TokenKey::BgCard), "#242424".parse().unwrap());
     // Other bg tokens are inherited from the parent.
-    assert_eq!(resolved.token(TokenKey::BgElevated), "#1F1F1F".parse().unwrap());
+    assert_eq!(resolved.token(TokenKey::BgElevated), "#22262D".parse().unwrap());
 }
 
 #[test]

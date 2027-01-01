@@ -46,7 +46,7 @@ impl GuiApp {
     /// tmux-style session status bar below the dock (main column bottom). Stays
     /// visible when the bottom command bar is hidden.
     pub(crate) fn status_bar_visible(&self) -> bool {
-        !self.fullscreen && !self.focus_mode && self.active_session_id().is_some()
+        !self.fullscreen && !self.focus_mode && self.status_bar_has_content()
     }
 
     pub(crate) fn status_bar_height(&self) -> f32 {

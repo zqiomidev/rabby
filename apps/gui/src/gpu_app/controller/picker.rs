@@ -519,12 +519,6 @@ impl GuiApp {
         // Templates with arguments or a confirm flag need review/input first.
         if chip.needs_args || chip.template.contains("${") || chip.confirm {
             let template = chip.template.clone();
-            let profile_id = self.quick_profile_id().unwrap_or_default();
-            if !self.quick_commands_store.send_input_visible_for(&profile_id) {
-                self.quick_commands_store
-                    .set_send_input_visible(&profile_id, true);
-                self.persist_quick_commands_ui_change(cx);
-            }
             self.applied_chip = if is_builtin { None } else { Some(chip_id) };
             self.set_command_draft(&template, window, cx);
             self.focus_command_input(window, cx);

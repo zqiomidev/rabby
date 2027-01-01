@@ -527,8 +527,8 @@ pub(in crate::gpu_app) fn key_badge(
     el.into_any_element()
 }
 
-/// Compact quick-command chip (bottom command bar). Active chips use the accent
-/// border/active surface; hover brightens the surface; optional right-click
+/// Compact quick-command chip (bottom command bar). Active chips use a neutral
+/// strong border + active surface; hover brightens the surface; optional right-click
 /// handler powers edit-on-right-click. Sizes come from `metrics.chip.*`.
 pub(in crate::gpu_app) fn chip(
     p: &Palette,
@@ -553,12 +553,12 @@ pub(in crate::gpu_app) fn chip(
         .flex_shrink_0()
         .rounded(p.metric_rem(MetricsKey::RadiusMd))
         .border(border_w(p))
-        .border_color(if active { p.accent } else { p.border_default })
+        .border_color(if active { p.border_strong } else { p.border_default })
         .bg(if active { p.bg_active } else { p.bg_elevated })
         .cursor_pointer()
         .font_family(mono_font())
         .text_size(p.text_metric(MetricsKey::ChipFontSize))
-        .text_color(if active { p.accent } else { p.text_primary })
+        .text_color(p.text_primary)
         .hover(|s| {
             s.bg(p.bg_hover)
                 .border_color(p.border_strong)

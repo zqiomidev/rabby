@@ -165,17 +165,6 @@ pub(super) fn validate_quick_commands_profile(
                 );
             }
         }
-        for (i, profile_id) in ui.send_input_expanded_profiles.iter().enumerate() {
-            let id = profile_id.trim();
-            if id.is_empty() || id.chars().count() > crate::model::MAX_QUICK_COMMAND_ID_CHARS {
-                push(
-                    "profile.semantic.quick_command_ui_profile",
-                    "command bar ui profile ids must be 1..=128 characters".into(),
-                    &format!("/ui/send_input_expanded_profiles/{i}"),
-                    out,
-                );
-            }
-        }
         for (profile_id, height) in &ui.input_heights {
             let id = profile_id.trim();
             if id.is_empty() || id.chars().count() > crate::model::MAX_QUICK_COMMAND_ID_CHARS {

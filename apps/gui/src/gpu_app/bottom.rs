@@ -1,11 +1,11 @@
 //! Bottom command bar: a flat, edge-to-edge panel with a fixed button row on
-//! top (quick-command buttons, add/manage/send actions) and an
-//! optional resizable one-shot command input below. The expanded state and the
-//! input height are remembered per terminal Profile in the quick-commands
-//! Profile (`ui.expanded_profiles` / `ui.send_input_expanded_profiles` /
-//! `ui.input_heights`). Quick commands send through the shared parsed send
-//! path; there is no persistent key-hint strip. The quiet notice toast lives
-//! here too.
+//! top (quick-command buttons, add/manage actions) and a resizable command
+//! input below. The input is always expanded while the bar is visible (no
+//! per-bar send toggle); visibility is controlled from the status-bar
+//! quick-commands toggle, and the input height is remembered per terminal
+//! Profile in the quick-commands Profile (`ui.input_heights`). Quick commands
+//! send through the shared parsed send path; there is no persistent key-hint
+//! strip. The quiet notice toast lives here too.
 
 use gpui::{
     div, px, AnyElement, AppContext as _, ClickEvent, Context,
@@ -36,28 +36,7 @@ impl GuiApp {
         self.set_session_bottom_bar_visible(&active_id, visible, cx);
         self.bottom_menu_open = false;
         self.sync_command_rows(cx);
-        if visible && self.bottom_input_expanded() {
-            self.focus_command_input(window, cx);
-        } else {
-            self.focus_terminal(window, cx);
-        }
-        cx.notify();
-    }
-
-    /// Expand/collapse the one-shot "send command" input area for the active
-    /// Profile (persisted per profile). Expanding focuses the input; collapsing
-    /// returns focus to the terminal.
-    pub(super) fn toggle_send_input_area(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.quick_commands_enabled() {
-            return;
-        }
-        let profile_id = self.quick_profile_id().unwrap_or_default();
-        let next = !self.quick_commands_store.send_input_visible_for(&profile_id);
-        self.quick_commands_store
-            .set_send_input_visible(&profile_id, next);
-        self.persist_quick_commands_ui_change(cx);
-        self.sync_command_rows(cx);
-        if next {
+        if visible {
             self.focus_command_input(window, cx);
         } else {
             self.focus_terminal(window, cx);
@@ -293,17 +272,6 @@ impl GuiApp {
                 cx.notify();
             },
         );
-        let send_button = compact_button(
-            &p,
-            "quick-send-toggle",
-            t("bottom.send_command"),
-            Some("send-message"),
-            input_expanded,
-            true,
-            Some(t("bottom.send_command_tip")),
-            cx,
-            |this, window, cx| this.toggle_send_input_area(window, cx),
-        );
 
         let quick_row = div()
             .h(rp(layout::QUICK_COMMANDS_ROW_HEIGHT as f32))
@@ -336,8 +304,7 @@ impl GuiApp {
                     .child(SharedString::from(hint))
             }))
             .child(add_button)
-            .child(manage_button)
-            .child(send_button);
+            .child(manage_button);
 
         let resizer = input_expanded.then(|| {
             let profile_reset = profile_id.clone();

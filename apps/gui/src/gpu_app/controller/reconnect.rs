@@ -484,6 +484,9 @@ impl GuiApp {
         let Some(session) = self.sessions.get_mut(session_id) else {
             return;
         };
+        if !Self::connection_type_supports_reconnect(session.info.connection_type) {
+            return;
+        }
         let prefix = Self::connect_stream_prefix(session.info.connection_type);
         let text = format!("{prefix}{body}");
         if session
@@ -709,15 +712,22 @@ impl GuiApp {
         let state = session.info.state.clone();
         let pending = session.pending_open;
         let connectable = Self::connection_type_supports_reconnect(session.info.connection_type);
-        let visible = pending
-            || (connectable
-                && matches!(
-                    &state,
+        // Local/WSL terminals show a plain terminal surface while opening:
+        // connection prompts/stages are only meaningful for remote transports.
+        // A genuine local startup failure still renders its error line.
+        let local_failed = !connectable && matches!(state, SessionState::Failed);
+        let visible = if connectable {
+            pending
+                || matches!(
+                    state,
                     SessionState::Starting
                         | SessionState::Reconnecting
                         | SessionState::Disconnected
                         | SessionState::Failed
-                ));
+                )
+        } else {
+            local_failed
+        };
         if !visible {
             return None;
         }

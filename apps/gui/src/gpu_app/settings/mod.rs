@@ -37,7 +37,7 @@ use crate::settings_config::{
     mcp_tab_for_issue_field, parse_extra_settings, parse_extra_settings_from_value, parse_mcp_settings,
     parse_wasm_memory_mib, patch_app_close_behavior, patch_app_density,
     patch_app_exit_daemon_on_gui_close, patch_app_locale, patch_app_show_fps,
-    patch_app_show_tab_icons, patch_app_theme,
+    patch_app_show_traffic, patch_app_theme,
     patch_app_theme_light, patch_app_theme_mode, patch_app_ui_scale,
     patch_font_ligatures, patch_font_line_height, patch_font_mono, patch_font_mono_size,
     patch_font_ui, patch_font_ui_size, patch_font_weight, patch_font_weight_bold,

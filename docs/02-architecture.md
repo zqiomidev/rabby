@@ -538,7 +538,7 @@ GUI **不持有**：
 - **不可变 `session_id`**：所有 RPC/CLI/MCP/SDK 定位都用 `session_id`（用户不编辑）。新会话 ID 为 `s-<启动命名空间>-<进程内递增计数>`（启动命名空间来自 Core 进程启动时间 + PID，跨 Core 重启不复用、同一进程内也不碰撞）；`runtime.restore` 恢复的会话复用持久化的旧 `session_id`（旧进程已不存在，且按 ID 持久化的状态/引用可延续；已存在时跳过恢复）。
 - **显示名 `display_name`**：允许重复；统一解析优先级为 **显式别名 `alias` > Profile `name` > Profile `id`**。`SessionInfo` 携带解析后的 `display_name` 与显式 `alias`（`None` 表示自动）；OSC 标题仅经 Terminal Actor/Core 作为 `terminal.titleChanged` 观察事件发出，不覆盖 `display_name`/标签名（cmd.exe/powershell.exe 控制台路径不会替换 Profile 名称）。Profile 改名时刷新该 Profile 下未设别名会话的默认名并广播 `session.renamed`。显式改名经 `session.rename`，清除别名后回退 Profile 名。GUI 标签/重命名弹窗（双击标签或 F2，复用共享 `Dialog`；空输入清除别名）与 CLI/MCP 输出均消费同一 `display_name`；标签 tooltip 保持 `{name} · {type}`（状态栏身份块仅显示状态点 + 状态文案）；CLI/MCP 输出包含 `display_name`/`alias`，定位仍只用 `session_id`。
 - **分组**：第一阶段复用 Profile 分组（`Profile.group` + `global.profiles.groups`），不新增会话级分组覆盖；`Profile.group` 必须引用存在的普通分组（`group_unknown`），禁止虚拟组 `__builtin__`/`__sshconfig__`（`group_virtual`）；分组 id/name/parent 校验见 docs/03 §5；Profile id 采用统一字符规则且不可变。
-- **会话级状态持久化**：每会话日志录制状态由 Core 持久化在 `runtime-state.json` 的 `PersistedSession.recording` 并随恢复重新应用（按不可变 `session_id`，同名会话互不串扰）。底部命令栏展开状态、一次性输入区状态与输入高度按终端 Profile 记忆在 quick-commands Profile（`ui.expanded_profiles` / `ui.send_input_expanded_profiles` / `ui.input_heights`），已打开会话即时同步。
+- **会话级状态持久化**：每会话日志录制状态由 Core 持久化在 `runtime-state.json` 的 `PersistedSession.recording` 并随恢复重新应用（按不可变 `session_id`，同名会话互不串扰）。底部命令栏显隐状态与常驻输入区高度按终端 Profile 记忆在 quick-commands Profile（`ui.expanded_profiles` / `ui.input_heights`），已打开会话即时同步。
 
 ## 6. Profile 与 Session 的关系
 

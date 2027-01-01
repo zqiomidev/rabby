@@ -27,16 +27,10 @@ impl GuiApp {
                 .unwrap_or(false)
     }
 
-    /// Whether the one-shot "send command" input area is expanded for the
-    /// active Profile (the dock may be expanded with only its button row).
+    /// The command editor is always expanded whenever the bottom command bar
+    /// is visible; there is no separate send-input toggle anymore.
     pub(crate) fn bottom_input_expanded(&self) -> bool {
-        self.quick_commands_enabled()
-            && !self.fullscreen
-            && !self.focus_mode
-            && self
-                .quick_profile_id()
-                .map(|profile_id| self.quick_commands_store.send_input_visible_for(&profile_id))
-                .unwrap_or(false)
+        self.bottom_bar_visible()
     }
 
     /// Remembered one-shot input height for the active Profile (px, 96–480);

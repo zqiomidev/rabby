@@ -1,4 +1,4 @@
-//! Tabby-style frameless top bar: compact tabs (colored shell badge + name),
+//! Tabby-style frameless top bar: compact tabs (ordinal number + name),
 //! overflow, `+` new-terminal action, right-side profile selector pill +
 //! settings pill (opens the built-in settings surface) and custom Windows
 //! caption buttons. Acts as the window title bar.
@@ -15,12 +15,10 @@ use rabby_theme::MetricsKey;
 use rabby_ui_kit::layout;
 
 use super::icons::IconTier;
-use super::profile_icons::{badge as shell_badge, kind_for, parse_icon_color};
 use super::widgets::*;
 use super::util::{rp, tip, type_label, DragGhost};
 use super::{GuiApp, TabDrag};
 use crate::i18n::{t, t_args};
-use rabby_protocol::ConnectionType;
 
 /// Base (unscaled) top-bar action sizes shared by layout math and rendering.
 #[derive(Clone, Copy, Debug)]
@@ -113,40 +111,19 @@ impl GuiApp {
         (x, y, width, height)
     }
 
-    fn tab_display_rows(
-        &self,
-    ) -> Vec<(usize, String, String, String, bool, super::profile_icons::ShellIconKind)> {
+    fn tab_display_rows(&self) -> Vec<(usize, String, String, String, bool)> {
         self.tab_bar
             .tabs
             .iter()
             .enumerate()
             .map(|(idx, tab)| {
                 let active = self.tab_bar.active_index == Some(idx) && !self.settings_ui.is_open();
-                let icon_kind = self
-                    .sessions
-                    .get(&tab.session_id)
-                    .map(|session| {
-                        let profile_id = session.info.profile_id.as_str();
-                        let meta = self.profile_meta.get(profile_id);
-                        let badge = meta
-                            .and_then(|m| m.badge())
-                            .unwrap_or(match session.info.connection_type {
-                                ConnectionType::Ssh => "SSH",
-                                ConnectionType::Wsl => "WSL",
-                                ConnectionType::Serial => "SERIAL",
-                                ConnectionType::Telnet => "TELNET",
-                                ConnectionType::Local => "LOCAL",
-                            });
-                        kind_for(profile_id, &tab.name, badge, meta, None)
-                    })
-                    .unwrap_or(super::profile_icons::ShellIconKind::Local);
                 (
                     idx,
                     tab.session_id.clone(),
                     tab.name.clone(),
                     tab.connection_badge().to_string(),
                     active,
-                    icon_kind,
                 )
             })
             .collect()
@@ -181,7 +158,7 @@ impl GuiApp {
         let close_hit = p.metric(MetricsKey::IconButtonSizeSmall);
         let mut rows: Vec<AnyElement> = Vec::new();
         for idx in hidden_idx.iter().copied() {
-            let Some((_idx, session_id, name, badge, active, icon_kind)) = tabs_data.get(idx).cloned()
+            let Some((_idx, session_id, name, badge, active)) = tabs_data.get(idx).cloned()
             else {
                 continue;
             };
@@ -217,16 +194,19 @@ impl GuiApp {
                         this.close_session(&close_id.clone(), window, cx);
                     },
                 ));
-            let mut row = MenuRow::new(format!("overflow-tab-{session_id}"), name.clone())
+            let number = div()
+                .flex_shrink_0()
+                .text_size(p.text_metric(MetricsKey::TabFontSize))
+                .text_color(if active { p.text_secondary } else { p.text_muted })
+                .child(SharedString::from((idx + 1).to_string()));
+            let row = MenuRow::new(format!("overflow-tab-{session_id}"), name.clone())
+                .leading(number)
                 .trailing(trailing)
                 .selected(active)
                 .on_click(move |this, window, cx| {
                     this.overflow_open = false;
                     this.on_tab_click(click_id.clone(), window, cx);
                 });
-            if self.show_tab_icons {
-                row = row.leading(shell_badge(icon_kind, Some(&self.theme), None, None));
-            }
             rows.push(menu_row(&p, row, cx));
         }
         let panel = menu_panel(&p, "overflow-popup")
@@ -298,16 +278,17 @@ impl GuiApp {
             self.overflow_open = false;
         }
 
-        // Tabs show only the colored shell badge + session/profile name
-        // (no numeric index/count prefix).
+        // Tabs show a muted 1-based ordinal + session/profile name; shell
+        // badges are intentionally omitted from the top tab strip.
         let tabs_data = self.tab_display_rows();
 
         let mut tab_elements: Vec<AnyElement> = Vec::new();
         for idx in visible_idx {
-            let Some((_idx, session_id, name, _badge_label, active, icon_kind)) = tabs_data.get(idx).cloned()
+            let Some((_idx, session_id, name, _badge_label, active)) = tabs_data.get(idx).cloned()
             else {
                 continue;
             };
+            let tab_number = idx + 1;
             let click_id = session_id.clone();
             let middle_id = session_id.clone();
             let close_button_id = format!("tab-close-{session_id}");
@@ -315,12 +296,6 @@ impl GuiApp {
             let drop_id = session_id.clone();
             let drag_id = session_id.clone();
             let drag_label = name.clone();
-            let tab_meta = self
-                .sessions
-                .get(&session_id)
-                .and_then(|s| self.profile_meta.get(&s.info.profile_id));
-            let tab_icon_color = parse_icon_color(tab_meta);
-            let tab_custom_svg = tab_meta.and_then(|m| m.custom_icon_svg.clone());
             let tab_tip = name.clone();
             let active_indicator = active.then(|| {
                 div()
@@ -329,7 +304,7 @@ impl GuiApp {
                     .right(rp(0.0))
                     .bottom(rp(0.0))
                     .h(p.metric_rem(MetricsKey::TabUnderlineHeight))
-                    .bg(p.success)
+                    .bg(p.tab_selected_indicator)
                     .into_any_element()
             });
             let tab = div()
@@ -347,7 +322,7 @@ impl GuiApp {
                 .gap(p.metric_rem(MetricsKey::SpaceSm))
                 .px(p.metric_rem(MetricsKey::SpaceSm))
                 // Selected tab: soft active surface + primary/semibold label +
-                // a 2px green bottom bar (`status.success` / `tab.underline_height`)
+                // a 2px indicator bar (`tab.selected_indicator` / `tab.underline_height`)
                 // so selection stays obvious in every light/dark theme.
                 .bg(if active { p.bg_active } else { p.bg_canvas })
                 .hover(|style| style.bg(if active { p.bg_active } else { p.bg_hover }))
@@ -373,14 +348,13 @@ impl GuiApp {
                         cx.notify();
                     }
                 }))
-                .children(self.show_tab_icons.then(|| {
-                    shell_badge(
-                        icon_kind,
-                        Some(&self.theme),
-                        tab_icon_color,
-                        tab_custom_svg.as_deref(),
-                    )
-                }))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(p.text_metric(MetricsKey::TabFontSize))
+                        .text_color(if active { p.text_secondary } else { p.text_muted })
+                        .child(SharedString::from(tab_number.to_string())),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -662,7 +636,10 @@ mod tests {
         assert!(prod.contains(".text_color(if active { p.text_primary } else { p.text_secondary })"));
         assert!(prod.contains("FontWeight::SEMIBOLD"));
         assert!(prod.contains("MetricsKey::TabUnderlineHeight"));
-        assert!(prod.contains(".bg(p.success)"));
+        assert!(prod.contains(".bg(p.tab_selected_indicator)"));
+        assert!(prod.contains("tab_number"));
+        assert!(!prod.contains("show_tab_icons"));
+        assert!(!prod.contains("shell_badge("));
         assert!(prod.contains(".relative()"));
         assert!(!prod.contains("short_session_id"));
         assert!(prod.contains("event.click_count() >= 2"));
