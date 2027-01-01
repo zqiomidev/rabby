@@ -22,7 +22,8 @@ fn sftp_status_button_is_ssh_only_and_reconnect_stays_rightmost() {
     // Guard the strict right action segment order.
     let more_at = status.find(".children(plugin_more)").expect("plugin_more");
     let segments_at = status.find(".children(plugin_segments)").expect("plugin_segments");
-    let reconnect_at = status.find(".child(reconnect)").expect("reconnect");
+    let reconnect_at = status.find(".children(reconnect)").expect("reconnect");
+    assert!(status.contains("connection_type_supports_reconnect"));
     assert!(more_at < segments_at && segments_at < reconnect_at);
     // SFTP button lives inside plugin_segments, before the command bar segment.
     let sftp_at = status.find("StatusSegment::new(\"status-sftp\"").expect("sftp segment");

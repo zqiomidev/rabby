@@ -289,6 +289,12 @@ impl GuiApp {
         if self.term_search.open && self.term_search_focused(window, cx) {
             return;
         }
+        // Closed SSH/Serial/Telnet terminal: any key reconnects (and keys are
+        // swallowed while a reconnect is in progress).
+        if self.maybe_reconnect_on_any_key(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         self.cursor_blink_visible = true;
         let Some(session_id) = self.active_session_id() else {
             return;

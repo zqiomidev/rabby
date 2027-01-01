@@ -675,7 +675,13 @@ impl GuiApp {
         }
         // F2 renames the active terminal tab (Tabby-style; double-clicking a
         // tab opens the same shared dialog).
-        if key == "f2" && !mods.ctrl && !mods.alt && !mods.shift && !mods.platform {
+        if key == "f2"
+            && !mods.ctrl
+            && !mods.alt
+            && !mods.shift
+            && !mods.platform
+            && !self.terminal_reconnect_prompt_active(window, cx)
+        {
             if self.active_focus_layers().is_empty() {
                 if let Some(session_id) = self.active_session_id() {
                     if self

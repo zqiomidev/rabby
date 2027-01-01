@@ -260,6 +260,8 @@ pub(super) struct SessionView {
     /// status-bar file segment is disabled with an explanatory tooltip until
     /// the session reconnects (Core clears its negative cache on reconnect).
     pub sftp_unsupported: bool,
+    pub connect_progress: Option<rabby_protocol::SessionConnectProgress>, // latest Core reconnect progress (no secrets)
+    pub reconnect_requested: bool, // manual reconnect pending until next state/error
     /// One-shot flags derived from the profile's behavior settings.
     pub cleared_on_connect: bool,
     pub session_end_handled: bool,
@@ -323,12 +325,10 @@ pub(super) enum FocusTarget {
     /// Clear and focus the SSH password input.
     Password,
 }
-
 enum PickerRowSelection {
     Profile(String),
     Quick { kind: String, query: String },
 }
-
 /// Where the shared quick-command dialog was opened from (controls focus
 /// restoration and the success notice after saving).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -336,7 +336,6 @@ pub(super) enum QuickDialogOrigin {
     Bottom,
     Settings,
 }
-
 /// Post-save UI effect for a persisted quick-commands Profile mutation.
 #[derive(Clone)]
 pub(super) enum QuickCommandsSaveAction {

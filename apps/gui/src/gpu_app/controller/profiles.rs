@@ -566,6 +566,7 @@ impl GuiApp {
                 } else {
                     if let Some(session) = self.sessions.get_mut(&session_id) {
                         session.serial_transport = refreshed;
+                        session.reconnect_requested = false;
                     }
                     self.request_in_place_reconnect(&session_id, cx);
                 }
@@ -877,6 +878,12 @@ impl GuiApp {
                     .cloned();
                 if let Some(session) = self.sessions.get_mut(&session_id) {
                     session.info.state = state.clone();
+                    session.reconnect_requested = false;
+                    // Keep the last failed progress for the "session closed /
+                    // press any key" overlay; clear stale progress otherwise.
+                    if !matches!(state, SessionState::Failed) {
+                        session.connect_progress = None;
+                    }
                     // No technical debug text in the UI; the status bar and
                     // session toolbar express the state itself.
                     session.last_error = None;
@@ -933,6 +940,12 @@ impl GuiApp {
                         }
                     }
                 }
+            }
+            Event::SessionConnectProgress(progress) => {
+                if let Some(session) = self.sessions.get_mut(&progress.session_id) {
+                    session.connect_progress = Some(progress);
+                }
+                cx.notify();
             }
             Event::TerminalDelta(delta) => self.queue_delta(delta, cx),
             Event::TerminalResync { session_id, .. } => {

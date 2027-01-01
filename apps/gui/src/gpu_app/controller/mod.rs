@@ -11,6 +11,7 @@ mod picker;
 mod profiles;
 mod quick_dialog;
 mod quick_profile;
+mod reconnect;
 mod session_ui;
 mod sessions;
 mod terminal;
