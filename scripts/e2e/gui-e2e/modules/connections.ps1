@@ -399,7 +399,7 @@ function Invoke-GuiE2EConnections {
     Write-Host "[gui-e2e][connections] SSH session SFTP status button opens file sidebar"
     Check ($null -ne (Find-E2EUiaId -Id "status-sftp" -TimeoutMs 3000)) "SSH session exposes the status-sftp button"
     Click-E2EUiaId "status-sftp" 4000 | Out-Null
-    Check ($null -ne (Wait-E2EUiaId -Id "sftp-more" -TimeoutMs 6000)) "SFTP sidebar opens with compact header"
+    Check ($null -ne (Wait-E2EUiaId -Id "sftp-more" -TimeoutMs 6000)) "SFTP sidebar opens with compact header and bottom actions"
     Check ($null -ne (Find-E2EUiaId -Id "sftp-edit-path" -TimeoutMs 2500)) "SFTP compact header exposes path editing"
     $sftpCliList = Wait-For {
       try {

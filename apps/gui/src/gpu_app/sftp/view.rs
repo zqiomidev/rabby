@@ -46,6 +46,15 @@ fn icon_opts(tip: String) -> IconButtonOptions {
     }
 }
 
+fn compact_icon_opts(p: &Palette, tip: String) -> IconButtonOptions {
+    let size = p.metric(MetricsKey::IconButtonSizeSmall);
+    IconButtonOptions {
+        width: size,
+        height: size,
+        ..icon_opts(tip)
+    }
+}
+
 /// Render the docked SFTP sidebar (left or right) plus its resize handle.
 pub(in crate::gpu_app) fn render_sftp_dock(
     this: &mut GuiApp,
@@ -130,7 +139,7 @@ fn render_header(this: &mut GuiApp, p: &Palette, cx: &mut Context<GuiApp>) -> An
         p,
         "sftp-close",
         "close",
-        icon_opts(t("sftp.close")),
+        compact_icon_opts(p, t("sftp.close")),
         cx,
         |this, _window, cx| this.sftp_toggle(cx),
     );
@@ -208,26 +217,16 @@ fn render_header(this: &mut GuiApp, p: &Palette, cx: &mut Context<GuiApp>) -> An
         .px(p.metric_rem(MetricsKey::SpaceSm))
         .border_b(p.metric_rem(MetricsKey::BorderWidth))
         .border_color(p.border_subtle)
+        .overflow_hidden()
         .child(content);
     if !editing {
         row = row.child(icon_button(
             p,
             "sftp-edit-path",
             "edit",
-            icon_opts(t("sftp.edit_path")),
+            compact_icon_opts(p, t("sftp.edit_path")),
             cx,
             |this, window, cx| this.sftp_edit_path(window, cx),
-        ));
-        row = row.child(icon_button(
-            p,
-            "sftp-more",
-            "bars",
-            IconButtonOptions {
-                active: this.sftp.more_menu_open,
-                ..icon_opts(t("sftp.more"))
-            },
-            cx,
-            |this, _window, cx| this.sftp_toggle_more_menu(cx),
         ));
     }
     row.child(close_button).into_any_element()
@@ -653,14 +652,17 @@ fn render_footer(this: &mut GuiApp, p: &Palette, cx: &mut Context<GuiApp>) -> An
         );
     }
 
-    let toggle = compact_button(
+    let toggle_tip = format!("{} · {}", toggle_label, t("sftp.transfers_tip"));
+    let toggle = icon_button(
         p,
         "sftp-transfers-toggle",
-        toggle_label,
-        Some(toggle_icon),
-        open,
-        true,
-        Some(t("sftp.transfers_tip")),
+        toggle_icon,
+        IconButtonOptions {
+            active: open,
+            tooltip: Some(toggle_tip),
+            aria_label: Some(toggle_label),
+            ..compact_icon_opts(p, String::new())
+        },
         cx,
         |this, _window, cx| this.sftp_toggle_transfers(cx),
     );
@@ -675,7 +677,7 @@ fn render_footer(this: &mut GuiApp, p: &Palette, cx: &mut Context<GuiApp>) -> An
             p,
             "sftp-upload-files",
             "upload",
-            icon_opts(t("sftp.upload_files")),
+            compact_icon_opts(p, t("sftp.upload_files")),
             cx,
             |this, _window, cx| this.sftp_choose_upload(false, cx),
         ))
@@ -683,7 +685,7 @@ fn render_footer(this: &mut GuiApp, p: &Palette, cx: &mut Context<GuiApp>) -> An
             p,
             "sftp-mkdir",
             "plus",
-            icon_opts(t("sftp.mkdir")),
+            compact_icon_opts(p, t("sftp.mkdir")),
             cx,
             |this, window, cx| this.sftp_open_mkdir_dialog(window, cx),
         ))
@@ -691,12 +693,23 @@ fn render_footer(this: &mut GuiApp, p: &Palette, cx: &mut Context<GuiApp>) -> An
             p,
             "sftp-refresh",
             "refresh",
-            icon_opts(t("sftp.refresh")),
+            compact_icon_opts(p, t("sftp.refresh")),
             cx,
             |this, _window, cx| this.sftp_refresh(cx),
         ))
         .child(div().flex_1())
-        .child(toggle);
+        .child(toggle)
+        .child(icon_button(
+            p,
+            "sftp-more",
+            "bars",
+            IconButtonOptions {
+                active: this.sftp.more_menu_open,
+                ..compact_icon_opts(p, t("sftp.more"))
+            },
+            cx,
+            |this, _window, cx| this.sftp_toggle_more_menu(cx),
+        ));
     footer = footer.child(actions);
     if let Some(fraction) = summary.and_then(|summary| summary.fraction) {
         footer = footer.child(
@@ -917,8 +930,19 @@ pub(in crate::gpu_app) fn render_sftp_menus(
         SftpSidebarSide::Right => vw,
     };
     let menu_w = p.metric(MetricsKey::MenuWidth) * factor;
-    let top_base = this.top_bar_height()
-        + (p.metric(MetricsKey::ControlHeight) + p.metric(MetricsKey::SpaceXxs)) * factor;
+    let panel_bottom = vh - this.status_bar_height();
+    let actions_h = (p.metric(MetricsKey::IconButtonSizeSmall)
+        + p.metric(MetricsKey::SpaceXs) * 2.0)
+        * factor;
+    let progress_h = if transfer_summary(&this.sftp.transfers)
+        .and_then(|summary| summary.fraction)
+        .is_some()
+    {
+        (p.metric(MetricsKey::ProgressHeight) + p.metric(MetricsKey::SpaceXs)) * factor
+    } else {
+        0.0
+    };
+    let footer_offset = actions_h + progress_h + margin;
     let left = (panel_right - menu_w - margin).clamp(margin, (vw - menu_w - margin).max(margin));
     let rows_count = 3usize;
     let row_h = p.metric(MetricsKey::MenuRowHeight) * factor;
@@ -927,9 +951,7 @@ pub(in crate::gpu_app) fn render_sftp_menus(
     let menu_h = pad * 2.0
         + rows_count as f32 * row_h
         + rows_count.saturating_sub(1) as f32 * gap;
-    let top = top_base
-        .min((vh - menu_h - margin).max(margin))
-        .max(margin);
+    let top = (panel_bottom - footer_offset - menu_h - margin).max(margin);
 
     let current_side = this.sftp_dock_side();
     let dock_row = |id: &'static str, label: String, side: SftpSidebarSide, icon: &'static str| {

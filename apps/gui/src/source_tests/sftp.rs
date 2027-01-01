@@ -81,6 +81,21 @@ fn sftp_sidebar_uses_shared_controls_tokens_and_drag_apis() {
     ] {
         assert!(sftp.contains(id), "missing SFTP sidebar id: {id}");
     }
+    // Header keeps only breadcrumbs/edit/close; More lives in the bottom bar.
+    let header = view
+        .split("fn render_header(")
+        .nth(1)
+        .and_then(|rest| rest.split("fn render_drop_hint(").next())
+        .expect("render_header");
+    assert!(!header.contains("\"sftp-more\""));
+    let footer = view
+        .split("fn render_footer(")
+        .nth(1)
+        .and_then(|rest| rest.split("fn render_transfer_row(").next())
+        .expect("render_footer");
+    assert!(footer.contains("\"sftp-more\""));
+    assert!(footer.contains("\"sftp-transfers-toggle\""));
+    assert!(footer.contains("IconButtonOptions"));
     // Old cluttered header toolbar / row action buttons are gone.
     assert!(!sftp.contains("\"sftp-up\""));
     assert!(!sftp.contains("sftp-row-actions-"));
