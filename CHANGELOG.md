@@ -1,14 +1,16 @@
 # Changelog
 
-### 2027-01-02（五服务默认禁用、终端交互优化、滚动条悬浮、页面精简与 Tabby 重连返工）
+### 2027-01-02（五服务默认禁用、终端交互优化、SFTP 侧边栏重构、统一连接文本流与 Tabby 重连返工）
 
 - **功能默认值**：会话日志、高亮、快速命令、触发器、MCP 五个服务总开关默认全部改为禁用（`false`）；统一 Core/GUI 解析、内置 `quick-commands`/`triggers` Profile、`McpServerSettings` 默认、`crates/logging`/`crates/profile`/`crates/mcp-server` 测试、GUI 源码守护、e2e 共享夹具（显式开启日志/高亮供其它模块使用）与 docs/03、06、08、10、12。
 - **界面与交互**：界面与终端默认字号统一为 14px；选中标签改为 `bg.active` + 半粗体 + 底部绿色高亮条；移除会话日志/MCP/配置同步页顶部多余说明文字；WebDAV 密码重构为独立「WebDAV 密码」卡片（同一行掩码输入 +「保存」按钮，下方单行状态与简短说明，输入为空/保存中禁用）；快速命令历史回填与模板填充后光标移到命令末尾；复制成功提示改为底部居中透明纯文字「已复制」约 1.6s 自动消失，其余配置/同步/警告/错误通知保持右下角卡片（错误约 8s 自动消失且可手动关闭）；GUI 对会话级 `not_found` 静默清理过期会话标签，不再弹出残留错误 toast。
 - **终端滚动条**：滚动条改为距内容区右缘 `metrics.space.md` 的悬浮圆角胶囊样式（参照 Tabby）；协议 `TerminalDelta` 新增 `history_len`（Core `history_size()` 权威历史行数），GUI 每帧用 Core 总行数驱动滑块尺寸/位置，不再等待懒加载完整历史才刷新；完整历史替换本地滚动历史后保留当前偏移或滚动条拖动目标。
 - **终端全缓冲区检索**：合并 `feat/terminal-search`（`f168736`/`e83e390`）：检索完整 scrollback + 当前网格、大小写/全字/正则三开关、全部匹配与当前匹配高亮、计数/无结果/非法正则、循环跳转并避让悬浮滚动条；去掉 VS Code 选区查找/替换入口。清屏新增 Core `session.clear`/`Terminal::clear_screen` 同步清空视口与滚动历史，修复清屏后回车恢复旧内容的问题。
-- **SSH/SFTP 与断开重连**：合并 `fix/ssh-sftp-hang-reconnect`（`c223ced`/`d31a158`/`63fab61`）：SFTP 5s 通道操作/握手超时与毒化、Core IPC SFTP 并发派发、`SftpManager` generation 清理；Tabby 风格「会话已关闭 / 按任意键重新连接」与可见重连进度（`session.connectProgress`，仅 SSH/串口/Telnet；本地终端与 WSL 不显示状态栏/右键菜单/浮层且不响应任意键）。合并 `fix/reconnect-tabby-parity` 返工（`a35510b`/`d855c14`/`86811e0`/`8565bf9`/`c8063b0`）：Connected 点击重连也先关闭旧传输再重建；状态栏/右键/任意键统一走 `reconnect_session`；初次连接失败 GUI 来源保留真实 Failed 会话并进入「连接失败 / 按任意键重新连接」/状态栏/右键统一流程（密码缺失/错误仍走密码弹窗并重试同一 Failed 会话）；重连进度含失败 `error_code`；仅新连接成功后按 `clearServiceMessagesOnConnect` 清屏（SSH 默认清空视口与滚动历史，串口/Telnet 保留，标签/session id/录制状态保留）。
+- **SSH/SFTP 与断开重连**：合并 `fix/ssh-sftp-hang-reconnect`（`c223ced`/`d31a158`/`63fab61`）：SFTP 5s 通道操作/握手超时与毒化、Core IPC SFTP 并发派发、`SftpManager` generation 清理；Tabby 风格「会话已关闭 / 按任意键重新连接」与可见重连进度（`session.connectProgress`，仅 SSH/串口/Telnet；本地终端与 WSL 不显示状态栏/右键菜单/层叠提示且不响应任意键）。合并 `fix/reconnect-tabby-parity` 返工（`a35510b`/`d855c14`/`86811e0`/`8565bf9`/`c8063b0`）：Connected 点击重连也先关闭旧传输再重建；状态栏/右键/任意键统一走 `reconnect_session`；初次连接失败 GUI 来源保留真实 Failed 会话并进入统一重连/密码重试流程；重连进度含失败 `error_code`；仅新连接成功后按 `clearServiceMessagesOnConnect` 清屏（SSH 默认清空视口与滚动历史，串口/Telnet 保留，标签/session id/录制状态保留）。
+- **统一连接/重连文本流（`f8eaac2`）**：pending/Starting/Reconnecting/Disconnected/Failed 统一改用终端内容区的等宽字体文本流逐行展示（目标、阶段、主机指纹、认证方式/私钥尝试、打开会话、成功/失败原因与底部「按任意键重新连接」提示），移除居中连接卡片与重连浮层；日志保留尝试历史不闪退；修复失败状态按任意键无效（root/terminal 焦点均可触发并将焦点切回终端）；locale 组改为 `connect_stream`，同步 docs/05/12。
+- **SFTP 侧边栏重构与子目录加载修复**：合并 `feat/sftp-sidebar-redesign`（`deb41ab`/`3375db8`/`66c2bc7`/`47996de`/`98c4f8c`/`d0adfcd`/`e8160f7`）：实际根因是文件行 `on_hover` 每次悬停触发 `sftp.stageDownload`（含目录）、Core SFTP 请求连接级串行且 `stage_download` 同步递归估算，导致随后 `sftp.list` 排队、GUI 一直 loading，同时内部暂存进入用户传输队列/广播进度；已移除 hover staging（仅拖拽开始按需 staging）、`sftp.list`/`stageDownload` 绕过连接级串行队列、staging 独立并发且不进入用户传输/不广播；GUI 列表请求按 `seq` 忽略迟到响应/错误并正确复位 loading/错误态；侧边栏改为单行头部（面包屑/路径编辑/更多菜单/关闭）、`..` 父目录行、行右键菜单（下载/重命名/删除）、精简列、收纳式传输摘要条+展开面板（进度/取消/失败保留/完成自动清理）、左右停靠持久化 `workspace.sftp_sidebar_side`（默认 `right`，docs/03/12/15 同步）；纠正前次 WSL CLI 复现：Git Bash 的 MSYS 自动路径转换把 `/home/...` 改写为 Windows 路径导致 `sftp_not_found`，设置 `MSYS_NO_PATHCONV=1` 后 Core 原生列表正常（记录于 docs/15 §10）。
 - **侧边栏分组分析**：设置导航 13 项维持现有两段（常规设置 8 + 功能模块 5）不再细分；矮窗口/放大模式下的高度溢出风险记录为 OPT-025 待拍板。
-- **验证**：`cargo check --tests -p rabby-core -p rabby-session -p rabby-terminal-model -p rabby-protocol -p rabby-sdk -p rabby-gui` 通过；`rabby-docs --check`、`rabby-i18n --check`、`rabby-guard --check` 通过；未运行全量单元测试、GUI E2E 与真机验证（测试由用户手动执行）。
+- **验证**：`cargo check --tests -p rabby-core -p rabby-gui -p rabby-profile` 及此前受影响 crate 定向 `cargo check` 通过；`rabby-docs --check`、`rabby-i18n --check`、`rabby-guard --check` 通过；未运行全量单元测试、GUI E2E 与真机验证（测试由用户手动执行）。
 
 ### 2026-12-31（合并 PR #26~#31 性能/界面/E2E 批次并完成集成复跑）
 
