@@ -256,6 +256,7 @@ impl GuiApp {
         self.close_behavior = extra.close_behavior;
         self.exit_daemon_on_gui_close = extra.exit_daemon_on_gui_close;
         self.show_fps = extra.show_fps;
+        self.show_tab_icons = extra.show_tab_icons;
         self.terminal_ui = extra.terminal;
         self.wasm_defaults = extra.wasm_defaults;
         self.base_theme_id = self

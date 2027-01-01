@@ -343,6 +343,16 @@ impl GuiApp {
         self.settings_apply_patch(cx, true, move |yaml| patch_app_show_fps(yaml, enabled));
     }
 
+    pub(in crate::gpu_app) fn set_show_tab_icons(
+        &mut self,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_apply_patch(cx, true, move |yaml| {
+            patch_app_show_tab_icons(yaml, enabled)
+        });
+    }
+
 }
 impl GuiApp {
     pub(in crate::gpu_app) fn set_font_weight(&mut self, weight: u32, cx: &mut Context<Self>) {

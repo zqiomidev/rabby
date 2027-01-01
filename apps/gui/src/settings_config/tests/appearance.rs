@@ -10,6 +10,8 @@ use serde_yaml::Value;
         assert!(!extra.reduce_motion);
         assert!(!extra.show_fps);
         assert!(!ExtraSettings::default().show_fps);
+        assert!(!extra.show_tab_icons);
+        assert!(!ExtraSettings::default().show_tab_icons);
         assert_eq!(extra.density, UiDensity::Compact);
         assert_eq!(extra.close_behavior, CloseBehavior::Exit);
         assert_eq!(ExtraSettings::default().close_behavior, CloseBehavior::Exit);
@@ -34,6 +36,7 @@ app:
   theme_mode: auto
   reduce_motion: true
   show_fps: true
+  show_tab_icons: true
   density: comfortable
   close_behavior: exit
   exit_daemon_on_gui_close: false
@@ -52,6 +55,7 @@ terminal:
         assert_eq!(extra.theme_mode, ThemeModePref::Auto);
         assert!(extra.reduce_motion);
         assert!(extra.show_fps);
+        assert!(extra.show_tab_icons);
         assert_eq!(extra.density, UiDensity::Comfortable);
         assert_eq!(extra.close_behavior, CloseBehavior::Exit);
         assert!(!extra.exit_daemon_on_gui_close);
@@ -91,6 +95,7 @@ terminal:
         yaml = patch_app_theme_mode(&yaml, ThemeModePref::Auto);
         yaml = patch_app_reduce_motion(&yaml, true);
         yaml = patch_app_show_fps(&yaml, true);
+        yaml = patch_app_show_tab_icons(&yaml, true);
         yaml = patch_app_density(&yaml, UiDensity::Cozy);
         yaml = patch_app_close_behavior(&yaml, CloseBehavior::Exit);
         yaml = patch_app_exit_daemon_on_gui_close(&yaml, false);
@@ -114,7 +119,9 @@ terminal:
         assert_eq!(parsed["app"]["theme_mode"].as_str(), Some("auto"));
         assert_eq!(parsed["app"]["reduce_motion"].as_bool(), Some(true));
         assert_eq!(parsed["app"]["show_fps"].as_bool(), Some(true));
+        assert_eq!(parsed["app"]["show_tab_icons"].as_bool(), Some(true));
         assert!(parse_extra_settings(&yaml).show_fps);
+        assert!(parse_extra_settings(&yaml).show_tab_icons);
         assert_eq!(parsed["app"]["density"].as_str(), Some("cozy"));
         assert_eq!(parsed["app"]["close_behavior"].as_str(), Some("exit"));
         assert_eq!(parsed["app"]["exit_daemon_on_gui_close"].as_bool(), Some(false));

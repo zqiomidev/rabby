@@ -146,6 +146,18 @@ impl GuiApp {
             ))
             .render(p);
 
+        let show_tab_icons = self.show_tab_icons;
+        let show_tab_icons_row = FormRow::new(t("settings.appearance.show_tab_icons"))
+            .description(t("settings.appearance.show_tab_icons_desc"))
+            .control(toggle_switch(
+                "settings-appearance-show-tab-icons",
+                p,
+                show_tab_icons,
+                cx,
+                move |this, cx| this.set_show_tab_icons(!show_tab_icons, cx),
+            ))
+            .render(p);
+
         div()
             .flex()
             .flex_col()
@@ -153,7 +165,14 @@ impl GuiApp {
             .child(section_card(
                 p,
                 Some(&t("settings.appearance.section.interface")),
-                vec![ui_font_row, ui_size_row, ui_scale_row, density_row, show_fps_row],
+                vec![
+                    ui_font_row,
+                    ui_size_row,
+                    ui_scale_row,
+                    density_row,
+                    show_fps_row,
+                    show_tab_icons_row,
+                ],
             ))
             .into_any_element()
     }

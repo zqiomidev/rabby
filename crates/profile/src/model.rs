@@ -1606,6 +1606,10 @@ pub struct AppConfig {
     /// default false).
     #[serde(default)]
     pub show_fps: bool,
+    /// Show profile/shell icons in the top session tab bar (`app.show_tab_icons`,
+    /// default false).
+    #[serde(default)]
+    pub show_tab_icons: bool,
     /// Check GitHub Releases for updates automatically after GUI startup
     /// (`app.auto_update`, default false; throttled to once per 24 hours).
     #[serde(default)]
@@ -1814,6 +1818,7 @@ pub const KEYMAP_ACTIONS: &[&str] = &[
     "search.focus",
     "command.focus",
     "command.send_all",
+    "view.toggle_fullscreen",
     "view.toggle_focus_mode",
     "terminal.search",
     "terminal.copy",

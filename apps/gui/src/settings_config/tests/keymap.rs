@@ -157,7 +157,9 @@ use serde_yaml::Value;
         for spec in HOTKEY_ACTIONS {
             // Every listed action must round-trip through the GUI keymap and be
             // declared in the Core-validated canonical action list.
-            assert!(parse_key_combo(spec.default_keys[0]).is_some(), "{}", spec.action);
+            if let Some(first) = spec.default_keys.first() {
+                assert!(parse_key_combo(first).is_some(), "{}", spec.action);
+            }
             assert!(!spec.action.is_empty());
             assert!(
                 rabby_profile::KEYMAP_ACTIONS.contains(&spec.action),
@@ -166,6 +168,9 @@ use serde_yaml::Value;
             );
         }
         assert!(HOTKEY_ACTIONS.iter().any(|s| s.action == "profile.open"));
+        assert!(HOTKEY_ACTIONS
+            .iter()
+            .any(|s| s.action == "view.toggle_fullscreen" && s.default_keys == ["F11"]));
         assert!(HOTKEY_ACTIONS.iter().any(|s| s.action == "terminal.copy"));
         assert!(!HOTKEY_ACTIONS.iter().any(|s| s.action == "editor.format"));
         assert!(!rabby_profile::KEYMAP_ACTIONS.contains(&"editor.format"));

@@ -458,7 +458,7 @@ pub struct GuiApp {
     /// `app.exit_daemon_on_gui_close` (default `true`): gracefully stop the
     /// Core daemon when the GUI process actually exits.
     pub(super) exit_daemon_on_gui_close: bool,
-    pub(super) show_fps: bool,
+    pub(super) show_fps: bool, pub(super) show_tab_icons: bool,
     pub(super) fps_meter: FpsMeter,
     /// Guard: `begin_gui_exit` already started the exit sequence.
     pub(super) gui_exit_started: bool,
@@ -557,7 +557,7 @@ pub struct GuiApp {
     pub(super) sessions: HashMap<String, SessionView>,
     pub(super) next_pending_session_id: u64,
     pub(super) failed_open: Option<(String, String)>,
-    pub(super) focus_mode: bool,
+    pub(super) focus_mode: bool, pub(super) fullscreen: bool,
     /// Declarative plugin contributions fetched from Core (`plugin.list`).
     pub(super) plugins: Vec<rabby_protocol::PluginStatus>,
     /// Whether the session-toolbar plugin "more" popup is open.
@@ -674,7 +674,7 @@ impl GuiApp {
             ui_scale: crate::settings_config::DEFAULT_UI_SCALE,
             close_behavior: CloseBehavior::Exit,
             exit_daemon_on_gui_close: true,
-            show_fps: false,
+            show_fps: false, show_tab_icons: false,
             fps_meter: FpsMeter::new(),
             gui_exit_started: false,
             core_exiting_for_gui: false,
@@ -733,7 +733,7 @@ impl GuiApp {
             sessions: HashMap::new(),
             next_pending_session_id: 0,
             failed_open: None,
-            focus_mode: false,
+            focus_mode: false, fullscreen: false,
             plugins: Vec::new(),
             plugin_menu_open: false,
             quick_commands_store: QuickCommandsStore::new(),

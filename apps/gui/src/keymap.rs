@@ -85,6 +85,7 @@ pub enum Shortcut {
     SwitchSurface(usize),
     FocusCommand,
     SendAllSplits,
+    ToggleFullscreen,
     ToggleFocusMode,
     ToggleTerminalSearch,
     CopySelection,
@@ -132,6 +133,7 @@ impl Shortcut {
             },
             Shortcut::FocusCommand => "command.focus",
             Shortcut::SendAllSplits => "command.send_all",
+            Shortcut::ToggleFullscreen => "view.toggle_fullscreen",
             Shortcut::ToggleFocusMode => "view.toggle_focus_mode",
             Shortcut::ToggleTerminalSearch => "terminal.search",
             Shortcut::CopySelection => "terminal.copy",
@@ -165,6 +167,7 @@ impl Shortcut {
             "surface.switch_9" => Shortcut::SwitchSurface(8),
             "command.focus" => Shortcut::FocusCommand,
             "command.send_all" => Shortcut::SendAllSplits,
+            "view.toggle_fullscreen" => Shortcut::ToggleFullscreen,
             "view.toggle_focus_mode" => Shortcut::ToggleFocusMode,
             "terminal.search" => Shortcut::ToggleTerminalSearch,
             "terminal.copy" => Shortcut::CopySelection,
@@ -412,7 +415,7 @@ pub fn resolve_shortcut(
         return None;
     }
     if key == "f11" && !ctrl && !mods.shift {
-        return Some(Shortcut::ToggleFocusMode);
+        return Some(Shortcut::ToggleFullscreen);
     }
     // Windows/Linux terminal clipboard defaults: Ctrl+Insert copies and
     // Shift+Insert pastes (in addition to Ctrl+Shift+C/V).
@@ -539,7 +542,7 @@ mod tests {
         assert_eq!(resolve_shortcut("1", alt, ctx), Some(Shortcut::SwitchSurface(0)));
         assert_eq!(resolve_shortcut("9", alt, ctx), Some(Shortcut::SwitchSurface(8)));
         assert_eq!(resolve_shortcut("0", alt, ctx), None);
-        assert_eq!(resolve_shortcut("f11", plain, ctx), Some(Shortcut::ToggleFocusMode));
+        assert_eq!(resolve_shortcut("f11", plain, ctx), Some(Shortcut::ToggleFullscreen));
         assert_eq!(resolve_shortcut("f", ctrl, ctx), Some(Shortcut::ToggleTerminalSearch));
         assert_eq!(resolve_shortcut("c", ctrl_shift, ctx), Some(Shortcut::CopySelection));
         assert_eq!(resolve_shortcut("v", ctrl_shift, ctx), Some(Shortcut::PasteSelection));
@@ -590,6 +593,7 @@ mod tests {
             Shortcut::SwitchSurface(8),
             Shortcut::FocusCommand,
             Shortcut::SendAllSplits,
+            Shortcut::ToggleFullscreen,
             Shortcut::ToggleFocusMode,
             Shortcut::ToggleTerminalSearch,
             Shortcut::CopySelection,

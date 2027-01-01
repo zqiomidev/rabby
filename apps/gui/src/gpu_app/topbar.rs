@@ -49,6 +49,14 @@ impl TopBarActionSizes {
     }
 }
 
+fn window_controls_count() -> usize {
+    if cfg!(target_os = "windows") {
+        4
+    } else {
+        1
+    }
+}
+
 impl GuiApp {
     /// Base (unscaled) top-bar hit sizes derived from metrics tokens. All
     /// layout math (tab overflow, picker rect, overflow popup) uses these same
@@ -76,11 +84,7 @@ impl GuiApp {
         let bar_h = p.metric(MetricsKey::TopBarHeight) * factor;
         let tab_w = layout::TAB_WIDTH as f32 * factor;
         let sizes = self.top_bar_action_sizes();
-        let windows_controls = if cfg!(target_os = "windows") {
-            sizes.window_control * factor * 3.0
-        } else {
-            0.0
-        };
+        let windows_controls = sizes.window_control * factor * window_controls_count() as f32;
         let left_actions = sizes.action * factor;
         let right_actions = sizes.right_group_width() * factor + windows_controls;
         let avail = (vw - left_actions - right_actions).max(tab_w);
@@ -100,11 +104,7 @@ impl GuiApp {
         let p = self.palette();
         let sizes = self.top_bar_action_sizes();
         let bar_h = p.metric(MetricsKey::TopBarHeight) * factor;
-        let windows_controls = if cfg!(target_os = "windows") {
-            sizes.window_control * factor * 3.0
-        } else {
-            0.0
-        };
+        let windows_controls = sizes.window_control * factor * window_controls_count() as f32;
         let right_group = sizes.right_group_width() * factor;
         let width = sizes.picker * factor;
         let height = sizes.pill_height * factor;
@@ -217,18 +217,17 @@ impl GuiApp {
                         this.close_session(&close_id.clone(), window, cx);
                     },
                 ));
-            rows.push(menu_row(
-                &p,
-                MenuRow::new(format!("overflow-tab-{session_id}"), name.clone())
-                    .leading(shell_badge(icon_kind, Some(&self.theme), None, None))
-                    .trailing(trailing)
-                    .selected(active)
-                    .on_click(move |this, window, cx| {
-                        this.overflow_open = false;
-                        this.on_tab_click(click_id.clone(), window, cx);
-                    }),
-                cx,
-            ));
+            let mut row = MenuRow::new(format!("overflow-tab-{session_id}"), name.clone())
+                .trailing(trailing)
+                .selected(active)
+                .on_click(move |this, window, cx| {
+                    this.overflow_open = false;
+                    this.on_tab_click(click_id.clone(), window, cx);
+                });
+            if self.show_tab_icons {
+                row = row.leading(shell_badge(icon_kind, Some(&self.theme), None, None));
+            }
+            rows.push(menu_row(&p, row, cx));
         }
         let panel = menu_panel(&p, "overflow-popup")
             .absolute()
@@ -287,11 +286,7 @@ impl GuiApp {
         let action_w = sizes.action;
         let window_control_w = sizes.window_control;
         let tab_close_size = p.metric(MetricsKey::IconButtonSizeSmall);
-        let windows_controls = if cfg!(target_os = "windows") {
-            window_control_w * factor * 3.0
-        } else {
-            0.0
-        };
+        let windows_controls = window_control_w * factor * window_controls_count() as f32;
         let left_actions = action_w * factor;
         let right_actions = sizes.right_group_width() * factor + windows_controls;
         let avail = (vw - left_actions - right_actions).max(tab_w);
@@ -378,10 +373,14 @@ impl GuiApp {
                         cx.notify();
                     }
                 }))
-                .child(shell_badge(icon_kind, Some(&self.theme),
-                    tab_icon_color,
-                    tab_custom_svg.as_deref(),
-                ))
+                .children(self.show_tab_icons.then(|| {
+                    shell_badge(
+                        icon_kind,
+                        Some(&self.theme),
+                        tab_icon_color,
+                        tab_custom_svg.as_deref(),
+                    )
+                }))
                 .child(
                     div()
                         .flex_1()
@@ -553,6 +552,20 @@ impl GuiApp {
                     ),
             );
 
+        bar = bar.child(icon_button(
+            &p,
+            "win-fullscreen",
+            "fullscreen",
+            IconButtonOptions {
+                width: window_control_w,
+                height: top_bar_base_h,
+                tooltip: Some(t("topbar.fullscreen")),
+                aria_label: Some(t("topbar.fullscreen")),
+                ..Default::default()
+            },
+            cx,
+            |this, window, cx| this.toggle_fullscreen(window, cx),
+        ));
         if cfg!(target_os = "windows") {
             for (id, icon_name, area, close) in [
                 ("win-min", "min", WindowControlArea::Min, false),
@@ -599,11 +612,7 @@ mod tests {
     }
 
     fn windows_controls_width(app: &GuiApp, sizes: TopBarActionSizes) -> f32 {
-        if cfg!(target_os = "windows") {
-            sizes.window_control * app.ui_scale_factor() * 3.0
-        } else {
-            0.0
-        }
+        sizes.window_control * app.ui_scale_factor() * window_controls_count() as f32
     }
 
     #[test]

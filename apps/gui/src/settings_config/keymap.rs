@@ -106,10 +106,16 @@ pub const HOTKEY_ACTIONS: &[HotkeyActionSpec] = &[
         default_keys: &["Ctrl+Shift+Enter"],
     },
     HotkeyActionSpec {
+        action: "view.toggle_fullscreen",
+        label_key: "settings.hotkeys.action.toggle_fullscreen",
+        tab_index: None,
+        default_keys: &["F11"],
+    },
+    HotkeyActionSpec {
         action: "view.toggle_focus_mode",
         label_key: "settings.hotkeys.action.toggle_focus_mode",
         tab_index: None,
-        default_keys: &["F11"],
+        default_keys: &[],
     },
     HotkeyActionSpec {
         action: "terminal.search",
