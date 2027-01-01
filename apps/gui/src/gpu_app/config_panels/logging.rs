@@ -32,7 +32,6 @@ impl GuiApp {
             // Master switch off: show only the switch card (sub-config and
             // session-binding settings stay persisted and return on re-enable).
             return PageShell::new(t("settings.nav.logging"))
-                .description(t("settings.logging.description"))
                 .child(master_card)
                 .render(p);
         }
@@ -522,7 +521,6 @@ impl GuiApp {
         }
 
         PageShell::new(t("settings.nav.logging"))
-            .description(t("settings.logging.description"))
             .child(master_card)
             .child(div().mb(p.metric_rem(MetricsKey::SpaceMd)).child(tabs))
             .children(body)

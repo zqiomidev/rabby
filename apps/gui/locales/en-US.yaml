@@ -646,7 +646,6 @@ settings:
       history_next: "Next command history"
       quick_command_save: "Save current command as quick command"
   mcp:
-    description: "Configure the MCP service exposed to external agents."
     tab:
       basic: "Basic"
       access: "Access control"
@@ -786,7 +785,6 @@ settings:
       warning: "Warning"
     last_error: "Last error: %{message}"
   config_sync:
-    desc: "Sync user configuration files to a local sync folder or WebDAV; secrets and tokens never leave this device."
     enabled: "Enable config sync"
     enabled_desc: "The background service syncs user configuration files after saves; both automatic and manual sync work"
     mode: "Sync method"
@@ -817,6 +815,7 @@ settings:
     password_desc: "Stored only in the OS keychain; never written to config files or uploaded"
     password_placeholder: "Enter WebDAV password"
     password_save: "Save password"
+    password_save_desc: "Store the password above in the OS keychain; the field is cleared after saving"
     password_configured: "Saved in OS keychain"
     password_not_configured: "No password saved"
     sync_now: "Sync now"
@@ -879,7 +878,6 @@ settings:
     show_folder: "Show config file folder"
 
   logging:
-    description: "Save terminal session input/output records; off by default, can be enabled per group."
     feature_enabled: "Enable session logging"
     feature_enabled_desc: "Hides settings and recording"
     tab:

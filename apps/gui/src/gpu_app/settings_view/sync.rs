@@ -200,15 +200,7 @@ impl GuiApp {
                     .w_full()
                     .min_w(rp(0.0))
                     .child(password_input)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(p.metric_rem(MetricsKey::SpaceSm))
-                            .w_full()
-                            .child(password_save)
-                            .child(password_status),
-                    )
+                    .child(password_status)
                     .into_any_element();
                 let password_errors = password_err
                     .clone()
@@ -223,6 +215,14 @@ impl GuiApp {
                     password_row = password_row.align_start();
                 }
                 transport_rows.push(password_row.render(p));
+                // Dedicated action row: the keychain save button gets its own
+                // aligned slot instead of sharing the compact input column.
+                let password_save_row = FormRow::new(t("settings.config_sync.password_save"))
+                    .description(t("settings.config_sync.password_save_desc"))
+                    .width(p.metric(MetricsKey::ControlWidth))
+                    .control(password_save)
+                    .render(p);
+                transport_rows.push(password_save_row);
             }
         }
         let transport_title = match form.mode {
@@ -413,7 +413,6 @@ impl GuiApp {
         }
 
         PageShell::new(t("settings.nav.config_sync"))
-            .description(t("settings.config_sync.desc"))
             .children(children)
             .render(p)
     }

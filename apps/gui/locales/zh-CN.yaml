@@ -646,7 +646,6 @@ settings:
       history_next: "下一条命令历史"
       quick_command_save: "保存当前命令为快速命令"
   mcp:
-    description: "配置供外部 Agent 调用的 MCP 服务。"
     tab:
       basic: "基本"
       access: "访问控制"
@@ -786,7 +785,6 @@ settings:
       warning: "警告"
     last_error: "最近错误：%{message}"
   config_sync:
-    desc: "将用户配置文件同步到本地同步文件夹或 WebDAV；密钥与令牌永不离开本机。"
     enabled: "启用配置同步"
     enabled_desc: "保存配置后由后台服务同步用户配置文件；自动同步与手动同步均可用"
     mode: "同步方式"
@@ -817,6 +815,7 @@ settings:
     password_desc: "密码仅保存在系统钥匙串，不会写入配置文件或同步到云端"
     password_placeholder: "输入 WebDAV 密码"
     password_save: "保存密码"
+    password_save_desc: "将上方输入的密码保存到系统钥匙串，保存后输入框清空"
     password_configured: "已保存到系统钥匙串"
     password_not_configured: "尚未保存密码"
     sync_now: "立即同步"
@@ -879,7 +878,6 @@ settings:
     show_folder: "显示配置文件所在文件夹"
 
   logging:
-    description: "保存终端会话的输入输出记录；默认关闭，可按分组开启。"
     feature_enabled: "启用会话日志"
     feature_enabled_desc: "关闭后隐藏相关设置与录制入口"
     tab:

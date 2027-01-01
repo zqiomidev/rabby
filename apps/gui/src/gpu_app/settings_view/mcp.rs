@@ -38,7 +38,6 @@ impl GuiApp {
             // Master switch off: Core keeps the listener stopped/disabled and
             // the page shows only the switch card (tabs/cards hidden).
             return PageShell::new(t("settings.nav.mcp"))
-                .description(t("settings.mcp.description"))
                 .child(master_card)
                 .render(p);
         }
@@ -705,7 +704,6 @@ impl GuiApp {
         }
 
         let mut shell = PageShell::new(t("settings.nav.mcp"))
-            .description(t("settings.mcp.description"))
             .child(master_card)
             .child(
                 div()

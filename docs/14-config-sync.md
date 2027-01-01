@@ -165,7 +165,7 @@ Core 启动时创建 `SyncManager`（Data/State 目录来自 `rabby-paths`），
 - 顶部总开关「启用配置同步」→ `sync.enabled`；启用前校验当前模式必填项（文件夹或 WebDAV URL），无效时就地报错且不写盘。
 - 卡片「同步设置」：同步方式下拉（同步文件夹 / WebDAV）→ `sync.mode`；自动同步开关 → `sync.auto_sync`。
 - 卡片「同步文件夹」：统一 `OpenFolderField` 路径控件（目录选择器）→ `sync.folder`。
-- 卡片「WebDAV」：URL、用户名、远端路径输入框（防抖校验后精确 patch，非法值不落盘）；密码为掩码只写输入框 + 「保存密码」按钮，经 `sync.setPassword` 写入 keychain，输入内容不进入 GUI 表单状态/YAML/提示，保存后清空；状态点显示已配置/未配置（来自 `SyncStatus.password_configured`）。
+- 卡片「WebDAV」：URL、用户名、远端路径输入框（防抖校验后精确 patch，非法值不落盘）；密码为掩码只写输入框（下方状态点显示已配置/未配置，来自 `SyncStatus.password_configured`），「保存密码」按钮独立成一行（`settings-sync-password-save`），经 `sync.setPassword` 写入 keychain，输入内容不进入 GUI 表单状态/YAML/提示，保存后清空。
 - 卡片「同步状态」：立即同步按钮（`sync.run`，运行中禁用）、状态点与阶段文案、上次同步时间（UTC）、最近上传/下载/删除统计、错误码与错误信息（来自 Core 状态）。
 - 卡片「冲突文件」（有冲突时显示）：逐文件显示冲突与提示、打开配置文件夹入口，提示用户手动使两侧一致后重新同步。
 - 控件、图标、颜色与尺寸全部复用共享组件与主题令牌（`docs/12-ui-design.md`）。
