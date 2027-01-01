@@ -138,37 +138,37 @@ use serde_yaml::Value;
     }
 
     #[test]
-    fn logging_form_feature_master_switch_defaults_true_and_preserves_comments() {
-        // Missing `feature_enabled` defaults to true (existing documents).
+    fn logging_form_feature_master_switch_defaults_false_and_preserves_comments() {
+        // Missing `feature_enabled` defaults to disabled.
         let base = "# keep global comment\nlogging:\n  sessions:\n    # keep sessions comment\n    enabled: true\n    format: text\n";
         let form = parse_logging_form(base);
-        assert!(form.sessions_feature_enabled);
+        assert!(!form.sessions_feature_enabled);
         assert!(form.sessions_enabled);
 
         let mut form = form;
-        form.sessions_feature_enabled = false;
+        form.sessions_feature_enabled = true;
         let patched = patch_logging_form(base, &form);
         assert!(patched.contains("# keep global comment"), "{patched}");
         assert!(patched.contains("# keep sessions comment"), "{patched}");
         let parsed: Value = serde_yaml::from_str(&patched).unwrap();
         assert_eq!(
             parsed["logging"]["sessions"]["feature_enabled"].as_bool(),
-            Some(false)
+            Some(true)
         );
-        // Disabling the feature switch keeps the existing session sub-config.
+        // Toggling the feature switch keeps the existing session sub-config.
         assert_eq!(parsed["logging"]["sessions"]["enabled"].as_bool(), Some(true));
         assert_eq!(parsed["logging"]["sessions"]["format"].as_str(), Some("text"));
 
-        // Re-parse reflects the persisted switch; re-enabling restores true.
+        // Re-parse reflects the persisted switch; disabling persists false.
         let reparsed = parse_logging_form(&patched);
-        assert!(!reparsed.sessions_feature_enabled);
+        assert!(reparsed.sessions_feature_enabled);
         let mut reparsed = reparsed;
-        reparsed.sessions_feature_enabled = true;
+        reparsed.sessions_feature_enabled = false;
         let repatched = patch_logging_form(&patched, &reparsed);
         let parsed: Value = serde_yaml::from_str(&repatched).unwrap();
         assert_eq!(
             parsed["logging"]["sessions"]["feature_enabled"].as_bool(),
-            Some(true)
+            Some(false)
         );
         assert_eq!(parsed["logging"]["sessions"]["enabled"].as_bool(), Some(true));
     }

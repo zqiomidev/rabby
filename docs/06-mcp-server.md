@@ -56,6 +56,7 @@ rabby mcp --json --profile dev-server --background
 # mcp_server: { enabled: true, transports: [streamable-http], http: { auto_start: true, bind: 127.0.0.1:8787, auth: { token_secret: "<64 位随机 base64 Token>" } } }
 ```
 
+- **MCP 服务默认禁用**：`mcp_server.enabled` 缺省为 `false`（`McpServerSettings::default()`、GUI 设置页表单与 `global.yaml` 未配置 `mcp_server` 时一致）；需在设置 → MCP 手动开启或显式写入 `enabled: true` 后，stdio 与嵌入式 HTTP 传输才可用。
 - 嵌入式模式：在 `global.yaml` 设置 `mcp_server.http.auto_start: true`（并满足 `enabled: true`、`transports` 含 `streamable-http`、合法 `token_secret`），软件启动时自动在进程内监听 `http://<bind>/mcp`；默认 `auto_start: false`。GUI 设置页「基本」页包含三张卡片：「MCP 服务」（启用开关与 HTTP 服务状态/启停合并）、「监听与认证」（监听地址与端口拆分输入，默认 127.0.0.1 / 8787，默认生成 64 位随机 Token 并在输入框内提供显隐/重新生成，防抖校验即时写回，无保存按钮）、「客户端接入」（分段切换 HTTP 常驻服务 / stdio 子进程，分别展示 `mcpServers` JSON 配置并提供「复制配置」）；「MCP 服务」启用开关会联动写回 `enabled: true`、`transports` 同时包含 `stdio` 与 `streamable-http`、`auto_start: true` 并在缺失 Token 时生成有效 64 位 Token。临时抑制自动启动可使用 `rabby-daemon --no-mcp-autostart` 或环境变量 `RABBY_NO_MCP_AUTOSTART=1`。
 - `rabby mcp --json --profile <id>`：**不负责启动 Core**；Core 已运行时直接连接，自动 `session.open` 指定 Profile 并将该会话设为默认，后续工具调用可省略 `session_id`；若 Core 未运行，立即返回结构化错误 `core_unavailable`（stderr JSON，stdout 保持干净）。不带 `--json` 的 `rabby mcp` 只打印面向人类的用法提示（说明需 `rabby mcp --json` 且不会启动 Core）并退出非零。
 - **后台/非聚焦模式**：`rabby --background mcp --json --profile <id>`（或全局 `--background`）让启动默认会话与所有工具调用默认按 `background=true` 执行：不修改 Core focused session、不激活 GUI 标签/输入焦点、不抢占系统焦点；需要显式聚焦时调用 `session_focus`。
@@ -112,7 +113,7 @@ rabby mcp --json --profile dev-server --background
 
 ### 4.3 嵌入式监听生命周期与热更新
 
-- **启动**：软件启动时读取 `global.mcp_server`（同一 YAML-only 解析；不依赖外部进程）。只有 `enabled` + `streamable-http` + `auto_start` 全部满足才监听；否则状态为 `disabled`/`stopped`。`--no-mcp-autostart` 或 `RABBY_NO_MCP_AUTOSTART=1` 强制 `disabled`。
+- **启动**：软件启动时读取 `global.mcp_server`（同一 YAML-only 解析；不依赖外部进程）。`enabled` 默认 `false`；只有 `enabled: true` + `streamable-http` + `auto_start` 全部满足才监听，否则状态为 `disabled`/`stopped`。`--no-mcp-autostart` 或 `RABBY_NO_MCP_AUTOSTART=1` 强制 `disabled`。
 - **Token 解析**：明文高熵 Token 直接载入内存；`secret://` 引用复用 `rabby-secrets` 从 keychain 解析；缺失或不可解析时跳过监听，记录 `mcp_http_token_unavailable`（或配置缺失 `mcp_http_token_required`），状态 `failed` 且软件继续正常运行。
 - **启动失败**：配置非法（`mcp_http_config_invalid`）、非 loopback 未显式允许（`mcp_http_non_loopback_not_allowed`）、端口占用/绑定失败（`http_bind_failed`）均不崩溃 Core，记录结构化日志与状态 `failed` + `error`（绝不含 Token）。
 - **热更新与手动控制**：`global` Profile 变化（`profile.save` 或 Profile watcher 外部编辑）后重新评估：配置等价且监听健康则保留；需要变更时先停止旧监听（取消 + 最多 2s 等待 + abort 强制释放端口）再按新配置启动/重绑端口，刷新 IP/Host/Origin/限额/可信代理；禁用或非法配置则停止监听。`mcp.httpControl` 支持手动 `start`/`stop`/`restart`（手动状态保留到下一次显式操作或 Core 重启）；权限 `mcp_server.permissions` 按 Profile revision 缓存校验（每次工具调用先查轻量 `profile.revision`，变更即重新读取/解析），无需重启监听。GUI 点击「启动服务」时会先按启用联动补齐并持久化 `enabled` + `transports: [stdio, streamable-http]` + `http.auto_start` + 合法 Token（默认 `global.yaml` 没有 `mcp_server` 段时不会因 `mcp_transport_disabled` 失败），保存成功后再调用 `mcp.httpControl start`。
@@ -344,7 +345,7 @@ MCP 没有单独的"编辑"工具，编辑通过 `profile_show` → 修改 YAML 
   kind: global
 
   mcp_server:
-    enabled: true
+    enabled: false            # 默认 false（默认禁用）；显式 true 才启用 MCP 服务
     transports:
       - stdio
       - streamable-http

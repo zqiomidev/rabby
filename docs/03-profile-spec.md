@@ -247,7 +247,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
           keepalive: { interval_seconds: 30, count: 3 }
 
   mcp_server:
-    enabled: true
+    enabled: false              # MCP 服务功能总开关（默认 false，默认禁用；显式 true 才启用）
     transports:
       - stdio
       - streamable-http
@@ -321,7 +321,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
       # dir: <data-root>/logs
       format: text              # text | jsonl（轮转固定 5 × 1 MiB，不提供 rotation；默认文件 logs/rabby.log）
     sessions:
-      feature_enabled: true   # 会话日志功能总开关（默认 true）；false 时不自动录制且隐藏录制入口
+      feature_enabled: false  # 会话日志功能总开关（默认 false，默认禁用）；false 时不自动录制且隐藏录制入口
       enabled: false          # 持久化“默认开启录制”标志：true 时新会话自动录制（状态栏可实时开关）
       format: text            # raw | text（默认）| jsonl（raw 忽略时间戳/空行跳过/ANSI 剥离）
       timestamps: true        # 仅 text/jsonl 生效
@@ -339,6 +339,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
         compress: false
         max_duration_hours: 0  # 单文件最长时长（0=不限）
         max_lines: 0           # 单文件最大行数（0=不限）
+    highlights_enabled: false  # 关键字高亮总开关（默认 false，默认禁用）
     highlights:
       - id: errors
         pattern: '(?i)\b(ERROR|FATAL|panic)\b'
@@ -458,7 +459,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
           auto_newline: true
   ```
 
-字段：`enabled`（功能总开关，默认 `true`；关闭后隐藏底部命令 dock、工具栏按钮与底部预留空间并保留配置）、`newline`（换行符模式：`auto`（默认）/`cr`/`crlf`/`lf`；自动检测规则：串口 → `\r`、本地 bash/zsh → `\n`、其他本地 shell → `\r\n`、SSH → `\n`、WSL 遵循其 shell、Telnet → `\r\n`）、`ui`（按终端 Profile 记忆的展开状态、一次性输入区状态与输入高度，高度限制 96–480）、`default_group`（必填，必须引用 `groups[].id`）、`groups[].id`/`name`/`sessions`/`groups`/`commands`、`commands[].id`/`name`/`command`/`description`/`enabled`（`false` 为休眠：保留配置与设置页可见、不出现在底部 chip）/`auto_newline`（发送时是否自动追加末尾换行，默认 `true`；关闭仅去掉自动追加的结束符，命令内部显式 `\r`/`\n` 仍生效）以及兼容 `QuickCommand` 结构的可选 `parameters`/`confirm`/`target`/`shortcut`（GUI 编辑仅修改名称、命令与自动换行，不覆盖其它字段）。限制：最多 64 个组、每组最多 100 条命令、组/命令 id 1–128 字符且各自唯一、命令文本非空且 ≤8192 字符、组名/命令名 ≤128 字符、说明 ≤512 字符。
+字段：`enabled`（功能总开关，默认 `false`，默认禁用；关闭后隐藏底部命令 dock、工具栏按钮与底部预留空间并保留配置）、`newline`（换行符模式：`auto`（默认）/`cr`/`crlf`/`lf`；自动检测规则：串口 → `\r`、本地 bash/zsh → `\n`、其他本地 shell → `\r\n`、SSH → `\n`、WSL 遵循其 shell、Telnet → `\r\n`）、`ui`（按终端 Profile 记忆的展开状态、一次性输入区状态与输入高度，高度限制 96–480）、`default_group`（必填，必须引用 `groups[].id`）、`groups[].id`/`name`/`sessions`/`groups`/`commands`、`commands[].id`/`name`/`command`/`description`/`enabled`（`false` 为休眠：保留配置与设置页可见、不出现在底部 chip）/`auto_newline`（发送时是否自动追加末尾换行，默认 `true`；关闭仅去掉自动追加的结束符，命令内部显式 `\r`/`\n` 仍生效）以及兼容 `QuickCommand` 结构的可选 `parameters`/`confirm`/`target`/`shortcut`（GUI 编辑仅修改名称、命令与自动换行，不覆盖其它字段）。限制：最多 64 个组、每组最多 100 条命令、组/命令 id 1–128 字符且各自唯一、命令文本非空且 ≤8192 字符、组名/命令名 ≤128 字符、说明 ≤512 字符。
 
 发送解析：支持 `\r` 回车、`\n` 换行、`\t` Tab、`\xNN` 十六进制字节、`\sNNN` 延时毫秒与底层 `\cX` 控制键；多行命令逐行发送（不整段粘贴），`\r\n` 合并为一次写入；串口会话相邻行自动加 50ms 间隔（显式 `\sNNN` 覆盖该间隔），SSH/本地不加；一次性“发送命令”输入区复用同一解析与节奏。
 
@@ -473,7 +474,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
   id: triggers
   kind: triggers
   name: 触发器
-  enabled: true
+  enabled: false
   sessions: []              # 启用触发器的终端 Profile id（默认全关）
   rules:
     - id: password-prompt
@@ -500,7 +501,7 @@ Profile 统一使用 YAML 单格式（不再支持 TOML，降低双格式维护�
       send: "cat ${file}\\r"
   ```
 
-字段：`enabled`（功能总开关，默认 `true`）、`sessions`（按终端 Profile id 单独开启的白名单，默认空=全部关闭）、`rules[]`（按列表顺序检查）：`id`（1–128 字符且唯一）、`name`（可选显示名，留空由 GUI 从匹配内容首行自动截取，≤128 字符）、`enabled`（单条规则开关，默认 `true`）、`match_type`（`text` 默认 / `regex`）、`pattern`（多行匹配内容，1–2000 字符）、`match_start`（`line-start` 默认，正则自动加 `^` / `anywhere`）、`case_sensitive`（默认 `false`）、`whole_line`（仅匹配完整行，默认 `false`）、`once_per_session`（每会话仅一次，默认 `false`）、`delay_ms`（发送前延时 0–60000 毫秒，默认 0）、`send`（发送模板，≤8192 字符，支持转义 `\r` `\n` `\t` `\xNN` `\sNNN` 延时毫秒 `\cX` 控制键与捕获变量 `${0}`/`${1}`/`${name}`；变量替换发生在转义解析之后，未知变量按空串处理）。限制：最多 128 条规则、最多 512 个会话绑定。
+字段：`enabled`（功能总开关，默认 `false`，默认禁用）、`sessions`（按终端 Profile id 单独开启的白名单，默认空=全部关闭）、`rules[]`（按列表顺序检查）：`id`（1–128 字符且唯一）、`name`（可选显示名，留空由 GUI 从匹配内容首行自动截取，≤128 字符）、`enabled`（单条规则开关，默认 `true`）、`match_type`（`text` 默认 / `regex`）、`pattern`（多行匹配内容，1–2000 字符）、`match_start`（`line-start` 默认，正则自动加 `^` / `anywhere`）、`case_sensitive`（默认 `false`）、`whole_line`（仅匹配完整行，默认 `false`）、`once_per_session`（每会话仅一次，默认 `false`）、`delay_ms`（发送前延时 0–60000 毫秒，默认 0）、`send`（发送模板，≤8192 字符，支持转义 `\r` `\n` `\t` `\xNN` `\sNNN` 延时毫秒 `\cX` 控制键与捕获变量 `${0}`/`${1}`/`${name}`；变量替换发生在转义解析之后，未知变量按空串处理）。限制：最多 128 条规则、最多 512 个会话绑定。
 
 三层启用：总开关 `enabled`、`sessions` 中是否包含会话的终端 Profile id、规则 `enabled`；任一层关闭立即停止匹配并取消尚未发出的延时发送。运行时每个启用会话持有独立 `rabby-trigger` 扫描器，只观察原始输出、不修改输出，维护最近 8 KiB 滚动文本缓冲，剥离 ANSI/控制序列、归一 CR/CRLF 为换行、处理跨块 UTF-8 与跨块转义；正则按全局+多行编译，行首命中二次确认位置，每条规则每数据块最多触发一次并记录已消费偏移；进入备用屏幕（`?1049h`/`?1047h`/`?47h`）暂停匹配、清空缓冲并取消待发送，退出后恢复。发送按转义拆分为文本段/延时段并合并相邻文本一次写入；0 延时也经 Actor 异步调度避免重入；非法/空/超长/无效正则规则仅跳过该规则，扫描器异常自动重建。日志只记录规则名与截断后的命中文本，不记录发送内容。
 
@@ -948,7 +949,7 @@ Profile 可以覆盖全局外观：
 
 ## 12. MCP Server 配置
 
-本产品是 **MCP Server**（供外部 Agent 调用本终端，见 `06-mcp-server.md`），不做 MCP Client；配置统一放在 `kind: global` 的 `mcp_server` 段（见 §5）。旧 `kind: mcp` Profile 与 `mcp.servers` 已从 schema 移除：`kind` 仅接受 `global`/`terminal`/`theme`，出现旧结构按无效 kind/未知字段报错拒绝：
+本产品是 **MCP Server**（供外部 Agent 调用本终端，见 `06-mcp-server.md`），不做 MCP Client；配置统一放在 `kind: global` 的 `mcp_server` 段（见 §5）。`mcp_server.enabled` 默认 `false`（MCP 服务默认禁用），需在 GUI 设置 → MCP 手动开启或显式写入 `enabled: true`；旧 `kind: mcp` Profile 与 `mcp.servers` 已从 schema 移除：`kind` 仅接受 `global`/`terminal`/`theme`，出现旧结构按无效 kind/未知字段报错拒绝：
 
   ```yaml
   schema_version: 1

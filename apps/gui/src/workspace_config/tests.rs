@@ -425,20 +425,21 @@ logging:
     }
 
     #[test]
-    fn parses_session_logging_feature_master_switch_default_true() {
-        assert!(parse_global_settings(GLOBAL).session_logging_enabled);
-        assert!(parse_global_settings("logging:\n  sessions:\n    enabled: true\n")
+    fn parses_session_logging_feature_master_switch_default_false() {
+        assert!(!parse_global_settings(GLOBAL).session_logging_enabled);
+        assert!(!parse_global_settings(GLOBAL).highlights_enabled);
+        assert!(!parse_global_settings("logging:\n  sessions:\n    enabled: true\n")
             .session_logging_enabled);
-        assert!(parse_global_settings("logging:\n  sessions: {}\n").session_logging_enabled);
-        assert!(!parse_global_settings(
-            "logging:\n  sessions:\n    feature_enabled: false\n    enabled: true\n"
+        assert!(!parse_global_settings("logging:\n  sessions: {}\n").session_logging_enabled);
+        assert!(parse_global_settings(
+            "logging:\n  sessions:\n    feature_enabled: true\n    enabled: true\n"
         )
         .session_logging_enabled);
         // Highlights switch is independent.
         let settings = parse_global_settings(
-            "logging:\n  highlights_enabled: false\n  sessions:\n    feature_enabled: false\n",
+            "logging:\n  highlights_enabled: true\n  sessions:\n    feature_enabled: false\n",
         );
-        assert!(!settings.highlights_enabled);
+        assert!(settings.highlights_enabled);
         assert!(!settings.session_logging_enabled);
     }
 
@@ -448,6 +449,7 @@ logging:
 id: global
 kind: global
 logging:
+  highlights_enabled: true
   highlights:
     - id: default
       pattern: DEFAULT
@@ -484,6 +486,7 @@ logging:
 id: global
 kind: global
 logging:
+  highlights_enabled: true
   highlights:
     - id: default
       pattern: DEFAULT
@@ -537,6 +540,7 @@ logging:
 id: global
 kind: global
 logging:
+  highlights_enabled: true
   highlights:
     - id: default-rule
       pattern: DEFAULT

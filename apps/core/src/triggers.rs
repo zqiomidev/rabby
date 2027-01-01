@@ -45,7 +45,8 @@ pub fn compile_triggers(store: &ProfileStore, profile_id: &str) -> Vec<TriggerRu
 
 /// Store-free compilation core (also exercised directly by unit tests).
 fn compile_profile_triggers(profile: &Profile, profile_id: &str) -> Vec<TriggerRuleSpec> {
-    if profile.enabled == Some(false) {
+    // The master switch must be explicitly enabled; absent defaults to off.
+    if profile.enabled != Some(true) {
         return Vec::new();
     }
     let session_id = profile_id.trim();

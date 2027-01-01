@@ -429,7 +429,7 @@ mcp_server:
     fn parse_settings_defaults_when_section_missing() {
         let yaml = "schema_version: 1\nid: global\nkind: global\napp:\n  locale: zh-CN\n";
         let settings = parse_settings(yaml, "yaml", "global.yaml").unwrap();
-        assert!(settings.enabled);
+        assert!(!settings.enabled);
         assert!(settings.stdio_enabled());
         assert!(!settings.http_enabled());
         assert!(settings.transports.is_empty());

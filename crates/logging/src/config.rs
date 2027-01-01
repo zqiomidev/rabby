@@ -324,11 +324,11 @@ impl AppLogConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SessionLogConfig {
-    /// Feature master switch for native session logging (default `true`).
+    /// Feature master switch for native session logging (default `false`).
     /// When `false`, no session starts recording automatically (including
     /// `runtime.logging` / default-on flags) and Core rejects explicit
     /// `session.logging` enable requests; user sub-config is preserved.
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub feature_enabled: bool,
     /// Persistent "record new sessions by default" flag (default `false`).
     #[serde(default)]
@@ -375,7 +375,7 @@ pub struct SessionLogConfig {
 impl Default for SessionLogConfig {
     fn default() -> Self {
         Self {
-            feature_enabled: true,
+            feature_enabled: false,
             enabled: false,
             dir: None,
             format: SessionLogFormat::Text,
@@ -480,8 +480,8 @@ pub struct LoggingConfig {
     pub app: AppLogConfig,
     #[serde(default)]
     pub sessions: SessionLogConfig,
-    /// Master switch for terminal highlighting (default `true`).
-    #[serde(default = "default_true")]
+    /// Master switch for terminal highlighting (default `false`).
+    #[serde(default)]
     pub highlights_enabled: bool,
     /// Log / terminal highlight rules for the built-in default scheme
     /// (docs/08 §5). Absent in YAML uses the eight built-in rules; an explicit
@@ -528,7 +528,7 @@ impl Default for LoggingConfig {
             timezone: Timezone::Local,
             app: AppLogConfig::default(),
             sessions: SessionLogConfig::default(),
-            highlights_enabled: true,
+            highlights_enabled: false,
             highlights: default_highlight_rules(),
             highlight_groups: BTreeMap::new(),
             highlight_enabled_profiles: Vec::new(),

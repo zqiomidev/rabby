@@ -867,14 +867,14 @@ impl CoreState {
     }
 
     /// True when the native session-logging feature master switch
-    /// (`global.logging.sessions.feature_enabled`) is on (defaults to `true`).
+    /// (`global.logging.sessions.feature_enabled`) is on (defaults to `false`).
     pub(crate) fn session_logging_feature_enabled(&self) -> bool {
         self.store
             .resolve("global")
             .ok()
             .and_then(|resolved| resolved.profile.logging)
             .map(|logging| logging.sessions.feature_enabled)
-            .unwrap_or(true)
+            .unwrap_or(false)
     }
 
     /// Stop active recordings when the session-logging feature master switch

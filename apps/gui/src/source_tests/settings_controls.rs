@@ -618,15 +618,15 @@ fn feature_master_switches_gate_pages_status_segments_and_dock() {
     assert!(panels.contains("toggle_quick_commands_enabled"));
     assert!(settings.contains("session_logging_enabled"));
 
-    // Session logging master switch: Core config field, default true,
+    // Session logging master switch: Core config field, default false,
     // auto-record + explicit enable gate (`logging_disabled`) and hot reload.
     assert!(logging_cfg.contains("pub feature_enabled: bool"));
-    assert!(logging_cfg.contains("feature_enabled: true"));
+    assert!(logging_cfg.contains("feature_enabled: false"));
     assert!(core_rpc.contains("session_logging_feature_enabled"));
     assert!(core_rpc.contains("reload_session_logging"));
     assert!(core_rpc.contains("logging_disabled"));
 
-    // Quick commands master switch: persisted `enabled` default true in the
+    // Quick commands master switch: persisted `enabled` default false in the
     // `quick-commands` Profile, saved via Core, and gates the bottom dock,
     // status-bar segment and Ctrl+L shortcut.
     assert!(qc.contains("pub enabled: bool"));

@@ -13,7 +13,7 @@ pub struct LoggingForm {
     pub timezone: String,
     pub terminal_input: bool,
     pub app_enabled: bool,
-    /// Feature master switch (`logging.sessions.feature_enabled`, default true).
+    /// Feature master switch (`logging.sessions.feature_enabled`, default false).
     pub sessions_feature_enabled: bool,
     pub sessions_enabled: bool,
     pub sessions_format: String,
@@ -53,7 +53,7 @@ impl Default for LoggingForm {
             timezone: "local".into(),
             terminal_input: false,
             app_enabled: true,
-            sessions_feature_enabled: true,
+            sessions_feature_enabled: false,
             sessions_enabled: false,
             sessions_format: "text".into(),
             sessions_timestamps: true,
@@ -71,7 +71,7 @@ impl Default for LoggingForm {
             sessions_max_duration_hours: "0".into(),
             sessions_max_lines: "0".into(),
             sessions_compress: false,
-            highlights_enabled: true,
+            highlights_enabled: false,
             highlight_default_group: String::new(),
             highlight_default_name: String::new(),
             sessions_group_defaults: std::collections::BTreeMap::new(),
@@ -171,7 +171,7 @@ pub fn parse_logging_form(yaml: &str) -> LoggingForm {
         level: yaml_str(logging, "level").to_string(),
         timezone: yaml_str(logging, "timezone").to_string(),
         terminal_input: yaml_bool(logging, "terminal_input", false),
-        highlights_enabled: yaml_bool(logging, "highlights_enabled", true),
+        highlights_enabled: yaml_bool(logging, "highlights_enabled", false),
         highlight_default_group: yaml_str(logging, "highlight_default_group").to_string(),
         highlight_default_name: yaml_str(logging, "highlight_default_name").to_string(),
         ..Default::default()
@@ -186,7 +186,7 @@ pub fn parse_logging_form(yaml: &str) -> LoggingForm {
         form.app_enabled = yaml_bool(app, "enabled", true);
     }
     if let Some(sessions) = sessions {
-        form.sessions_feature_enabled = yaml_bool(sessions, "feature_enabled", true);
+        form.sessions_feature_enabled = yaml_bool(sessions, "feature_enabled", false);
         form.sessions_enabled = yaml_bool(sessions, "enabled", false);
         form.sessions_format = yaml_str(sessions, "format").to_string();
         form.sessions_timestamps = yaml_bool(sessions, "timestamps", true);

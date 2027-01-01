@@ -99,7 +99,7 @@ ansi:
 id: quick-commands
 kind: quick-commands
 name: 快速命令
-enabled: true
+enabled: false
 default_group: default
 groups:
   - id: default
@@ -121,7 +121,7 @@ groups:
 id: triggers
 kind: triggers
 name: 触发器
-enabled: true
+enabled: false
 sessions: []
 rules:
   - id: password-prompt

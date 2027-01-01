@@ -13,7 +13,7 @@ async fn session_logging_toggle_and_default_on_flag_record_output() {
     let logs = tempfile::tempdir().unwrap();
     let log_dir = logs.path().display().to_string().replace('\\', "/");
     let global = format!(
-        "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: false\n    dir: '{log_dir}'\n    format: text\n"
+        "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    feature_enabled: true\n    enabled: false\n    dir: '{log_dir}'\n    format: text\n"
     );
     let (_dir, state) = core_state(&[("global.yaml", global.as_str()), ("local-log.yaml", yaml.as_str())]);
     let info = match call(&state, Request::SessionOpen { profile_id: "local-log".into(), background: false }).await {
@@ -86,7 +86,7 @@ async fn session_logging_toggle_and_default_on_flag_record_output() {
     let logs2 = tempfile::tempdir().unwrap();
     let log_dir2 = logs2.path().display().to_string().replace('\\', "/");
     let global_on = format!(
-        "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: true\n    dir: '{log_dir2}'\n    format: text\n"
+        "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    feature_enabled: true\n    enabled: true\n    dir: '{log_dir2}'\n    format: text\n"
     );
     let (_dir2, state2) = core_state(&[("global.yaml", global_on.as_str()), ("local-log.yaml", yaml.as_str())]);
     let info2 = match call(&state2, Request::SessionOpen { profile_id: "local-log".into(), background: false }).await {
@@ -152,7 +152,7 @@ async fn session_logging_writes_timestamp_template_and_group_directory() {
         "schema_version: 1\nid: local-group-log\nkind: terminal\ngroup: work\nconnection:\n  type: local\n  shell:\n    program: {program}\n    {args}\n"
     );
     let global = format!(
-        "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  timezone: utc\n  sessions:\n    enabled: true\n    dir: '{log_dir}'\n    format: text\n    timestamps: true\n    timestamp_template: '{{epoch}} {{date}} {{time}} {{offset}}'\n    filename_template: 'core-{{group}}-{{session}}'\n    group_dirs: true\n    scope: output\n"
+        "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  timezone: utc\n  sessions:\n    feature_enabled: true\n    enabled: true\n    dir: '{log_dir}'\n    format: text\n    timestamps: true\n    timestamp_template: '{{epoch}} {{date}} {{time}} {{offset}}'\n    filename_template: 'core-{{group}}-{{session}}'\n    group_dirs: true\n    scope: output\n"
     );
     let (_dir, state) = core_state(&[
         ("global.yaml", global.as_str()),
@@ -246,7 +246,7 @@ async fn logging_is_native_core_feature_and_builtin_style_ids_are_not_plugins() 
     // `plugins.entries.com.rabby.builtin.*` are ordinary config entries
     // with no matching discovered plugin; they never produce builtin plugins.
     let global = format!(
-        "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: false\n    dir: '{log_dir}'\n    format: text\nplugins:\n  entries:\n    com.rabby.builtin.logging:\n      enabled: false\n      operations: []\n      events: []\n    com.rabby.builtin.command-bar:\n      enabled: false\n      operations: []\n      events: []\n"
+        "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    feature_enabled: true\n    enabled: false\n    dir: '{log_dir}'\n    format: text\nplugins:\n  entries:\n    com.rabby.builtin.logging:\n      enabled: false\n      operations: []\n      events: []\n    com.rabby.builtin.command-bar:\n      enabled: false\n      operations: []\n      events: []\n"
     );
     let (dir, state) = core_state(&[
         ("global.yaml", global.as_str()),
@@ -337,7 +337,7 @@ async fn logging_is_native_core_feature_and_builtin_style_ids_are_not_plugins() 
 
     // Plugin entries do not block native logging hot reloads.
     let global_default_on = format!(
-        "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    enabled: true\n    dir: '{log_dir}'\n    format: text\nplugins:\n  entries:\n    com.rabby.builtin.logging:\n      enabled: false\n      operations: []\n      events: []\n"
+        "schema_version: 1\nid: global\nkind: global\nname: Global\nlogging:\n  sessions:\n    feature_enabled: true\n    enabled: true\n    dir: '{log_dir}'\n    format: text\nplugins:\n  entries:\n    com.rabby.builtin.logging:\n      enabled: false\n      operations: []\n      events: []\n"
     );
     std::fs::write(dir.path().join("global.yaml"), &global_default_on).unwrap();
     state.store.reload().unwrap();
@@ -790,7 +790,7 @@ async fn restore_preserves_session_recording_alias_and_id() {
     let logs = tempfile::tempdir().unwrap();
     let log_dir = logs.path().display().to_string().replace('\\', "/");
     let global_yaml = format!(
-        "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    enabled: false\n    dir: '{log_dir}'\n    format: text\n"
+        "schema_version: 1\nid: global\nkind: global\nlogging:\n  sessions:\n    feature_enabled: true\n    enabled: false\n    dir: '{log_dir}'\n    format: text\n"
     );
     let state_dir = tempfile::tempdir().unwrap();
     let (_profiles1, state1) = core_state_with_runtime_state(

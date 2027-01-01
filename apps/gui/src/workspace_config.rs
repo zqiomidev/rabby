@@ -56,7 +56,7 @@ pub struct GuiSettings {
     /// Master switch for terminal highlighting (`logging.highlights_enabled`).
     pub highlights_enabled: bool,
     /// Feature master switch for native session logging
-    /// (`logging.sessions.feature_enabled`, default `true`). When off, the
+    /// (`logging.sessions.feature_enabled`, default `false`). When off, the
     /// status bar recording segment is hidden and Core does not auto-record.
     pub session_logging_enabled: bool,
     /// Named highlight groups from `logging.highlight_groups.<id>`, bound to
@@ -179,8 +179,8 @@ impl Default for GuiSettings {
             font_weight: 400,
             font_weight_bold: 700,
             highlights: default_highlight_rules(),
-            highlights_enabled: true,
-            session_logging_enabled: true,
+            highlights_enabled: false,
+            session_logging_enabled: false,
             highlight_groups: std::collections::BTreeMap::new(),
             highlight_default_group: rabby_logging::DEFAULT_HIGHLIGHT_GROUP.to_string(),
             highlight_default_name: String::new(),
@@ -370,12 +370,12 @@ pub fn parse_global_settings_from_value(value: &Value) -> GuiSettings {
         settings.highlights_enabled = logging
             .get("highlights_enabled")
             .and_then(Value::as_bool)
-            .unwrap_or(true);
+            .unwrap_or(false);
         settings.session_logging_enabled = logging
             .get("sessions")
             .and_then(|sessions| sessions.get("feature_enabled"))
             .and_then(Value::as_bool)
-            .unwrap_or(true);
+            .unwrap_or(false);
         settings.highlight_groups = parse_highlight_groups_value(
             logging.get("highlight_groups"),
         );
@@ -405,8 +405,8 @@ pub fn parse_global_settings_from_value(value: &Value) -> GuiSettings {
         settings.highlight_bindings = parse_string_map(logging.get("highlight_bindings"));
     } else {
         settings.highlights = default_highlight_rules();
-        settings.highlights_enabled = true;
-        settings.session_logging_enabled = true;
+        settings.highlights_enabled = false;
+        settings.session_logging_enabled = false;
         settings.highlight_groups.clear();
         settings.highlight_default_group =
             rabby_logging::DEFAULT_HIGHLIGHT_GROUP.to_string();

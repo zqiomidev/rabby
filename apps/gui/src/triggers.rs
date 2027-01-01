@@ -51,7 +51,7 @@ fn write_or_recover<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
 /// Parsed triggers Profile document (`kind: triggers`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TriggersProfile {
-    /// Feature master switch (default `true`).
+    /// Feature master switch (default `false`).
     pub enabled: bool,
     /// Terminal Profile ids where triggers are enabled (default all off).
     pub sessions: Vec<String>,
@@ -97,7 +97,7 @@ impl TriggersProfile {
         let password_name = crate::i18n::t("settings.triggers.example.password_name");
         let filename_name = crate::i18n::t("settings.triggers.example.filename_name");
         Self {
-            enabled: true,
+            enabled: false,
             sessions: Vec::new(),
             rules: vec![
                 TriggerRule {
@@ -147,7 +147,7 @@ impl TriggersProfile {
             ));
         }
         Self {
-            enabled: doc.enabled.unwrap_or(true),
+            enabled: doc.enabled.unwrap_or(false),
             sessions: doc.sessions,
             rules: doc.rules,
         }
@@ -528,7 +528,7 @@ mod tests {
     #[test]
     fn default_profile_has_disabled_editable_examples() {
         let profile = TriggersProfile::default();
-        assert!(profile.enabled);
+        assert!(!profile.enabled);
         assert!(profile.sessions.is_empty());
         assert_eq!(profile.rules.len(), 2);
         assert!(profile.rules.iter().all(|rule| !rule.enabled));

@@ -123,9 +123,9 @@ impl QuickCommandGroup {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuickCommandsProfile {
     /// Feature master switch for quick commands / the bottom command dock
-    /// (default `true`). When `false`, groups are preserved in the Profile but
+    /// (default `false`). When `false`, groups are preserved in the Profile but
     /// the dock and status-bar toggle are hidden.
-    #[serde(default = "default_enabled")]
+    #[serde(default = "default_feature_enabled")]
     pub enabled: bool,
     /// Newline terminator mode used for auto-newline sends.
     #[serde(default, skip_serializing_if = "is_auto_newline")]
@@ -141,6 +141,10 @@ pub struct QuickCommandsProfile {
 
 fn default_enabled() -> bool {
     true
+}
+
+fn default_feature_enabled() -> bool {
+    false
 }
 
 fn default_group_id() -> String {
@@ -205,7 +209,7 @@ struct GroupDoc<'a> {
 impl QuickCommandsProfile {
     pub fn with_default_commands() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             newline: QuickCommandNewline::Auto,
             default_group: DEFAULT_GROUP_ID.to_string(),
             ui: QuickCommandsUiConfig::default(),
@@ -236,7 +240,7 @@ impl QuickCommandsProfile {
             ));
         }
         Self {
-            enabled: doc.enabled.unwrap_or(true),
+            enabled: doc.enabled.unwrap_or(false),
             newline: doc.newline.unwrap_or_default(),
             default_group: doc.default_group.unwrap_or_else(default_group_id),
             ui: doc.ui.unwrap_or_default(),

@@ -1054,7 +1054,8 @@ pub struct McpSessionAccessConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct McpServerSettings {
-    #[serde(default = "default_true")]
+    /// Feature master switch for the MCP Server (default `false`).
+    #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
     pub transports: Vec<McpTransport>,
@@ -1069,7 +1070,7 @@ pub struct McpServerSettings {
 impl Default for McpServerSettings {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             transports: Vec::new(),
             http: None,
             permissions: None,
@@ -1977,7 +1978,7 @@ pub struct Profile {
 
     // kind: quick-commands
     /// Feature master switch for quick commands / the bottom command dock
-    /// (default `true`). Only valid on `kind: quick-commands` Profiles.
+    /// (default `false`). Only valid on `kind: quick-commands` Profiles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     /// Default command group id (`groups[].id`). Only valid on `kind: quick-commands`.

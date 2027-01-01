@@ -521,9 +521,9 @@ mod tests {
         mgr.reload(&store).await;
         let status = mgr.status();
         assert_eq!(status.id, EMBEDDED_MCP_HTTP_ID);
-        assert!(status.enabled);
+        assert!(!status.enabled);
         assert_eq!(status.auto_start, Some(false));
-        assert_eq!(status.state, McpState::Stopped);
+        assert_eq!(status.state, McpState::Disabled);
         assert!(!status.connected);
         assert!(status.error.is_none());
     }
@@ -551,7 +551,7 @@ mod tests {
     #[tokio::test]
     async fn invalid_config_and_missing_socket_record_failed_without_panicking() {
         // auto_start without enabled/transports/token -> resolve fails safely.
-        let bad = "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  transports: [stdio]\n  http:\n    auto_start: true\n";
+        let bad = "schema_version: 1\nid: global\nkind: global\nmcp_server:\n  enabled: true\n  transports: [stdio]\n  http:\n    auto_start: true\n";
         let (_dir, store) = store_with_global(bad);
         let mgr = Arc::new(McpHttpManager::new(Some("unit-sock".into()), false));
         mgr.reload(&store).await;
