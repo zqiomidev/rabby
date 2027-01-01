@@ -91,7 +91,14 @@ impl GuiApp {
 
     pub(crate) fn set_command_draft(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(input) = &self.command_input {
-            input.update(cx, |state, cx| state.set_value(text, window, cx));
+            input.update(cx, |state, cx| {
+                state.set_value(text, window, cx);
+                // TextareaState::set_value resets multi-line selections to
+                // 0..0; move the caret to the end after history recall or
+                // template fill so typing continues at the command tail.
+                let end = state.value().len();
+                state.set_selected_range(end..end, cx);
+            });
         }
         self.quick_bar.draft = text.to_string();
         cx.notify();

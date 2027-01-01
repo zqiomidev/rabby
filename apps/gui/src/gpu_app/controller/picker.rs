@@ -525,11 +525,8 @@ impl GuiApp {
                     .set_send_input_visible(&profile_id, true);
                 self.persist_quick_commands_ui_change(cx);
             }
-            self.quick_bar.draft = template.clone();
             self.applied_chip = if is_builtin { None } else { Some(chip_id) };
-            if let Some(input) = &self.command_input {
-                input.update(cx, |state, cx| state.set_value(template, window, cx));
-            }
+            self.set_command_draft(&template, window, cx);
             self.focus_command_input(window, cx);
             cx.notify();
             return;

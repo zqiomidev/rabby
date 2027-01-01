@@ -426,6 +426,9 @@ fn picker_enter_has_single_handler_and_layout_save_is_timer_armed() {
     assert!(app.contains("CommandBarHistoryPrevious"));
     assert!(app.contains("CommandBarCloseBottom"));
     assert!(app.contains("CommandBar > Input"));
+    // History recall / template fill must place the caret at the command tail
+    // (TextareaState::set_value resets multi-line selection to 0..0).
+    assert!(app.contains("set_selected_range(end..end"));
     // Sidebar/editor shortcuts are removed from the keymap.
     let keymap = source("keymap.rs");
     for removed in [
